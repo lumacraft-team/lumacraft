@@ -1,0 +1,67 @@
+# === 本地私有内容（禁止上传）===
+/private/
+start.bat
+
+# === 操作系统 ===
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# === IDE / 编辑器 ===
+.idea/
+.vscode/
+*.iml
+*.swp
+*.swo
+
+# === 通用构建产物 ===
+build/
+dist/
+out/
+bin/
+obj/
+*.log
+*.tmp
+*.bak
+
+# === Android / Gradle ===
+.gradle/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# === HarmonyOS / DevEco Studio ===
+oh_modules/
+*.hap
+*.hsp
+.hvigor/
+.ohpm/
+
+# === Node.js / Electron ===
+node_modules/
+.npm/
+.pnpm-store/
+*.tsbuildinfo
+
+# === Python ===
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# === 环境变量 / 密钥 ===
+.env
+.env.*
+*.pem
+*.key
+!*.pub
+
+# === 测试与覆盖率 ===
+coverage/
+.nyc_output/
