@@ -2,6 +2,9 @@
 /private/
 start.bat
 
+# === 本地构建工具（下载到项目内，不入库）===
+/.buildtools/
+
 # === 操作系统 ===
 .DS_Store
 Thumbs.db
@@ -58,9 +61,21 @@ venv/
 # === 环境变量 / 密钥 ===
 .env
 .env.*
+!.env.example
+!**/.env.example
 *.pem
 *.key
 !*.pub
+
+# === .NET / Visual Studio ===
+.vs/
+*.user
+*.suo
+TestResults/
+artifacts/
+
+# === 模型文件（运行时下载，不入库） ===
+*.onnx
 
 # === 测试与覆盖率 ===
 coverage/
