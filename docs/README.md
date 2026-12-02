@@ -24,7 +24,7 @@
 | [new-feature-parity-checklist.md](new-feature-parity-checklist.md) | 本轮 P2P/电脑处理/扫描/人脸/AI 滤镜的 Android↔HarmonyOS 对齐验收表 | 移动端/测试 |
 | [requirements-audit-v1.1.0.md](requirements-audit-v1.1.0.md) | 历史需求逐条核对（已实现/部分/未实现）、缺口原因与 v1.1.0 发布范围 | 全员/答辩 |
 | [release-notes-1.1.0.md](release-notes-1.1.0.md) | v1.1.0 发行说明、产物、验证结果与已知限制 | 全员/发布 |
-| [release-notes-1.1.2.md](release-notes-1.1.2.md) | v1.1.2 发行说明：本地自动优化、水平仪连续横线、P2P 中继评估、配对密钥隐私、产物与验证 | 全员/发布 |
+| [release-notes-1.1.1.md](release-notes-1.1.1.md) | v1.1.1 发行说明：本地自动优化、水平仪连续横线、P2P 中继评估、配对密钥隐私、产物与验证 | 全员/发布 |
 | [known-issues.md](known-issues.md) | 已知限制与后续路线（诚实披露） | 全员 |
 | [testing.md](testing.md) | 测试分层（单元/构建/集成/真实端到端/模拟器/华为云）与当前状态 | 开发/测试 |
 

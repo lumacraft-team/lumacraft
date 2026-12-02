@@ -1,8 +1,8 @@
-# LumaCraft 1.1.2 发行说明
+# LumaCraft 1.1.1 发行说明
 
 发布日期：2026-12-02  
-版本号：**1.1.2**（Windows / Android / HarmonyOS 统一）  
-Tag：`v1.1.2`
+版本号：**1.1.1**（Windows / Android / HarmonyOS 统一）  
+Tag：`v1.1.1`
 
 ## 本轮新增/修复
 
@@ -38,9 +38,9 @@ Tag：`v1.1.2`
 ## 构建与验证
 
 - Windows：Release 构建 0 警告 0 错误；单元/集成测试 389 通过、0 失败（含同名设备按 deviceId 隔离、重配对换钥、取消配对删除凭证）。
-- Android：shared/camera/gallery 单元测试通过（新增 `AutoOptimizerProfileTest` 7 项、配对 deviceId 测试）；两个 release APK 构建并用 v2/v3 签名；`versionCode=3`、`versionName=1.1.2`。
-- HarmonyOS：LumaCamera / LumaGallery release HAP 构建成功；`versionCode=1100002`、`versionName=1.1.2`；未签名。
-- Windows 安装包：`LumaCraft-Studio-Setup-1.1.2.exe`（ProductVersion 1.1.2）。
+- Android：shared/camera/gallery 单元测试通过（新增 `AutoOptimizerProfileTest` 7 项、配对 deviceId 测试）；两个 release APK 构建并用 v2/v3 签名；`versionCode=3`、`versionName=1.1.1`。
+- HarmonyOS：LumaCamera / LumaGallery release HAP 构建成功；`versionCode=1100001`、`versionName=1.1.1`；未签名。
+- Windows 安装包：`LumaCraft-Studio-Setup-1.1.1.exe`（ProductVersion 1.1.1）。
 
 ## 已知限制
 
@@ -53,9 +53,9 @@ Tag：`v1.1.2`
 
 ## 产物
 
-- `LumaCraft-Studio-Setup-1.1.2.exe`
-- `LumaCamera-1.1.2-release.apk`
-- `LumaGallery-1.1.2-release.apk`
-- `LumaCamera-1.1.2-unsigned.hap`
-- `LumaGallery-1.1.2-unsigned.hap`
+- `LumaCraft-Studio-Setup-1.1.1.exe`
+- `LumaCamera-1.1.1-release.apk`
+- `LumaGallery-1.1.1-release.apk`
+- `LumaCamera-1.1.1-unsigned.hap`
+- `LumaGallery-1.1.1-unsigned.hap`
 - `SHA256SUMS.txt`
