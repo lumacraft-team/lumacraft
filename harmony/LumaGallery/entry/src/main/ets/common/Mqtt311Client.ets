@@ -100,7 +100,10 @@ export class Mqtt311Client {
     const suback = await this.waitForPacket(timeoutMs);
     // SUBACK 至少 4 字节：固定头 1 + packetId 2 + returnCode 1。
     if (suback === null || (suback[0] >>> 4) !== 9 || suback.length < 4) {
-      throw new Error('MQTT SUBACK 失败');
+      throw new Error('MQTT SUBACK 失败（未收到订阅确认）');
+    }
+    if ((suback[3] & 0xFF) >= 0x80) {
+      throw new Error(`MQTT SUBACK 拒绝：broker 不允许订阅该主题（code=${suback[3] & 0xFF}）`);
     }
   }
 

@@ -172,7 +172,7 @@
     <string name="settings_gyro_hint">拍照/录像时按时间戳写入 CSV（t_ns, gx, gy, gz, qx, qy, qz, qw）；照片 CSV 与成片同名</string>
     <string name="settings_antibanding">抗闪烁</string>
     <string name="settings_section_about">关于</string>
-    <string name="settings_about_hint">LumaCamera 1.1.3 · 原创程序化 LUT · 端侧处理，不上传原图</string>
+    <string name="settings_about_hint">LumaCamera 1.1.4 · 原创程序化 LUT · 端侧处理，不上传原图</string>
     <string name="settings_unsupported">该设备不支持</string>
     <string name="settings_no_accelerometer">未检测到加速度传感器</string>
     <string name="settings_no_gyroscope">未检测到陀螺仪</string>

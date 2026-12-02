@@ -11,7 +11,7 @@ namespace LumaCraft.Studio.Views.Controls;
 ///
 /// - 拖动的点映射为 <see cref="X"/>（-1..1，右=红）与 <see cref="Y"/>（-1..1，上=蓝）；
 /// - 色轮使用 WriteableBitmap 渲染，边框/标记/文字均使用 Token 画笔，明暗主题安全；
-/// - 双击色轮或点击“重置”归零。
+/// - 双击色轮或执行 <see cref="ResetCommand"/> 归零；设置命令时由外部一并重置 Master。
 /// </summary>
 public partial class ColorWheelPad : UserControl
 {
@@ -37,6 +37,13 @@ public partial class ColorWheelPad : UserControl
             OnPositionChanged,
             CoercePosition));
 
+    /// <summary>重置命令；为空时只把 X/Y 归零，设置后由外部同时重置 Master 等关联参数。</summary>
+    public static readonly DependencyProperty ResetCommandProperty = DependencyProperty.Register(
+        nameof(ResetCommand),
+        typeof(ICommand),
+        typeof(ColorWheelPad),
+        new PropertyMetadata(null));
+
     private bool _dragging;
 
     public ColorWheelPad()
@@ -61,11 +68,22 @@ public partial class ColorWheelPad : UserControl
         set => SetValue(YProperty, value);
     }
 
-    /// <summary>归零该色轮（X/Y 均为 0，即中心）。</summary>
+    /// <summary>重置命令；由页面绑定，用于同时重置该行 Master。</summary>
+    public ICommand? ResetCommand
+    {
+        get => (ICommand?)GetValue(ResetCommandProperty);
+        set => SetValue(ResetCommandProperty, value);
+    }
+
+    /// <summary>归零该色轮（X/Y 均为 0，即中心），并执行外部重置命令。</summary>
     public void Reset()
     {
         SetCurrentValue(XProperty, 0.0);
         SetCurrentValue(YProperty, 0.0);
+        if (ResetCommand is { } command && command.CanExecute(null))
+        {
+            command.Execute(null);
+        }
     }
 
     private static object CoercePosition(DependencyObject d, object baseValue)
@@ -143,12 +161,6 @@ public partial class ColorWheelPad : UserControl
 
         _dragging = false;
         WheelBorder.ReleaseMouseCapture();
-        e.Handled = true;
-    }
-
-    private void ResetButton_Click(object sender, RoutedEventArgs e)
-    {
-        Reset();
         e.Handled = true;
     }
 

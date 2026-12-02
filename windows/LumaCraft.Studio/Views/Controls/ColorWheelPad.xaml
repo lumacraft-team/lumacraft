@@ -29,17 +29,5 @@
                 </Canvas>
             </Grid>
         </Border>
-
-        <Button x:Name="ResetButton"
-                Content="重置"
-                Style="{StaticResource GhostButton}"
-                Height="20"
-                Padding="6,0"
-                FontSize="10"
-                HorizontalAlignment="Right"
-                VerticalAlignment="Bottom"
-                Margin="0,0,8,6"
-                ToolTip="归零该色轮（也可双击色轮）"
-                Click="ResetButton_Click" />
     </Grid>
 </UserControl>

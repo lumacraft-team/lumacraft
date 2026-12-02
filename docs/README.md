@@ -30,6 +30,7 @@
 | [release-notes-1.1.1.md](release-notes-1.1.1.md) | v1.1.1 发行说明：本地自动优化、水平仪连续横线、P2P 中继评估、配对密钥隐私、产物与验证 | 全员/发布 |
 | [release-notes-1.1.2.md](release-notes-1.1.2.md) | v1.1.2 发行说明：AI 自动滤镜完整增强链、拍照陀螺仪 CSV、水平仪贯穿、P2P 就近直连 | 全员/发布 |
 | [release-notes-1.1.3.md](release-notes-1.1.3.md) | v1.1.3 发行说明：P2P v3 第二阶段（STUN/MQTT/UDP 打洞/LCU2 可靠流）与降级 | 全员/发布 |
+| [release-notes-1.1.4.md](release-notes-1.1.4.md) | v1.1.4 发行说明：fake-IP 排除、真实 HTTP IP、MQTT 跨网段发现、对比视图与色轮交互修复 | 全员/发布 |
 | [known-issues.md](known-issues.md) | 已知限制与后续路线（诚实披露） | 全员 |
 | [testing.md](testing.md) | 测试分层（单元/构建/集成/真实端到端/模拟器/华为云）与当前状态 | 开发/测试 |
 

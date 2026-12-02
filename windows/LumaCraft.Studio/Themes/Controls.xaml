@@ -417,6 +417,7 @@
     <Style x:Key="LumaSlider" TargetType="Slider">
         <Setter Property="Height" Value="24" />
         <Setter Property="Foreground" Value="{DynamicResource Token.AccentBrush}" />
+        <Setter Property="Cursor" Value="SizeWE" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource LumaFocusVisual}" />
         <Setter Property="Template">
             <Setter.Value>
@@ -431,23 +432,28 @@
                                 <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False">
                                     <RepeatButton.Template>
                                         <ControlTemplate TargetType="RepeatButton">
-                                            <Border Height="4"
-                                                    CornerRadius="2"
-                                                    Background="{DynamicResource Token.AccentGradientHorizontalBrush}"
-                                                    VerticalAlignment="Center" />
+                                            <Grid Background="Transparent">
+                                                <Border Height="4"
+                                                        CornerRadius="2"
+                                                        Background="{DynamicResource Token.AccentGradientHorizontalBrush}"
+                                                        VerticalAlignment="Center" />
+                                            </Grid>
                                         </ControlTemplate>
                                     </RepeatButton.Template>
                                 </RepeatButton>
                             </Track.DecreaseRepeatButton>
                             <Track.Thumb>
-                                <Thumb Width="16" Height="16" Focusable="False">
+                                <Thumb Width="28" Height="24" Focusable="False">
                                     <Thumb.Template>
                                         <ControlTemplate TargetType="Thumb">
-                                            <Ellipse Width="16"
-                                                     Height="16"
-                                                     Fill="{DynamicResource Token.AccentBrush}"
-                                                     Stroke="{DynamicResource Token.BgSurfaceBrush}"
-                                                     StrokeThickness="2" />
+                                            <!-- 透明区域扩大命中范围，视觉圆点仍为 18px。 -->
+                                            <Grid Background="Transparent">
+                                                <Ellipse Width="18"
+                                                         Height="18"
+                                                         Fill="{DynamicResource Token.AccentBrush}"
+                                                         Stroke="{DynamicResource Token.BgSurfaceBrush}"
+                                                         StrokeThickness="2" />
+                                            </Grid>
                                         </ControlTemplate>
                                     </Thumb.Template>
                                 </Thumb>

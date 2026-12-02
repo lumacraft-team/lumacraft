@@ -166,14 +166,26 @@
 
                         <!-- 四向色轮 -->
                         <controls:GradeSection Title="色轮"
-                                               Description="拖动圆点：X → 红，Y → 蓝，绿自动取 -(红+蓝)/2 保持亮度；Master 叠加到三通道。双击色轮或点“重置”归零。">
+                                               Description="拖动圆点：X → 红，Y → 蓝，绿自动取 -(红+蓝)/2 保持亮度；Master 叠加到三通道。双击色轮或点标题旁的“重置”可重置整行（色轮 + Master）。">
                             <controls:GradeSection.SectionContent>
                                 <UniformGrid Columns="2">
                                     <StackPanel Margin="0,0,6,8">
-                                        <TextBlock Text="Lift" Style="{StaticResource LabelText}" Margin="0,0,0,4" />
+                                        <Grid Margin="0,0,0,4">
+                                            <TextBlock Text="Lift" Style="{StaticResource LabelText}"
+                                                       VerticalAlignment="Center" />
+                                            <Button Style="{StaticResource GhostButton}"
+                                                    Width="30" Height="18" Padding="4,0"
+                                                    HorizontalAlignment="Right"
+                                                    Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                                                    ToolTip="重置 Lift 色轮和 Master"
+                                                    Command="{Binding Grade.ResetLiftCommand}">
+                                                <TextBlock Text="重置" FontSize="10" />
+                                            </Button>
+                                        </Grid>
                                         <controls:ColorWheelPad Width="128" Height="128"
                                                                 HorizontalAlignment="Left"
                                                                 AutomationProperties.Name="Lift 色轮"
+                                                                ResetCommand="{Binding Grade.ResetLiftCommand}"
                                                                 X="{Binding Grade.LiftX, Mode=TwoWay}"
                                                                 Y="{Binding Grade.LiftY, Mode=TwoWay}" />
                                         <controls:ValueSlider Label="Master" Minimum="-1" Maximum="1" Step="0.01"
@@ -181,10 +193,22 @@
                                                               Value="{Binding Grade.LiftMaster, Mode=TwoWay}" />
                                     </StackPanel>
                                     <StackPanel Margin="6,0,0,8">
-                                        <TextBlock Text="Gamma" Style="{StaticResource LabelText}" Margin="0,0,0,4" />
+                                        <Grid Margin="0,0,0,4">
+                                            <TextBlock Text="Gamma" Style="{StaticResource LabelText}"
+                                                       VerticalAlignment="Center" />
+                                            <Button Style="{StaticResource GhostButton}"
+                                                    Width="30" Height="18" Padding="4,0"
+                                                    HorizontalAlignment="Right"
+                                                    Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                                                    ToolTip="重置 Gamma 色轮和 Master"
+                                                    Command="{Binding Grade.ResetGammaCommand}">
+                                                <TextBlock Text="重置" FontSize="10" />
+                                            </Button>
+                                        </Grid>
                                         <controls:ColorWheelPad Width="128" Height="128"
                                                                 HorizontalAlignment="Left"
                                                                 AutomationProperties.Name="Gamma 色轮"
+                                                                ResetCommand="{Binding Grade.ResetGammaCommand}"
                                                                 X="{Binding Grade.GammaX, Mode=TwoWay}"
                                                                 Y="{Binding Grade.GammaY, Mode=TwoWay}" />
                                         <controls:ValueSlider Label="Master" Minimum="-1" Maximum="1" Step="0.01"
@@ -192,10 +216,22 @@
                                                               Value="{Binding Grade.GammaMaster, Mode=TwoWay}" />
                                     </StackPanel>
                                     <StackPanel Margin="0,0,6,8">
-                                        <TextBlock Text="Gain" Style="{StaticResource LabelText}" Margin="0,0,0,4" />
+                                        <Grid Margin="0,0,0,4">
+                                            <TextBlock Text="Gain" Style="{StaticResource LabelText}"
+                                                       VerticalAlignment="Center" />
+                                            <Button Style="{StaticResource GhostButton}"
+                                                    Width="30" Height="18" Padding="4,0"
+                                                    HorizontalAlignment="Right"
+                                                    Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                                                    ToolTip="重置 Gain 色轮和 Master"
+                                                    Command="{Binding Grade.ResetGainCommand}">
+                                                <TextBlock Text="重置" FontSize="10" />
+                                            </Button>
+                                        </Grid>
                                         <controls:ColorWheelPad Width="128" Height="128"
                                                                 HorizontalAlignment="Left"
                                                                 AutomationProperties.Name="Gain 色轮"
+                                                                ResetCommand="{Binding Grade.ResetGainCommand}"
                                                                 X="{Binding Grade.GainX, Mode=TwoWay}"
                                                                 Y="{Binding Grade.GainY, Mode=TwoWay}" />
                                         <controls:ValueSlider Label="Master" Minimum="-1" Maximum="1" Step="0.01"
@@ -203,10 +239,22 @@
                                                               Value="{Binding Grade.GainMaster, Mode=TwoWay}" />
                                     </StackPanel>
                                     <StackPanel Margin="6,0,0,8">
-                                        <TextBlock Text="Offset" Style="{StaticResource LabelText}" Margin="0,0,0,4" />
+                                        <Grid Margin="0,0,0,4">
+                                            <TextBlock Text="Offset" Style="{StaticResource LabelText}"
+                                                       VerticalAlignment="Center" />
+                                            <Button Style="{StaticResource GhostButton}"
+                                                    Width="30" Height="18" Padding="4,0"
+                                                    HorizontalAlignment="Right"
+                                                    Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                                                    ToolTip="重置 Offset 色轮和 Master"
+                                                    Command="{Binding Grade.ResetOffsetCommand}">
+                                                <TextBlock Text="重置" FontSize="10" />
+                                            </Button>
+                                        </Grid>
                                         <controls:ColorWheelPad Width="128" Height="128"
                                                                 HorizontalAlignment="Left"
                                                                 AutomationProperties.Name="Offset 色轮"
+                                                                ResetCommand="{Binding Grade.ResetOffsetCommand}"
                                                                 X="{Binding Grade.OffsetX, Mode=TwoWay}"
                                                                 Y="{Binding Grade.OffsetY, Mode=TwoWay}" />
                                         <controls:ValueSlider Label="Master" Minimum="-1" Maximum="1" Step="0.01"

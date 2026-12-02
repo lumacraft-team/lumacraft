@@ -865,18 +865,24 @@ class SyncActivity : AppCompatActivity() {
         val client = SecureP2pClient(this, key, manager.deviceName())
         try {
             val relay = manager.relayInfo()
-            val hosts = manager.p2pHosts()
+            // p2pHosts 可能来自旧配对（例如电脑网卡切换后只剩不可达地址）；
+            // 把当前 HTTP 同步实际使用的电脑 IP 也加入直连/打洞候选，避免旧记录卡死。
+            val hosts = LinkedHashSet<String>()
+            hosts.addAll(manager.p2pHosts())
+            store.savedEndpoint()?.ip?.takeIf { SyncProtocol.isValidIpHost(it) }?.let { hosts.add(it) }
+            selectedEndpoint?.ip?.takeIf { SyncProtocol.isValidIpHost(it) }?.let { hosts.add(it) }
+            val candidateHosts = hosts.toList()
             // UDP 只依赖 deviceId + p2pKey；即使没有登记 p2pHosts 也应先尝试打洞。
             val deviceId = store.deviceId.trim().lowercase(java.util.Locale.US)
-            if (hosts.isEmpty() && relay == null && deviceId.length != 32) {
+            if (candidateHosts.isEmpty() && relay == null && deviceId.length != 32) {
                 throw P2pConnectionException(getString(R.string.sync_p2p_need_pair))
             }
 
             // 就近原则：局域网 IPv4 → 公网 IPv6 TCP → UDP 打洞（STUN/MQTT）→ 中继。
             var directError: Exception? = null
-            if (hosts.isNotEmpty()) {
+            if (candidateHosts.isNotEmpty()) {
                 try {
-                    client.connectDirectCandidates(hosts, manager.p2pPort())
+                    client.connectDirectCandidates(candidateHosts, manager.p2pPort())
                     p2pClient = client
                     return client
                 } catch (cancel: CancellationException) {
@@ -889,7 +895,7 @@ class SyncActivity : AppCompatActivity() {
             // 配对时登记的安装级 deviceId 用于 MQTT 主题；旧配对没有 deviceId 时跳过 UDP。
             if (deviceId.length == 32) {
                 try {
-                    client.connectUdp(deviceId, manager.p2pPort(), hosts)
+                    client.connectUdp(deviceId, manager.p2pPort(), candidateHosts)
                     p2pClient = client
                     return client
                 } catch (cancel: CancellationException) {

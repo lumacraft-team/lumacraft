@@ -35,10 +35,15 @@ export class P2PCandidate {
 
 export class P2PSignalMessage {
   v: number = SIGNAL_VERSION;
+  /** candidates / discover / endpoints；旧版本缺失时按 candidates 处理。 */
+  type: string = 'candidates';
   role: string = '';
   deviceId: string = '';
   session: string = '';
   ts: number = 0;
+  httpPort: number = 0;
+  p2pPort: number = 0;
+  serverName: string = '';
   candidates: P2PCandidate[] = [];
 }
 

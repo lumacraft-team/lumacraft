@@ -28,7 +28,7 @@ class UdpP2pConnector(
 ) {
 
     companion object {
-        const val MQTT_HOST = "broker-cn.emqx.io"
+        val MQTT_HOSTS = listOf("broker-cn.emqx.io", "test.mosquitto.org")
         const val MQTT_PORT = 1883
         const val CANDIDATE_WAIT_MS = 8_000
         const val PUNCH_TIMEOUT_MS = 12_000
@@ -86,7 +86,23 @@ class UdpP2pConnector(
             val client = Mqtt311Client()
             mqtt = client
             val clientId = "lumacraft-phone-${randomSuffix()}"
-            client.connect(MQTT_HOST, MQTT_PORT, clientId, 6000)
+            var brokerConnected = false
+            var lastBrokerError: Exception? = null
+            for (broker in MQTT_HOSTS) {
+                try {
+                    client.connect(broker, MQTT_PORT, clientId, 6000)
+                    brokerConnected = true
+                    break
+                } catch (e: Exception) {
+                    lastBrokerError = e
+                }
+            }
+            if (!brokerConnected) {
+                throw IOException(
+                    "公共 MQTT 信令不可用：${lastBrokerError?.message ?: "无法连接 broker"}",
+                    lastBrokerError
+                )
+            }
             client.subscribe(listOf(topic), 6000)
             client.startReadLoop { incomingTopic, payload -> onSignal(incomingTopic, payload) }
             publishCandidates(force = true)

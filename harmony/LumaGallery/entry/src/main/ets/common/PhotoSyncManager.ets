@@ -8,6 +8,7 @@ import { CancelToken, OperationCancelledError } from './Async';
 import { BleDiscovery, BleScanOutcome } from './BleDiscovery';
 import { Logger } from './Logger';
 import { PcGallerySaver, PcSaveItem, PcSaveStatus } from './PcGallerySaver';
+import { DiscoveredPc, PcMqttDiscovery } from './PcMqttDiscovery';
 import {
   P2pClient,
   P2pConnectConfig,
@@ -325,11 +326,17 @@ export class PhotoSyncManager {
       Logger.warn('重新发现电脑失败');
     }
     if (discovered.length === 0) {
+      // 跨网段（手机流量/校园网）广播不可达：用已配对的 MQTT 信令向电脑要当前地址。
+      const viaMqtt: SyncConnectionOutcome | null = await this.discoverViaMqtt(saved, token);
+      if (viaMqtt !== null) {
+        return viaMqtt;
+      }
       return new SyncConnectionOutcome(
         SyncConnectionState.FAILED,
         saved,
         null,
-        '无法连接电脑，请确认电脑端已启动「手机同步」、手机与电脑在同一 Wi-Fi，并允许防火墙入站'
+        '无法连接电脑，请确认电脑端已启动「手机同步」、手机与电脑在同一 Wi-Fi，并允许防火墙入站；' +
+          '跨网络请确认电脑端已启用 P2P/中继'
       );
     }
     const ordered: SyncEndpoint[] = [];
@@ -386,12 +393,63 @@ export class PhotoSyncManager {
         '电脑端已解除配对或重置，请重新配对'
       );
     }
+    const viaMqtt: SyncConnectionOutcome | null = await this.discoverViaMqtt(saved, token);
+    if (viaMqtt !== null) {
+      return viaMqtt;
+    }
     return new SyncConnectionOutcome(
       SyncConnectionState.FAILED,
       saved,
       null,
       lastError.length > 0 ? lastError : '已发现电脑，但无法完成连接'
     );
+  }
+
+  /**
+   * 跨网段发现：MQTT 信令返回电脑真实 LAN IPv4 + HTTP/P2P 端口。
+   * 只在广播发现失败时调用；失败返回 null。
+   */
+  private async discoverViaMqtt(saved: SyncEndpoint,
+    token: string): Promise<SyncConnectionOutcome | null> {
+    const deviceId: string = this.store.deviceId.trim();
+    if (deviceId.length !== 32) {
+      return null;
+    }
+    let p2pKey: string = '';
+    try {
+      p2pKey = await this.ensureP2pKey();
+    } catch (err) {
+      return null;
+    }
+    let found: DiscoveredPc | null = null;
+    try {
+      found = await PcMqttDiscovery.discover(deviceId, p2pKey);
+    } catch (err) {
+      Logger.warn(`MQTT 跨网段发现失败：${(err as Error).message}`);
+      return null;
+    }
+    if (found === null) {
+      return null;
+    }
+    for (let i = 0; i < found.hosts.length; i++) {
+      const host: string = found.hosts[i];
+      let ping: SyncPingInfo | null = null;
+      try {
+        ping = await this.client.ping(host, found.httpPort);
+      } catch (err) {
+        continue;
+      }
+      const endpoint = new SyncEndpoint(
+        ping.name.length > 0 ? ping.name : (found.name.length > 0 ? found.name : saved.name),
+        host,
+        found.httpPort);
+      this.store.updateEndpoint(host, found.httpPort, endpoint.name);
+      const outcome = await this.validateToken(endpoint, token, true);
+      if (outcome.state === SyncConnectionState.CONNECTED) {
+        return outcome;
+      }
+    }
+    return null;
   }
 
   /** ping 成功后必须用 /api/status 验证 token；401 表示电脑端已解除配对。 */
@@ -960,7 +1018,12 @@ export class PhotoSyncManager {
     config.deviceName = this.deviceName();
     config.tempDir = `${this.context.cacheDir}/pc_results`;
     const relay = this.store.relayConfig();
-    const hosts = this.store.p2pHosts;
+    const hosts: string[] = this.store.p2pHosts.slice();
+    // 旧配对可能只保存了电脑旧的网卡地址；把当前 HTTP 同步实际使用的 IP 也加入候选。
+    const saved = this.store.savedEndpoint();
+    if (saved !== null && saved.ip.length > 0 && !hosts.includes(saved.ip)) {
+      hosts.push(saved.ip);
+    }
     config.hosts = hosts;
     config.port = this.store.p2pPort;
     if (hosts.length > 0) {

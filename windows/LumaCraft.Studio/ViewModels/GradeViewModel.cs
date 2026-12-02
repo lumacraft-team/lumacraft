@@ -128,6 +128,14 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         ResetActiveCurveCommand = new RelayCommand(
             () => SetCurve(SelectedCurveChannel, CurveText.IdentityText),
             () => true);
+        ResetLiftCommand = new RelayCommand(
+            () => ResetWheel(0, "Lift", nameof(LiftX), nameof(LiftY), nameof(LiftMaster)));
+        ResetGammaCommand = new RelayCommand(
+            () => ResetWheel(1, "Gamma", nameof(GammaX), nameof(GammaY), nameof(GammaMaster)));
+        ResetGainCommand = new RelayCommand(
+            () => ResetWheel(2, "Gain", nameof(GainX), nameof(GainY), nameof(GainMaster)));
+        ResetOffsetCommand = new RelayCommand(
+            () => ResetWheel(3, "Offset", nameof(OffsetX), nameof(OffsetY), nameof(OffsetMaster)));
     }
 
     /// <summary>预览帧就绪（BGRA、预览尺寸）。订阅方负责在 UI 线程创建 WriteableBitmap。</summary>
@@ -152,6 +160,14 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     public RelayCommand RedoCommand { get; }
 
     public RelayCommand ResetActiveCurveCommand { get; }
+
+    public RelayCommand ResetLiftCommand { get; }
+
+    public RelayCommand ResetGammaCommand { get; }
+
+    public RelayCommand ResetGainCommand { get; }
+
+    public RelayCommand ResetOffsetCommand { get; }
 
     public bool CanUndo => _historyIndex > 0;
 
@@ -785,6 +801,23 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         ScheduleRender();
         BeginHistoryCommit(label);
         StateChanged?.Invoke();
+    }
+
+    /// <summary>重置单个色轮：X/Y 回到中心，并清零同一行的 Master。</summary>
+    private void ResetWheel(int wheelIndex, string label, params string[] propertyNames)
+    {
+        ColorWheelValue current = GetWheel(_state.Wheels, wheelIndex);
+        if (current.Red == 0 && current.Green == 0 && current.Blue == 0 && current.Master == 0)
+        {
+            return;
+        }
+
+        ColorWheels wheels = WithWheel(_state.Wheels, wheelIndex, new ColorWheelValue(0, 0, 0, 0));
+        Mutate(
+            _state with { Wheels = wheels },
+            $"{label} 色轮重置",
+            propertyNames[0],
+            propertyNames[1..]);
     }
 
     private void SetWheel(

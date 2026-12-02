@@ -42,14 +42,10 @@ public static class LanAddress
                 foreach (UnicastIPAddressInformation unicast in properties.UnicastAddresses)
                 {
                     IPAddress address = unicast.Address;
-                    if (address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(address))
+                    if (address.AddressFamily != AddressFamily.InterNetwork ||
+                        !IsUsableIPv4(address))
                     {
                         continue;
-                    }
-
-                    if (address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
-                    {
-                        continue; // 自动专用地址，通常不可达
                     }
 
                     int score = hasGateway ? 2 : 1;
@@ -72,5 +68,45 @@ public static class LanAddress
         {
             return IPAddress.Loopback;
         }
+    }
+
+    /// <summary>
+    /// 可作为局域网候选的 IPv4：
+    /// 排除回环、0.0.0.0/8、APIPA 169.254/16、组播/广播，以及 Clash/Meta 等代理
+    /// 常用的 fake-IP 段 198.18.0.0/15（该地址手机不可达）。
+    /// </summary>
+    public static bool IsUsableIPv4(IPAddress address)
+    {
+        if (address.AddressFamily != AddressFamily.InterNetwork ||
+            IPAddress.IsLoopback(address) ||
+            address.Equals(IPAddress.Any) ||
+            address.Equals(IPAddress.Broadcast))
+        {
+            return false;
+        }
+
+        byte[] bytes = address.GetAddressBytes();
+        if (bytes.Length != 4)
+        {
+            return false;
+        }
+
+        if (bytes[0] == 0 || bytes[0] >= 224)
+        {
+            return false;
+        }
+
+        if (bytes[0] == 169 && bytes[1] == 254)
+        {
+            return false;
+        }
+
+        // 198.18.0.0/15：RFC 2544 基准测试段，被 Clash/Meta 等 TUN 用作 fake-ip。
+        if (bytes[0] == 198 && (bytes[1] == 18 || bytes[1] == 19))
+        {
+            return false;
+        }
+
+        return true;
     }
 }

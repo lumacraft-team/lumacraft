@@ -152,8 +152,11 @@ class PhotoSyncManager(
             emptyList()
         }
         if (discovered.isEmpty()) {
+            // 跨网段（手机流量/校园网）广播不可达：用已配对的 MQTT 信令向电脑要当前地址。
+            discoverViaMqtt(token, savedEndpoint)?.let { return@withContext it }
             return@withContext SyncConnectionResult.Failed(
-                "无法连接电脑，请确认电脑端已启动、手机与电脑在同一 Wi-Fi，并允许防火墙入站",
+                "无法连接电脑，请确认电脑端已启动、手机与电脑在同一 Wi-Fi，并允许防火墙入站；" +
+                    "跨网络请确认电脑端已启用 P2P/中继",
                 savedEndpoint
             )
         }
@@ -194,10 +197,52 @@ class PhotoSyncManager(
             markRepairRequired()
             return@withContext SyncConnectionResult.TokenInvalid(rejectedEndpoint)
         }
+        discoverViaMqtt(token, savedEndpoint)?.let { return@withContext it }
         SyncConnectionResult.Failed(
             lastError ?: "已发现电脑，但无法完成连接",
             savedEndpoint
         )
+    }
+
+    /**
+     * 跨网段发现：MQTT 信令返回电脑真实 LAN IPv4 + HTTP/P2P 端口。
+     * 只在广播发现失败时调用；失败返回 null，由调用方继续回退。
+     */
+    private suspend fun discoverViaMqtt(
+        token: String,
+        savedEndpoint: SyncEndpoint
+    ): SyncConnectionResult? {
+        val p2pKey = store.p2pKey
+        val deviceId = store.deviceId.trim()
+        if (p2pKey.isNullOrBlank() || deviceId.length != 32) {
+            return null
+        }
+        val found = try {
+            PcMqttDiscovery.discover(deviceId, p2pKey)
+        } catch (e: Exception) {
+            Log.i(TAG, "MQTT 跨网段发现失败：${e.message}")
+            null
+        } ?: return null
+
+        for (host in found.hosts) {
+            val ping = try {
+                client.ping(host, found.httpPort)
+            } catch (e: SyncException) {
+                Log.i(TAG, "MQTT 发现地址不可用：$host:${found.httpPort}：${e.message}")
+                continue
+            }
+            val endpoint = SyncEndpoint(
+                ping.name.ifBlank { found.name.ifBlank { savedEndpoint.name } },
+                host,
+                found.httpPort
+            )
+            store.updateEndpoint(host, found.httpPort, endpoint.name)
+            val result = validateToken(endpoint, token, markRepairOnAuth = true)
+            if (result is SyncConnectionResult.Connected) {
+                return result
+            }
+        }
+        return null
     }
 
     /**

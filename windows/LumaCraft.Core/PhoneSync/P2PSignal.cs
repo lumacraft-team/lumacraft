@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Channels;
 
 namespace LumaCraft.Core.PhoneSync;
@@ -106,10 +107,17 @@ public readonly record struct P2PCandidate(string Ip, int Port, string Kind)
 public sealed class P2PSignalMessage
 {
     public int V { get; set; } = 3;
+    /// <summary>candidates / discover / endpoints；旧版本缺失时按 candidates 处理。</summary>
+    public string Type { get; set; } = "candidates";
     public string Role { get; set; } = string.Empty;
     public string DeviceId { get; set; } = string.Empty;
     public string Session { get; set; } = string.Empty;
     public long Ts { get; set; }
+    public int HttpPort { get; set; }
+    // camelCase 策略会把 P2PPort 写成 "p2PPort"，与手机端约定的 "p2pPort" 不一致。
+    [JsonPropertyName("p2pPort")]
+    public int P2PPort { get; set; }
+    public string ServerName { get; set; } = string.Empty;
     public List<P2PCandidate> Candidates { get; set; } = [];
 }
 
@@ -426,6 +434,8 @@ public sealed class P2PUdpTransport : IAsyncDisposable
     public const int PunchTimeoutMs = 12_000;
 
     private readonly int _port;
+    private readonly int _httpPort;
+    private readonly string _serverName;
     private readonly IReadOnlyList<(string DeviceId, string P2PKey)> _devices;
     private readonly Func<Stream, string, Task> _onConnection;
     private readonly Action<string> _diagnostic;
@@ -450,11 +460,15 @@ public sealed class P2PUdpTransport : IAsyncDisposable
 
     public P2PUdpTransport(
         int port,
+        int httpPort,
+        string serverName,
         IReadOnlyList<(string DeviceId, string P2PKey)> devices,
         Func<Stream, string, Task> onConnection,
         Action<string> diagnostic)
     {
         _port = port;
+        _httpPort = httpPort;
+        _serverName = serverName;
         _devices = devices;
         _onConnection = onConnection;
         _diagnostic = diagnostic;
@@ -600,10 +614,14 @@ public sealed class P2PUdpTransport : IAsyncDisposable
                 byte[] key = P2PSignalCrypto.DeriveSignalKey(p2pKey);
                 string json = JsonSerializer.Serialize(new P2PSignalMessage
                 {
+                    Type = "candidates",
                     Role = "pc",
                     DeviceId = deviceId,
                     Session = Convert.ToHexString(_session).ToLowerInvariant(),
                     Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    HttpPort = _httpPort,
+                    P2PPort = _port,
+                    ServerName = _serverName,
                     Candidates = _localCandidates.ToList(),
                 }, SignalJsonOptions);
                 string body = P2PSignalCrypto.EncryptSignal(key, topic, json);
@@ -617,6 +635,36 @@ public sealed class P2PUdpTransport : IAsyncDisposable
                 // 单设备失败继续下一个。
             }
         }
+    }
+
+    private async Task PublishEndpointsAsync(
+        string deviceId,
+        string p2pKey,
+        string topic,
+        CancellationToken cancellationToken)
+    {
+        Mqtt311Client? mqtt = _mqtt;
+        if (mqtt is null || !mqtt.Connected)
+        {
+            return;
+        }
+
+        byte[] key = P2PSignalCrypto.DeriveSignalKey(p2pKey);
+        string json = JsonSerializer.Serialize(new P2PSignalMessage
+        {
+            Type = "endpoints",
+            Role = "pc",
+            DeviceId = deviceId,
+            Session = Convert.ToHexString(_session).ToLowerInvariant(),
+            Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            HttpPort = _httpPort,
+            P2PPort = _port,
+            ServerName = _serverName,
+            Candidates = _localCandidates.ToList(),
+        }, SignalJsonOptions);
+        string body = P2PSignalCrypto.EncryptSignal(key, topic, json);
+        await mqtt.PublishAsync(topic, Encoding.UTF8.GetBytes(body), cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private void OnSignalPayload(string topic, byte[] payload)
@@ -662,6 +710,25 @@ public sealed class P2PUdpTransport : IAsyncDisposable
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (message.Ts <= 0 || Math.Abs(now - message.Ts) > 120_000)
         {
+            return;
+        }
+
+        // 手机请求“当前电脑地址”：即使跨网段/广播不可达，也能通过已配对的 MQTT 信令拿到
+        // 真实 LAN IPv4 + HTTP/P2P 端口，用于自动连接，不再需要手输 IP。
+        if (string.Equals(message.Type, "discover", StringComparison.OrdinalIgnoreCase))
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await PublishEndpointsAsync(deviceId, device.Value.P2PKey, topic, _cts.Token)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // 手机侧超时后会重试或回退手动地址。
+                }
+            });
             return;
         }
 
@@ -825,9 +892,7 @@ public sealed class P2PUdpTransport : IAsyncDisposable
 
                 foreach (UnicastIPAddressInformation unicast in network.GetIPProperties().UnicastAddresses)
                 {
-                    if (unicast.Address.AddressFamily != AddressFamily.InterNetwork ||
-                        IPAddress.IsLoopback(unicast.Address) ||
-                        unicast.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
+                    if (!LanAddress.IsUsableIPv4(unicast.Address))
                     {
                         continue;
                     }

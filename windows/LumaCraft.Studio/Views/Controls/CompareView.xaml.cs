@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using LumaCraft.Studio.ViewModels;
@@ -182,17 +181,39 @@ public partial class CompareView : UserControl
     /// </summary>
     private Rect GetImageContentRect(Image image)
     {
-        double stageWidth = Math.Max(1, Stage.ActualWidth);
-        double stageHeight = Math.Max(1, Stage.ActualHeight);
-        if (image.Source is BitmapSource bitmap && bitmap.Width > 0 && bitmap.Height > 0)
+        // 用 Image 自身的 ActualWidth/Height 计算 Uniform 内容矩形，再换算到 Stage 坐标。
+        // 不能假设两张图尺寸/元素原点完全一致；否则对比线会与像素分界漂移。
+        double viewWidth = image.ActualWidth > 0.5 ? image.ActualWidth : Stage.ActualWidth;
+        double viewHeight = image.ActualHeight > 0.5 ? image.ActualHeight : Stage.ActualHeight;
+        viewWidth = Math.Max(1, viewWidth);
+        viewHeight = Math.Max(1, viewHeight);
+
+        double originX = 0;
+        double originY = 0;
+        try
         {
-            double scale = Math.Min(stageWidth / bitmap.Width, stageHeight / bitmap.Height);
-            double width = bitmap.Width * scale;
-            double height = bitmap.Height * scale;
-            return new Rect((stageWidth - width) / 2, (stageHeight - height) / 2, width, height);
+            Point origin = image.TranslatePoint(new Point(0, 0), Stage);
+            originX = origin.X;
+            originY = origin.Y;
+        }
+        catch (InvalidOperationException)
+        {
+            // 布局尚未完成：按 (0,0) 处理。
         }
 
-        return new Rect(0, 0, stageWidth, stageHeight);
+        if (image.Source is BitmapSource bitmap && bitmap.Width > 0 && bitmap.Height > 0)
+        {
+            double scale = Math.Min(viewWidth / bitmap.Width, viewHeight / bitmap.Height);
+            double width = bitmap.Width * scale;
+            double height = bitmap.Height * scale;
+            return new Rect(
+                originX + (viewWidth - width) / 2,
+                originY + (viewHeight - height) / 2,
+                width,
+                height);
+        }
+
+        return new Rect(originX, originY, viewWidth, viewHeight);
     }
 
     private void ApplyDividerClip()
@@ -213,8 +234,27 @@ public partial class CompareView : UserControl
         double splitX = content.Left + Math.Clamp(_splitFraction, 0.02, 0.98) * content.Width;
         if (AfterImageControl.Visibility == Visibility.Visible)
         {
+            // Clip 使用 Image 本地坐标：把 Stage 的 splitX 减去 AfterImage 原点，
+            // 这样即使两张图元素原点/尺寸不同，像素分界仍与分割线重合。
+            double afterOriginX = 0;
+            try
+            {
+                afterOriginX = AfterImageControl.TranslatePoint(new Point(0, 0), Stage).X;
+            }
+            catch (InvalidOperationException)
+            {
+                // 布局尚未完成。
+            }
+
+            double afterWidth = AfterImageControl.ActualWidth > 0.5
+                ? AfterImageControl.ActualWidth
+                : stageWidth;
+            double afterHeight = AfterImageControl.ActualHeight > 0.5
+                ? AfterImageControl.ActualHeight
+                : stageHeight;
+            double localSplitX = splitX - afterOriginX;
             AfterImageControl.Clip = new RectangleGeometry(
-                new Rect(splitX, 0, Math.Max(0, stageWidth - splitX), stageHeight));
+                new Rect(localSplitX, 0, Math.Max(0, afterWidth - localSplitX), afterHeight));
         }
         else
         {
@@ -396,13 +436,12 @@ public partial class CompareView : UserControl
 
     private void Image_TargetUpdated(object sender, DataTransferEventArgs e)
     {
-        if (sender is Image image && image.Source is not null)
+        if (sender is Image image)
         {
-            var animation = new DoubleAnimation(0.4, 1.0, TimeSpan.FromMilliseconds(200))
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-            };
-            image.BeginAnimation(OpacityProperty, animation, HandoffBehavior.SnapshotAndReplace);
+            // 拖动色轮时预览每 50ms 更新一次；不能每帧从 0.4 淡入到 1，
+            // 否则会持续闪烁。这里只保证不透明度为 1，不做逐帧动画。
+            image.BeginAnimation(OpacityProperty, null);
+            image.Opacity = 1;
         }
     }
 }

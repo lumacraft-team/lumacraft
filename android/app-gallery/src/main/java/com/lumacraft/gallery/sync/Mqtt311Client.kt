@@ -65,7 +65,13 @@ class Mqtt311Client {
         val suback = readPacketWithTimeout(timeoutMs)
         // [固定头][packetId 2 字节][returnCode 1 字节]，共 4 字节。
         if (suback.size < 4 || (suback[0].toInt() ushr 4) != 9) {
-            throw IOException("MQTT SUBACK 失败")
+            throw IOException("MQTT SUBACK 失败（未收到订阅确认）")
+        }
+        val returnCode = suback[3].toInt() and 0xFF
+        if (returnCode >= 0x80) {
+            throw IOException(
+                "MQTT SUBACK 拒绝：broker 不允许订阅该主题（code=$returnCode）"
+            )
         }
     }
 

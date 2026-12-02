@@ -352,11 +352,11 @@ public sealed partial class PhoneSyncServer
     /// </summary>
     private string[] GetP2PHostsForResponseLocked()
     {
-        var hosts = new List<string>(4);
-        string ipv4 = _localAddress.ToString();
-        if (!string.IsNullOrWhiteSpace(ipv4))
+        var hosts = new List<string>(8);
+        // 首选当前发现/绑定使用的地址；它可能是 fake-IP 时必须跳过。
+        if (LanAddress.IsUsableIPv4(_localAddress))
         {
-            hosts.Add(ipv4);
+            hosts.Add(_localAddress.ToString());
         }
 
         try
@@ -372,11 +372,17 @@ public sealed partial class PhoneSyncServer
                 foreach (UnicastIPAddressInformation address in nic.GetIPProperties().UnicastAddresses)
                 {
                     IPAddress candidate = address.Address;
-                    if (candidate.AddressFamily != AddressFamily.InterNetworkV6 ||
-                        candidate.Equals(IPAddress.IPv6Loopback) ||
-                        candidate.IsIPv6LinkLocal ||
-                        candidate.IsIPv6SiteLocal ||
-                        candidate.IsIPv6Multicast)
+                    bool usable = candidate.AddressFamily switch
+                    {
+                        AddressFamily.InterNetwork => LanAddress.IsUsableIPv4(candidate),
+                        AddressFamily.InterNetworkV6 =>
+                            !candidate.Equals(IPAddress.IPv6Loopback) &&
+                            !candidate.IsIPv6LinkLocal &&
+                            !candidate.IsIPv6SiteLocal &&
+                            !candidate.IsIPv6Multicast,
+                        _ => false,
+                    };
+                    if (!usable)
                     {
                         continue;
                     }
@@ -392,6 +398,23 @@ public sealed partial class PhoneSyncServer
         catch (Exception ex) when (ex is NetworkInformationException or PlatformNotSupportedException)
         {
             // 读取网卡信息失败时只保留 IPv4，配对/直连仍可用。
+        }
+
+        // 绑定回环（测试/单机）时，回环也是有效候选；真实 P2P 默认绑定 Any，不会进入这里。
+        if (IPAddress.IsLoopback(_localAddress) ||
+            (_options.BindAddress is not null && IPAddress.IsLoopback(_options.BindAddress)))
+        {
+            string loopback = IPAddress.Loopback.ToString();
+            if (!hosts.Contains(loopback, StringComparer.OrdinalIgnoreCase))
+            {
+                hosts.Add(loopback);
+            }
+        }
+
+        // 没有任何可用物理网卡时，回退到实际绑定地址，保证配对响应仍有候选。
+        if (hosts.Count == 0 && !_localAddress.Equals(IPAddress.Any))
+        {
+            hosts.Add(_localAddress.ToString());
         }
 
         return hosts.ToArray();
@@ -709,6 +732,8 @@ public sealed partial class PhoneSyncServer
         int udpPort = _boundP2PPort > 0 ? _boundP2PPort : _options.P2PPort;
         var transport = new P2PUdpTransport(
             udpPort,
+            _boundHttpPort > 0 ? _boundHttpPort : _options.HttpPort,
+            _settings.ServerName,
             devices,
             (stream, remote) => HandleP2PConnectionAsync(stream, remote, cancellationToken),
             RaiseDiagnostic);
