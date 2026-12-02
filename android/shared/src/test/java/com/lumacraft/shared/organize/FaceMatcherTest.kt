@@ -67,4 +67,41 @@ class FaceMatcherTest {
         val expected = embeddingDistance * FaceMatcher.EMBEDDING_WEIGHT
         assertEquals(expected, FaceMatcher.distance(first, second), 0.0001f)
     }
+
+    @Test
+    fun `中等姿态与光照变化在同一人阈值内`() {
+        // 10 bit dHash 差异 + 轻微灰度整体偏移，仍应判定为同一人（放宽后的阈值）。
+        val first = FaceFeature(
+            hash = 0x0FF0L,
+            embedding = ByteArray(FaceMatcher.EMBEDDING_SIZE) { 128.toByte() },
+            quality = 0.8f,
+            sizePx = 80
+        )
+        val second = FaceFeature(
+            hash = 0x0FF0L xor 0x03FFL,
+            embedding = ByteArray(FaceMatcher.EMBEDDING_SIZE) { (128 + 12).toByte() },
+            quality = 0.8f,
+            sizePx = 80
+        )
+        assertEquals(10, FaceMatcher.hammingDistance(first.hash, second.hash))
+        assertTrue(FaceMatcher.distance(first, second) <= FaceMatcher.MAX_MATCH_DISTANCE)
+        assertTrue(FaceMatcher.isSamePerson(first, second))
+    }
+
+    @Test
+    fun `差异明显的人脸不会被当作同一人`() {
+        val first = FaceFeature(
+            hash = 0x1234_5678L,
+            embedding = ByteArray(FaceMatcher.EMBEDDING_SIZE) { 60.toByte() },
+            quality = 0.8f,
+            sizePx = 80
+        )
+        val second = FaceFeature(
+            hash = 0x7654_3210L,
+            embedding = ByteArray(FaceMatcher.EMBEDDING_SIZE) { 190.toByte() },
+            quality = 0.8f,
+            sizePx = 80
+        )
+        assertFalse(FaceMatcher.isSamePerson(first, second))
+    }
 }

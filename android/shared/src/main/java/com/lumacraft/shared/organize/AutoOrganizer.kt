@@ -132,9 +132,9 @@ class AutoOrganizer(
                         0,
                         -1,
                         if (effectiveMode == OrganizerScanMode.DEEP) {
-                            "深度增量缺少完整基线或缓存不可用，已回退完整深度扫描"
+                            "深度续扫缺少完整基线或缓存不可用，已回退完整深度扫描"
                         } else {
-                            "快速增量缺少扫描水位或缓存不可用，已回退完整快速扫描"
+                            "快速扫描缺少扫描水位或缓存不可用，已回退完整快速扫描"
                         }
                     )
                 )
@@ -320,7 +320,7 @@ class AutoOrganizer(
                 Phase.QUERYING,
                 0,
                 -1,
-                "正在查找上次扫描后的新增/变化照片（${if (quick) "快速" else "深度"}增量）"
+                "正在查找上次扫描后的新增/变化照片"
             )
         )
         val newImages = queryImagesIncremental(watermark, maxAnalyzedImages, progress)
@@ -336,7 +336,7 @@ class AutoOrganizer(
                     progress,
                     OrganizerProgress(
                         Phase.QUERYING, 0, -1,
-                        "检测到大量已分析照片发生变化，增量水位不可靠，已回退完整" +
+                        "检测到大量已分析照片发生变化，扫描水位不可靠，已回退完整" +
                             (if (quick) "快速" else "深度") + "扫描"
                     )
                 )
@@ -360,7 +360,7 @@ class AutoOrganizer(
                 Phase.ANALYZING,
                 0,
                 minOf(newImages.size, effectiveMax),
-                if (quick) "快速增量：正在分析新增照片" else "深度增量：正在检测新增照片人脸"
+                if (quick) "快速扫描：正在分析新增照片" else "深度续扫：正在检测新增照片人脸"
             )
         )
         val analyses = analyzeImages(
@@ -432,7 +432,7 @@ class AutoOrganizer(
                     Phase.DONE,
                     newImages.size,
                     newImages.size,
-                    "媒体库状态不可用，本次增量未写入；请稍后重试或完整重扫"
+                    "媒体库状态不可用，本次续扫未写入；请稍后重试或使用深度扫描"
                 )
             )
             return cached
@@ -477,7 +477,7 @@ class AutoOrganizer(
         )
         notifyProgress(
             progress,
-            OrganizerProgress(Phase.SAVING, newImages.size, newImages.size, "正在写入增量结果")
+            OrganizerProgress(Phase.SAVING, newImages.size, newImages.size, "正在写入整理结果")
         )
         writeCache(result)
         notifyProgress(
@@ -486,7 +486,7 @@ class AutoOrganizer(
                 Phase.DONE,
                 newImages.size,
                 newImages.size,
-                "${if (quick) "快速" else "深度"}增量扫描完成：新增/变化 ${newImages.size} 张"
+                "${if (quick) "快速" else "深度"}扫描完成：新增/变化 ${newImages.size} 张"
             )
         )
         return result
@@ -1110,6 +1110,11 @@ class AutoOrganizer(
     /** 读取全部持久人物。 */
     suspend fun loadPeople(): List<FacePerson> = withContext(Dispatchers.IO) {
         faceStore.snapshot().persons
+    }
+
+    /** 是否已完成过一次完整深度扫描（决定 UI 的「深度续扫」入口）。 */
+    suspend fun hasDeepScanBaseline(): Boolean = withContext(Dispatchers.IO) {
+        faceStore.snapshot().fullScanCompleted
     }
 
     /** 重命名人物并持久化。 */

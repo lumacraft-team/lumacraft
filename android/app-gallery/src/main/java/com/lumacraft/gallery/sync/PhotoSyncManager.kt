@@ -82,6 +82,21 @@ class PhotoSyncManager(
 
     fun lastSyncAtMs(): Long = store.lastSyncAtMs
 
+    /** P2P v2 凭证（旧配对自动按 token 兼容派生）。 */
+    fun p2pKey(): String? = store.p2pKey
+
+    fun p2pPort(): Int = store.p2pPort
+
+    fun relayInfo(): RelayInfo? = store.relay
+
+    fun saveRelaySettings(host: String?, port: Int, room: String?) {
+        store.saveRelay(host, port, room)
+    }
+
+    fun lastProcessedAtMs(): Long = store.lastProcessedAtMs
+
+    fun lastProcessedJobId(): String? = store.lastProcessedJobId
+
     // ---------------------------------------------------------------------
     // 发现 / 连接 / 配对
     // ---------------------------------------------------------------------
@@ -183,28 +198,41 @@ class PhotoSyncManager(
     }
 
     /**
-     * 使用 6 位配对码绑定电脑并保存 token。
+     * 使用 6 位配对码或 BLE 一次性票据绑定电脑并保存 token 与 P2P v2 密钥。
+     *
+     * 蓝牙票据优先：存在有效 ticket 时不再发送 code（票据替代配对码）。
      *
      * @throws SyncAuthException 配对码错误/过频。
      * @throws SyncNetworkException 电脑不可达。
      */
-    suspend fun pair(endpoint: SyncEndpoint, code: String): SyncConnectionResult =
-        withContext(Dispatchers.IO) {
-            if (!SyncProtocol.isValidPairingCode(code)) {
-                throw SyncProtocolException("配对码应为 6 位数字")
-            }
-            val credentials = client.pair(
-                host = endpoint.ip,
-                port = endpoint.port,
-                code = code,
-                deviceName = deviceName()
-            )
-            store.savePairing(
-                ip = endpoint.ip,
-                port = endpoint.port,
-                token = credentials.token,
-                computerName = credentials.serverName
-            )
+    suspend fun pair(
+        endpoint: SyncEndpoint,
+        code: String,
+        bleTicket: String? = endpoint.ticket
+    ): SyncConnectionResult = withContext(Dispatchers.IO) {
+        val ticket = bleTicket?.trim()?.ifBlank { null }
+            ?.takeIf { SyncProtocol.isValidBleTicket(it) }
+        if (ticket == null && !SyncProtocol.isValidPairingCode(code)) {
+            throw SyncProtocolException("请输入 6 位数字配对码或靠近电脑使用蓝牙配对")
+        }
+        val clientKey = SyncProtocol.newClientKey()
+        val credentials = client.pair(
+            host = endpoint.ip,
+            port = endpoint.port,
+            code = if (ticket == null) code else "",
+            deviceName = deviceName(),
+            clientKey = clientKey,
+            bleTicket = ticket
+        )
+        store.savePairing(
+            ip = endpoint.ip,
+            port = endpoint.port,
+            token = credentials.token,
+            computerName = credentials.serverName,
+            p2pKey = credentials.p2pKey,
+            p2pPort = credentials.p2pPort,
+            relay = credentials.relay
+        )
             val saved = SyncEndpoint(credentials.serverName, endpoint.ip, endpoint.port)
             // 配对已成功；状态查询失败不影响绑定结果。
             val status = try {
@@ -303,6 +331,9 @@ class PhotoSyncManager(
         }
         return SyncRunResult.Completed(uris.size, succeeded, failures)
     }
+
+    /** 供电脑处理流程解析选择器 Uri 的展示文件名（IO 查询，调用方应在后台线程）。 */
+    fun displayNameFor(uri: Uri): String = safeDisplayName(uri, 0)
 
     private fun safeDisplayName(uri: Uri, index: Int): String {
         return try {
@@ -614,6 +645,148 @@ class PhotoSyncManager(
         return result
     }
 
+    // ---------------------------------------------------------------------
+    // 电脑处理候选照片
+    // ---------------------------------------------------------------------
+
+    /**
+     * 查询可送到电脑处理的新照片（不标记为已同步、不影响自动同步水位）。
+     *
+     * 水位取最近一次电脑处理成功的最大 DATE_ADDED；首次使用（无处理水位）回看
+     * [FIRST_BATCH_WINDOW_SECONDS] 天内。同一秒内已处理过的较小 _ID 会跳过，
+     * 结果相册 `Pictures/LumaCraft` 中由电脑回传的图片不再作为候选，避免循环处理。
+     */
+    suspend fun queryProcessCandidates(
+        limit: Int = SyncProtocol.P2P_MAX_BATCH_PHOTOS
+    ): List<ProcessCandidate> = withContext(Dispatchers.IO) {
+        queryProcessCandidatesBlocking(limit)
+    }
+
+    /** 记录最近一次电脑处理任务（手动选片没有媒体 id 时也会持久化 jobId/时间）。 */
+    fun recordProcessedJob(jobId: String?) {
+        store.markProcessed(
+            jobId = jobId,
+            mediaId = 0L,
+            dateAddedSeconds = 0L,
+            nowMs = clock()
+        )
+    }
+
+    /** 记录一张照片已完成电脑处理；供 UI 在处理循环中调用。 */
+    fun markPhotoProcessed(jobId: String?, candidate: ProcessCandidate) {
+        store.markProcessed(
+            jobId = jobId,
+            mediaId = candidate.id,
+            dateAddedSeconds = candidate.dateAddedSeconds,
+            nowMs = clock()
+        )
+    }
+
+    private fun queryProcessCandidatesBlocking(limit: Int): List<ProcessCandidate> {
+        if (!MediaPermissions.hasAnyAccess(appContext)) return emptyList()
+        val safeLimit = limit.coerceIn(1, SyncProtocol.P2P_MAX_BATCH_PHOTOS)
+        val processedWatermark = store.lastProcessedDateAddedSeconds
+        val processedId = store.lastProcessedMediaId
+        val baseWatermark = if (processedWatermark > 0L) {
+            processedWatermark
+        } else {
+            (clock() / 1000L - FIRST_BATCH_WINDOW_SECONDS).coerceAtLeast(0L)
+        }
+
+        val projection = mutableListOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.DATE_ADDED
+        )
+        val hasRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        if (hasRelativePath) projection.add(MediaStore.MediaColumns.RELATIVE_PATH)
+
+        val queryArgs = Bundle().apply {
+            putString(
+                ContentResolver.QUERY_ARG_SQL_SELECTION,
+                "${MediaStore.MediaColumns.DATE_ADDED} >= ?"
+            )
+            putStringArray(
+                ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
+                arrayOf(baseWatermark.toString())
+            )
+            putString(
+                ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
+                "${MediaStore.MediaColumns.DATE_ADDED} ASC, ${MediaStore.MediaColumns._ID} ASC"
+            )
+            putInt(ContentResolver.QUERY_ARG_LIMIT, SCAN_ROW_LIMIT)
+        }
+
+        val result = ArrayList<ProcessCandidate>(safeLimit)
+        try {
+            resolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection.toTypedArray(),
+                queryArgs,
+                null
+            )?.use { cursor ->
+                val idIndex = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                if (idIndex < 0) return emptyList()
+                val nameIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val mimeIndex = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+                val dateIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
+                val pathIndex = if (hasRelativePath) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                } else {
+                    -1
+                }
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idIndex)
+                    if (id <= 0L) continue
+                    val dateAdded = if (dateIndex >= 0 && !cursor.isNull(dateIndex)) {
+                        cursor.getLong(dateIndex)
+                    } else {
+                        0L
+                    }
+                    if (dateAdded <= 0L) continue
+                    if (processedWatermark > 0L &&
+                        dateAdded == processedWatermark &&
+                        id <= processedId
+                    ) {
+                        continue
+                    }
+                    if (pathIndex >= 0 && !cursor.isNull(pathIndex)) {
+                        val path = cursor.getString(pathIndex).orEmpty()
+                        if (path.contains("LumaCraft", ignoreCase = true)) continue
+                    }
+                    val rawName = if (nameIndex >= 0 && !cursor.isNull(nameIndex)) {
+                        cursor.getString(nameIndex)
+                    } else {
+                        null
+                    }
+                    val mime = if (mimeIndex >= 0 && !cursor.isNull(mimeIndex)) {
+                        cursor.getString(mimeIndex)
+                    } else {
+                        null
+                    }
+                    result.add(
+                        ProcessCandidate(
+                            uri = ContentUris.withAppendedId(
+                                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                id
+                            ),
+                            id = id,
+                            displayName = SyncProtocol.sanitizeUploadFilename(rawName, mime),
+                            mimeType = mime,
+                            dateAddedSeconds = dateAdded
+                        )
+                    )
+                    if (result.size >= safeLimit) break
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "查询待电脑处理照片失败", e)
+            return emptyList()
+        }
+        return result
+    }
+
     private fun ensureLocalNetwork() {
         val manager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE)
             as? ConnectivityManager ?: return
@@ -629,7 +802,8 @@ class PhotoSyncManager(
         }
     }
 
-    private fun deviceName(): String {
+    /** 供 P2P 客户端 HELLO 使用的设备名。 */
+    fun deviceName(): String {
         // 优先使用系统设置里的设备名（用户可在设置中修改），没有时回退到厂商 + 型号。
         val systemName = runCatching {
             Settings.Global.getString(resolver, "device_name")
@@ -657,6 +831,15 @@ class PhotoSyncManager(
         val dateAddedSeconds: Long
     )
 
+    /** 可送到电脑处理的照片（不动自动同步状态）。 */
+    data class ProcessCandidate(
+        val uri: Uri,
+        val id: Long,
+        val displayName: String,
+        val mimeType: String?,
+        val dateAddedSeconds: Long
+    )
+
     companion object {
         private const val TAG = "PhotoSyncManager"
 
@@ -673,6 +856,9 @@ class PhotoSyncManager(
 
         /** 一次查询最多扫描的媒体行数（已同步 id 在内存中过滤）。 */
         private const val SCAN_ROW_LIMIT = 500
+
+        /** 首次“自动批量处理新照片”回看窗口：7 天。 */
+        private const val FIRST_BATCH_WINDOW_SECONDS = 7L * 24L * 3600L
 
         @Volatile
         private var instance: PhotoSyncManager? = null

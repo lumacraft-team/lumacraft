@@ -33,6 +33,10 @@
       "value": "用于把你通过系统照片选择器加入人物小类的照片访问权限持久化，重启后仍可查看"
     },
     {
+      "name": "permission_reason_bluetooth",
+      "value": "用于发现附近电脑的蓝牙配对广播，配对时无需手动输入配对码"
+    },
+    {
       "name": "common_close",
       "value": "关闭"
     },

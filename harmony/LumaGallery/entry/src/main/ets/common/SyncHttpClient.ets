@@ -67,9 +67,10 @@ export class SyncHttpClient {
   }
 
   async pair(host: string, port: number, code: string,
-    deviceName: string): Promise<SyncPairCredentials> {
+    deviceName: string, clientKey: string = '',
+    bleTicket: string = ''): Promise<SyncPairCredentials> {
     this.validateTarget(host, port);
-    const body = encodePairRequest(code, deviceName);
+    const body = encodePairRequest(code, deviceName, clientKey, bleTicket);
     const headers = this.baseHeaders('', '');
     headers['Content-Type'] = 'application/json; charset=utf-8';
     const raw = await this.send(

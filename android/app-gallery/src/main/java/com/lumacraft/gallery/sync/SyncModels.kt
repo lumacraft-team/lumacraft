@@ -12,13 +12,31 @@ package com.lumacraft.gallery.sync
 data class SyncEndpoint(
     val name: String,
     val ip: String,
-    val port: Int = SyncProtocol.HTTP_PORT
+    val port: Int = SyncProtocol.HTTP_PORT,
+    /** BLE 广播携带的一次性配对票据（16 位十六进制）；null 表示经 UDP/手动发现。 */
+    val ticket: String? = null
 ) {
     /** 用于日志/界面的 ip:port。 */
     val address: String get() = "$ip:$port"
 
     /** 电脑名缺失时用 IP 兜底，避免界面出现空白标题。 */
     val displayName: String get() = name.ifBlank { ip }
+
+    val viaBluetooth: Boolean get() = !ticket.isNullOrBlank()
+}
+
+/** 中继配置（由配对响应或用户手动填写）。 */
+data class RelayInfo(
+    val host: String,
+    val port: Int = SyncProtocol.RELAY_PORT,
+    val room: String
+) {
+    val isValid: Boolean
+        get() = SyncProtocol.isValidRelayHost(host) &&
+            SyncProtocol.isValidPort(port) &&
+            SyncProtocol.isValidRelayRoom(room)
+
+    val address: String get() = "$host:$port"
 }
 
 /** GET /api/ping 的响应。 */
@@ -28,10 +46,71 @@ data class PingInfo(
     val name: String
 )
 
-/** POST /api/pair 成功后的长期凭证。 */
+/** POST /api/pair 成功后的长期凭证（v2 增加 P2P 密钥、端口与中继）。 */
 data class PairCredentials(
     val token: String,
-    val serverName: String
+    val serverName: String,
+    val p2pKey: String? = null,
+    val p2pPort: Int = SyncProtocol.P2P_PORT,
+    val relay: RelayInfo? = null
+)
+
+/** 电脑端可用工作流。 */
+data class WorkflowInfo(
+    val id: String,
+    val name: String,
+    val description: String
+) {
+    val displayName: String get() = name.ifBlank { id }
+}
+
+/** P2P 单文件处理阶段。 */
+enum class P2pStage(val label: String) {
+    CONNECTING("连接电脑"),
+    UPLOADING("上传原图"),
+    PROCESSING("电脑处理中"),
+    DOWNLOADING("接收结果"),
+    SAVING("保存到相册"),
+    DONE("完成")
+}
+
+/** 处理进度（IO 线程回调，UI 需切回主线程）。 */
+data class P2pProgress(
+    val currentFile: Int,
+    val totalFiles: Int,
+    val fileName: String,
+    val fileFraction: Float,
+    val stage: P2pStage
+)
+
+/** 单张照片处理失败。 */
+data class P2pFailure(
+    val fileName: String,
+    val reason: String
+)
+
+/** 批量处理最终结果。 */
+sealed class P2pRunResult {
+    data class Completed(
+        val total: Int,
+        val saved: Int,
+        val failures: List<P2pFailure>
+    ) : P2pRunResult()
+
+    object Cancelled : P2pRunResult()
+
+    object NotPaired : P2pRunResult()
+
+    data class ConnectionFailed(val message: String) : P2pRunResult()
+
+    object Busy : P2pRunResult()
+}
+
+/** 已保存的电脑处理结果。 */
+data class ProcessedPhoto(
+    val savedUri: String,
+    val savedName: String,
+    val bytes: Long
 )
 
 /** POST /api/upload 成功回执。 */
@@ -141,3 +220,17 @@ class SyncProtocolException(message: String, cause: Throwable? = null) :
 /** 本地文件无法读取/大小无法确定/读取过程中发生变化。 */
 class SyncFileException(message: String, cause: Throwable? = null) :
     SyncException(message, cause)
+
+/** P2P 连接失败（TCP 不可达、中继无响应、握手超时）。 */
+class P2pConnectionException(message: String, cause: Throwable? = null) :
+    SyncException(message, cause)
+
+/** P2P 握手/帧格式/加密校验失败。 */
+class P2pProtocolException(message: String, cause: Throwable? = null) :
+    SyncException(message, cause)
+
+/** 电脑返回 ERROR / JOB_ERROR。 */
+class P2pRemoteException(
+    val code: String?,
+    message: String
+) : SyncException(message)

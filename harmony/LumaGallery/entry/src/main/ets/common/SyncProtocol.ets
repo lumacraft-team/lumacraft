@@ -1,11 +1,20 @@
 import { util } from '@kit.ArkTS';
+import {
+  isValidBleTicket,
+  isValidHex64,
+  isValidRelayHost,
+  isValidRelayRoom,
+  P2P_DEFAULT_PORT,
+  P2P_RELAY_DEFAULT_PORT
+} from './P2pProtocol';
 
 /**
  * 手机 ↔ 电脑同步协议（v1）的纯逻辑层。
  *
- * 与 docs/phone-pc-sync.md、Android SyncProtocol.kt 对齐：
+ * 与 docs/phone-pc-sync.md、docs/p2p-v2.md、Android SyncProtocol.kt 对齐：
  * - UDP 47822 发现（LUMACRAFT_DISCOVER_V1 / lumacraft-sync JSON 回复）；
  * - TCP 47821 HTTP /api/ping、/api/pair、/api/upload、/api/status；
+ * - 配对响应可携带 p2pKey / p2pPort / relay（P2P v2）；
  * - X-Luma-Token / X-Luma-Filename（percent-encoded UTF-8）；
  * - 单文件上限 512 MB，配对码 6 位数字，token 为 64 位十六进制。
  *
@@ -15,6 +24,8 @@ import { util } from '@kit.ArkTS';
 
 export const SYNC_DISCOVERY_PORT: number = 47822;
 export const SYNC_HTTP_PORT: number = 47821;
+export const SYNC_P2P_PORT: number = P2P_DEFAULT_PORT;
+export const SYNC_RELAY_PORT: number = P2P_RELAY_DEFAULT_PORT;
 export const SYNC_DISCOVERY_REQUEST: string = 'LUMACRAFT_DISCOVER_V1';
 export const SYNC_SERVICE_NAME: string = 'lumacraft-sync';
 export const SYNC_VERSION: number = 1;
@@ -27,19 +38,22 @@ export const SYNC_MAX_EXTENSION_LENGTH: number = 8;
 const TOKEN_PATTERN: RegExp = new RegExp('^[0-9a-fA-F]{64}$');
 const HEX_DIGITS: string = '0123456789ABCDEF';
 
-/** 可连接的电脑端点。 */
+/** 可连接的电脑端点。ticket 仅由 BLE 广播携带（16 位十六进制，一次性）。 */
 export class SyncEndpoint {
   name: string;
   ip: string;
   port: number;
+  ticket: string;
 
-  constructor(name: string, ip: string, port: number = SYNC_HTTP_PORT) {
+  constructor(name: string, ip: string, port: number = SYNC_HTTP_PORT,
+    ticket: string = '') {
     this.name = name;
     this.ip = ip;
     this.port = port;
+    this.ticket = ticket;
   }
 
-  /** 用于日志/界面的 ip:port（不含 token）。 */
+  /** 用于日志/界面的 ip:port（不含 token/ticket）。 */
   address(): string {
     return `${this.ip}:${this.port}`;
   }
@@ -47,6 +61,11 @@ export class SyncEndpoint {
   /** 电脑名缺失时用 IP 兜底，避免界面出现空白标题。 */
   displayName(): string {
     return this.name.length > 0 ? this.name : this.ip;
+  }
+
+  /** 是否通过蓝牙票据发现（配对时无需 6 位码）。 */
+  viaBluetooth(): boolean {
+    return isValidBleTicket(this.ticket);
   }
 }
 
@@ -63,14 +82,46 @@ export class SyncPingInfo {
   }
 }
 
-/** POST /api/pair 成功后的长期凭证。 */
+/** 配对响应中的远程中继配置。 */
+export class SyncRelayConfig {
+  host: string;
+  port: number;
+  room: string;
+
+  constructor(host: string, port: number = SYNC_RELAY_PORT, room: string = '') {
+    this.host = host;
+    this.port = port;
+    this.room = room;
+  }
+
+  isValid(): boolean {
+    return isValidRelayHost(this.host) && isValidPort(this.port) &&
+      isValidRelayRoom(this.room);
+  }
+
+  address(): string {
+    return `${this.host}:${this.port}`;
+  }
+}
+
+/** POST /api/pair 成功后的长期凭证（v2 增加 P2P 密钥、端口与中继）。 */
 export class SyncPairCredentials {
   token: string;
   serverName: string;
+  p2pKey: string;
+  p2pPort: number;
+  relay: SyncRelayConfig | null;
+  bleTicket: string;
 
-  constructor(token: string, serverName: string) {
+  constructor(token: string, serverName: string, p2pKey: string = '',
+    p2pPort: number = SYNC_P2P_PORT, relay: SyncRelayConfig | null = null,
+    bleTicket: string = '') {
     this.token = token;
     this.serverName = serverName;
+    this.p2pKey = p2pKey;
+    this.p2pPort = p2pPort;
+    this.relay = relay;
+    this.bleTicket = bleTicket;
   }
 }
 
@@ -233,9 +284,18 @@ interface PingJson {
   name?: string;
 }
 
+interface RelayJson {
+  host?: string;
+  port?: number;
+  room?: string;
+}
+
 interface PairJson {
   token?: string;
   serverName?: string;
+  p2pKey?: string;
+  p2pPort?: number;
+  relay?: RelayJson;
 }
 
 interface UploadJson {
@@ -253,14 +313,11 @@ interface ErrorJson {
   error?: string;
 }
 
-class PairRequestJson {
-  code: string;
+interface PairRequestJson {
+  code?: string;
   device: string;
-
-  constructor(code: string, device: string) {
-    this.code = code;
-    this.device = device;
-  }
+  clientKey?: string;
+  bleTicket?: string;
 }
 
 /** UTF-8 解码（发现回复、HTTP 响应）。 */
@@ -307,17 +364,36 @@ export function parseDiscoveryReply(raw: string, senderIp: string): SyncEndpoint
   }
 }
 
-/** 按 IP 去重，保留第一次出现的电脑（扫描期间同一台电脑可能回复多次）。 */
+/**
+ * 按 IP 去重，保留第一次出现的电脑；同一电脑的 UDP 与 BLE 结果合并时优先保留
+ * 带蓝牙票据的端点（配对可免 6 位码）。
+ */
 export function dedupeEndpoints(endpoints: SyncEndpoint[]): SyncEndpoint[] {
-  const result: SyncEndpoint[] = [];
-  const seen: Set<string> = new Set<string>();
+  const byIp = new Map<string, SyncEndpoint>();
+  const order: string[] = [];
   for (let i = 0; i < endpoints.length; i++) {
     const endpoint = endpoints[i];
-    if (endpoint.ip.length === 0 || seen.has(endpoint.ip)) {
+    if (endpoint.ip.length === 0) {
       continue;
     }
-    seen.add(endpoint.ip);
-    result.push(endpoint);
+    const existing = byIp.get(endpoint.ip);
+    if (existing === undefined) {
+      byIp.set(endpoint.ip, endpoint);
+      order.push(endpoint.ip);
+    } else if (existing.ticket.length === 0 && endpoint.ticket.length > 0) {
+      // BLE 端点为同一台电脑补充一次性票据；名称优先保留 UDP 发现值。
+      const merged = new SyncEndpoint(
+        existing.name.length > 0 ? existing.name : endpoint.name,
+        endpoint.ip, endpoint.port, endpoint.ticket);
+      byIp.set(endpoint.ip, merged);
+    }
+  }
+  const result: SyncEndpoint[] = [];
+  for (let i = 0; i < order.length; i++) {
+    const endpoint = byIp.get(order[i]);
+    if (endpoint !== undefined) {
+      result.push(endpoint);
+    }
   }
   return result;
 }
@@ -340,9 +416,37 @@ export function parsePingResponse(raw: string): SyncPingInfo {
   return new SyncPingInfo(service, version, name);
 }
 
-/** 构造 POST /api/pair 的 JSON 请求体。 */
-export function encodePairRequest(code: string, device: string): string {
-  return JSON.stringify(new PairRequestJson(code, device));
+/**
+ * 构造 POST /api/pair 的 JSON 请求体（P2P v2）。
+ *
+ * code 与 bleTicket 至少提供一个；clientKey 为 32 字节随机数的小写十六进制，
+ * 电脑据此与 serverKey 派生 p2pKey。空字段不写入 JSON。
+ */
+export function encodePairRequest(code: string, device: string,
+  clientKey: string = '', bleTicket: string = ''): string {
+  const ticket = bleTicket.trim().toLowerCase();
+  const normalizedCode = code.trim();
+  if (normalizedCode.length === 0 && ticket.length === 0) {
+    throw new SyncProtocolError('配对码与蓝牙票据至少提供一个');
+  }
+  if (ticket.length > 0 && !isValidBleTicket(ticket)) {
+    throw new SyncProtocolError('bleTicket 必须是 16 位十六进制');
+  }
+  const request: PairRequestJson = { device: device };
+  if (normalizedCode.length > 0) {
+    request.code = normalizedCode;
+  }
+  if (clientKey.trim().length > 0) {
+    const key = clientKey.trim().toLowerCase();
+    if (!isValidHex64(key)) {
+      throw new SyncProtocolError('clientKey 必须是 64 位十六进制');
+    }
+    request.clientKey = key;
+  }
+  if (ticket.length > 0) {
+    request.bleTicket = ticket;
+  }
+  return JSON.stringify(request);
 }
 
 export function parsePairResponse(raw: string): SyncPairCredentials {
@@ -353,7 +457,30 @@ export function parsePairResponse(raw: string): SyncPairCredentials {
   }
   const rawName = typeof json.serverName === 'string' ? json.serverName.trim() : '';
   const serverName = rawName.length > 0 ? rawName : 'LumaCraft PC';
-  return new SyncPairCredentials(token, serverName);
+  const rawKey = typeof json.p2pKey === 'string' ? json.p2pKey.trim().toLowerCase() : '';
+  if (rawKey.length > 0 && !isValidHex64(rawKey)) {
+    throw new SyncProtocolError('配对响应 p2pKey 不是 64 位十六进制');
+  }
+  const rawPort = typeof json.p2pPort === 'number' && Number.isFinite(json.p2pPort)
+    ? Math.floor(json.p2pPort) : 0;
+  const p2pPort = isValidPort(rawPort) ? rawPort : SYNC_P2P_PORT;
+  const relay = parseRelayConfig(json.relay);
+  return new SyncPairCredentials(token, serverName, rawKey, p2pPort, relay);
+}
+
+/** 解析配对响应里的 relay 对象；缺失或字段无效时返回 null。 */
+export function parseRelayConfig(json: RelayJson | undefined): SyncRelayConfig | null {
+  if (json === undefined || json === null) {
+    return null;
+  }
+  const host = typeof json.host === 'string' ? json.host.trim() : '';
+  const room = typeof json.room === 'string' ? json.room.trim().toLowerCase() : '';
+  const port = typeof json.port === 'number' && Number.isFinite(json.port)
+    ? Math.floor(json.port) : 0;
+  if (!isValidRelayHost(host) || !isValidPort(port) || !isValidRelayRoom(room)) {
+    return null;
+  }
+  return new SyncRelayConfig(host, port, room);
 }
 
 export function parseUploadResponse(raw: string): SyncUploadReceipt {
@@ -453,6 +580,21 @@ export function sanitizeUploadFilename(raw: string): string {
     return `LumaCraft_${timestampSuffix()}.jpg`;
   }
   if (hasUsableExtension(cleaned)) {
+    return cleaned;
+  }
+  return `${cleaned}.jpg`;
+}
+
+/**
+ * 电脑处理结果文件名清洗：去掉路径/控制字符，强制 png/jpg/webp 扩展名；
+ * 其他扩展名按 Android 行为追加 `.jpg` 兜底。
+ */
+export function sanitizeResultFilename(raw: string): string {
+  const cleaned = sanitizeUploadFilename(raw);
+  const dot = cleaned.lastIndexOf('.');
+  const extension = dot >= 0 ? cleaned.substring(dot + 1).toLowerCase() : '';
+  if (extension === 'png' || extension === 'jpg' || extension === 'jpeg' ||
+    extension === 'webp') {
     return cleaned;
   }
   return `${cleaned}.jpg`;

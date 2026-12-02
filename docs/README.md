@@ -17,6 +17,12 @@
 | [local-toolchain.md](local-toolchain.md) | 全部构建工具的项目内位置（JDK/Gradle/Inno Setup/Harmony CLT/数据库） | 开发/部署 |
 | [windows-inline-ux-plan.md](windows-inline-ux-plan.md) | Windows 内联选项优化清单：批量/导入/设置/导出/模型，保留对话框与验收标准 | 前端/测试 |
 | [mobile-inline-ux-plan.md](mobile-inline-ux-plan.md) | Android/HarmonyOS 内联选项优化清单：相机分辨率、编辑器建议/配方/保存进度、批量结果 | 移动端/测试 |
+| [p2p-v2.md](p2p-v2.md) | 加密 P2P v2：配对密钥、LCP2 帧、分片续传、BLE 免码配对、远程中继、电脑处理回传 | 三端开发/测试/答辩 |
+| [manual-grading.md](manual-grading.md) | Windows 手动调色：色轮/曲线/LUT/细节/AI 增强、撤销历史、手动步骤→工作流节点 | 前端/算法/测试 |
+| [cinematic-look.md](cinematic-look.md) | 电影质感调教：色彩管线、拍摄参数、现场配方、与飓风相机差距及 P0/P1 顺序 | 相机/算法/答辩 |
+| [new-feature-parity-checklist.md](new-feature-parity-checklist.md) | 本轮 P2P/电脑处理/扫描/人脸/AI 滤镜的 Android↔HarmonyOS 对齐验收表 | 移动端/测试 |
+| [requirements-audit-v1.1.0.md](requirements-audit-v1.1.0.md) | 历史需求逐条核对（已实现/部分/未实现）、缺口原因与 v1.1.0 发布范围 | 全员/答辩 |
+| [release-notes-1.1.0.md](release-notes-1.1.0.md) | v1.1.0 发行说明、产物、验证结果与已知限制 | 全员/发布 |
 | [known-issues.md](known-issues.md) | 已知限制与后续路线（诚实披露） | 全员 |
 | [testing.md](testing.md) | 测试分层（单元/构建/集成/真实端到端/模拟器/华为云）与当前状态 | 开发/测试 |
 

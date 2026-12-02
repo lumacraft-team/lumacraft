@@ -68,7 +68,9 @@ data class FaceMergeResult(
     val snapshot: FacePersonSnapshot,
     val createdPersons: Int,
     val matchedFaces: Int,
-    val ignoredFaces: Int
+    val ignoredFaces: Int,
+    /** 本次扫描结束后自动合并的高置信重复人物组数量。 */
+    val mergedPersons: Int = 0
 )
 
 /**
@@ -243,6 +245,9 @@ class FacePersonStore(private val file: File) {
         }
 
         pruneEmptyPersonsLocked()
+        // 阈值调整/历史扫描可能把同一人拆成多组；在每次合并扫描结束时做一次
+        // 高置信自动合并，保留名称、手动归属、排除集与外部照片。
+        val mergedPersons = autoMergeDuplicatePersonsLocked()
         watermark = FaceScanWatermark(
             addedAfterMs = maxOf(watermark.addedAfterMs, observedMaxAddedMs.coerceAtLeast(0L)),
             modifiedAfterMs = maxOf(
@@ -257,7 +262,8 @@ class FacePersonStore(private val file: File) {
             snapshot = buildSnapshotLocked(),
             createdPersons = created,
             matchedFaces = matched,
-            ignoredFaces = ignored
+            ignoredFaces = ignored,
+            mergedPersons = mergedPersons
         )
     }
 
@@ -484,8 +490,12 @@ class FacePersonStore(private val file: File) {
         }
     }
 
-    private fun maybeAddRepresentativeLocked(person: MutablePerson, feature: FaceFeature) {
-        if (feature.quality < MIN_REP_QUALITY) return
+    private fun maybeAddRepresentativeLocked(
+        person: MutablePerson,
+        feature: FaceFeature,
+        minQuality: Float = MIN_REP_QUALITY
+    ) {
+        if (feature.quality < minQuality) return
         // 与已有代表过于接近时不重复添加，保持代表特征多样性。
         for (representative in person.representatives) {
             if (FaceMatcher.distance(representative, feature) < REP_DUPLICATE_DISTANCE) return
@@ -506,6 +516,122 @@ class FacePersonStore(private val file: File) {
         if (worstIndex >= 0 && feature.quality > worstQuality) {
             person.representatives[worstIndex] = feature
         }
+    }
+
+    /**
+     * 高置信自动合并重复人物组。
+     *
+     * 触发条件（全部满足才合并）：
+     * - 两组都有人脸代表特征（手动新建、没有代表特征的人物不自动合并）；
+     * - 至少一对代表特征距离 <= [AUTO_MERGE_MAX_DISTANCE]，且 dHash/embedding 均通过更严格的硬门槛；
+     * - 一组明确排除的照片不在另一组成员中（排除冲突时不合并，尊重用户移出操作）；
+     * - 两组都已重命名且名称不同时不合并（无法同时保留两个自定义名称）；
+     * - 合并后的成员/排除集/外部照片不超过持久化上限。
+     *
+     * 合并时保留目标人物的名称（优先自定义名称，其次较小 id），成员、手动归属、
+     * 排除集与外部照片取并集，代表特征合并去重。返回成功合并的组数。
+     */
+    private fun autoMergeDuplicatePersonsLocked(): Int {
+        if (persons.size < 2) return 0
+        var merged = 0
+        var changed = true
+        while (changed) {
+            changed = false
+            val ordered = persons.sortedBy { it.id }
+            mergeLoop@ for (i in ordered.indices) {
+                val first = ordered[i]
+                if (first !in persons) continue
+                for (j in i + 1 until ordered.size) {
+                    val second = ordered[j]
+                    if (second !in persons) continue
+                    val target = autoMergeTargetLocked(first, second) ?: continue
+                    val source = if (target === first) second else first
+                    mergePersonLocked(target, source)
+                    persons.remove(source)
+                    merged++
+                    changed = true
+                    break@mergeLoop
+                }
+            }
+        }
+        return merged
+    }
+
+    /** 判断两组是否满足高置信合并条件；满足时返回应保留的目标人物。 */
+    private fun autoMergeTargetLocked(
+        first: MutablePerson,
+        second: MutablePerson
+    ): MutablePerson? {
+        if (first.representatives.isEmpty() || second.representatives.isEmpty()) return null
+        if (!hasHighConfidenceMatchLocked(first, second)) return null
+        // 用户明确从 A 移出的照片如果属于 B，合并会把该照片带回 A，必须跳过。
+        if (first.excludedMediaIds.any { it in second.mediaIds } ||
+            second.excludedMediaIds.any { it in first.mediaIds }
+        ) {
+            return null
+        }
+        val unionMedia = unionSize(first.mediaIds, second.mediaIds)
+        if (unionMedia > MAX_MEDIA_IDS_PER_PERSON) return null
+        val unionExcluded = unionSize(first.excludedMediaIds, second.excludedMediaIds)
+        if (unionExcluded > MAX_EXCLUDED_IDS_PER_PERSON) return null
+        val unionExternal = unionSize(first.externalUris, second.externalUris)
+        if (unionExternal > MAX_EXTERNAL_URIS_PER_PERSON) return null
+
+        val firstCustom = first.name != defaultNameForId(first.id)
+        val secondCustom = second.name != defaultNameForId(second.id)
+        return when {
+            firstCustom && secondCustom && first.name != second.name -> null
+            firstCustom -> first
+            secondCustom -> second
+            first.id <= second.id -> first
+            else -> second
+        }
+    }
+
+    private fun hasHighConfidenceMatchLocked(
+        first: MutablePerson,
+        second: MutablePerson
+    ): Boolean {
+        for (a in first.representatives) {
+            for (b in second.representatives) {
+                if (FaceMatcher.hammingDistance(a.hash, b.hash) >
+                    AUTO_MERGE_MAX_HASH_DISTANCE
+                ) {
+                    continue
+                }
+                if (FaceMatcher.embeddingDistance(a.embedding, b.embedding) >
+                    AUTO_MERGE_MAX_EMBEDDING_DISTANCE
+                ) {
+                    continue
+                }
+                if (FaceMatcher.distance(a, b) <= AUTO_MERGE_MAX_DISTANCE) return true
+            }
+        }
+        return false
+    }
+
+    private fun mergePersonLocked(target: MutablePerson, source: MutablePerson) {
+        target.mediaIds.addAll(source.mediaIds)
+        target.manualMediaIds.addAll(source.manualMediaIds)
+        target.excludedMediaIds.addAll(source.excludedMediaIds)
+        for (uri in source.externalUris) {
+            if (target.externalUris.size < MAX_EXTERNAL_URIS_PER_PERSON ||
+                uri in target.externalUris
+            ) {
+                target.externalUris.add(uri)
+            }
+        }
+        // 代表特征全部尝试并入；低质量代表也保留，避免合并后丢失唯一可匹配特征。
+        for (feature in source.representatives) {
+            maybeAddRepresentativeLocked(target, feature, minQuality = 0f)
+        }
+    }
+
+    private fun unionSize(first: Collection<Any?>, second: Collection<Any?>): Int {
+        val union = HashSet<Any?>(first.size + second.size)
+        union.addAll(first)
+        union.addAll(second)
+        return union.size
     }
 
     private fun addExcludedLocked(person: MutablePerson, mediaId: Long) {
@@ -786,9 +912,13 @@ class FacePersonStore(private val file: File) {
         const val MAX_DETACHED_MEDIA_IDS = 20_000
         const val MAX_OBSERVATIONS = 50_000
         const val MAX_NAME_LENGTH = 40
-        const val MIN_FEATURE_QUALITY = 0.12f
-        const val MIN_REP_QUALITY = 0.18f
+        const val MIN_FEATURE_QUALITY = 0.10f
+        const val MIN_REP_QUALITY = 0.16f
         const val REP_DUPLICATE_DISTANCE = 0.06f
+        /** 自动合并重复人物组要求的高置信距离（比常规匹配更严格）。 */
+        const val AUTO_MERGE_MAX_DISTANCE = 0.13f
+        const val AUTO_MERGE_MAX_HASH_DISTANCE = 11
+        const val AUTO_MERGE_MAX_EMBEDDING_DISTANCE = 0.26f
         const val MAX_JSON_CHARS = 16 * 1024 * 1024
 
         private val instances = HashMap<String, FacePersonStore>()

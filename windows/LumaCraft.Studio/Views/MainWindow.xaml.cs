@@ -498,7 +498,7 @@ public partial class MainWindow : Window
         (PageContextTitle.Text, PageContextNote.Text) = key switch
         {
             "gallery" => ("图库", "选中图片信息；多选 2–4 张可进入对比。"),
-            "grade" => ("调色", "调色页骨架：Core 尚未提供四向色轮/曲线/限定器/示波器 API，工具按钮保持禁用。"),
+            "grade" => ("调色", "手动调色参数与曲线；自动同步生成线性工作流，应用时以全分辨率执行。"),
             "compare" => ("对比", "对比布局骨架：1×2 / 2×2 / 主+辅；同步缩放/差值/混合/截图待接入。"),
             "workflow" => ("工作流", "参数/节点/运行面板复用现有工作流检查器。"),
             "batch" => ("批量", "批量页骨架：完整来源/扫描/冲突策略仍在模态窗口。"),

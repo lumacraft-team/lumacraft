@@ -885,7 +885,7 @@ struct PersonDetailPage {
           } else if (this.entryCount === 0) {
             EmptyStateView({
               title: '该人物暂无照片',
-              subtitle: '可点击右上角「添加照片」从系统照片选择器加入外部照片，或等待下次增量扫描。',
+              subtitle: '可点击右上角「添加照片」从系统照片选择器加入外部照片，或等待下次深度续扫。',
               actionLabel: '添加照片',
               onAction: () => {
                 this.addExternalPhotos();

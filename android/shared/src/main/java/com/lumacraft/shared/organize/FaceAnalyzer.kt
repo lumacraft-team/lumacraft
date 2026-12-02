@@ -29,30 +29,30 @@ object FaceAnalyzer {
     private const val HASH_HEIGHT = 8
 
     /** 太小的脸（裁剪短边小于该值）无法得到可靠 embedding，直接跳过。 */
-    private const val MIN_FACE_CROP = 48
+    private const val MIN_FACE_CROP = 40
 
-    /** 人脸框相对整张检测图的最小面积占比（0.8%），过滤背景/贴纸小色块。 */
-    private const val MIN_FACE_RELATIVE_AREA = 0.008f
+    /** 人脸框相对整张检测图的最小面积占比（0.6%），过滤背景/贴纸小色块。 */
+    private const val MIN_FACE_RELATIVE_AREA = 0.006f
 
     /** 人脸区域肤色像素占比下限。 */
-    private const val MIN_SKIN_RATIO = 0.16f
+    private const val MIN_SKIN_RATIO = 0.12f
 
     /** 人脸区域颜色丰富度下限（32×32 量化色桶数），卡通平涂贴纸通常很低。 */
-    private const val MIN_COLOR_BUCKETS = 10
+    private const val MIN_COLOR_BUCKETS = 9
 
     /** 肤色区域宽高比范围，过滤长条色块/聊天气泡。 */
-    private const val MIN_SKIN_ASPECT = 0.45f
-    private const val MAX_SKIN_ASPECT = 2.2f
+    private const val MIN_SKIN_ASPECT = 0.40f
+    private const val MAX_SKIN_ASPECT = 2.4f
 
     /** 高饱和像素占比与平均饱和度上限，过滤荧光卡通贴纸。 */
-    private const val MAX_HIGH_SATURATION_RATIO = 0.68f
-    private const val MAX_MEAN_SATURATION = 0.82f
+    private const val MAX_HIGH_SATURATION_RATIO = 0.72f
+    private const val MAX_MEAN_SATURATION = 0.85f
 
     /** FaceDetector 自带置信度（部分 OEM 恒为 0，此时不参与硬过滤）。 */
-    private const val MIN_FACE_CONFIDENCE = 0.10f
+    private const val MIN_FACE_CONFIDENCE = 0.08f
 
     /** embedding 灰度标准差过低说明区域几乎纯色，多半是误检，跳过。 */
-    private const val MIN_EMBEDDING_STD = 3.0
+    private const val MIN_EMBEDDING_STD = 2.5
 
     /**
      * 返回图中每张人脸的轻量特征；没有检测到人脸或检测失败时返回空列表。
@@ -239,9 +239,9 @@ object FaceAnalyzer {
         val y = 0.299 * r + 0.587 * g + 0.114 * b
         val cb = -0.168736 * r - 0.331264 * g + 0.5 * b + 0.5
         val cr = 0.5 * r - 0.418688 * g - 0.081312 * b + 0.5
-        val ycbcrRule = y in 0.15..0.95 && cb in 0.30..0.52 && cr in 0.52..0.72
-        val rgbRule = r > 0.20 && r > g && g >= b && (r - b) > 0.05 &&
-            saturation in 0.08..0.75
+        val ycbcrRule = y in 0.14..0.96 && cb in 0.28..0.54 && cr in 0.50..0.74
+        val rgbRule = r > 0.18 && r > g && g >= b && (r - b) > 0.04 &&
+            saturation in 0.06..0.78
         return ycbcrRule || rgbRule
     }
 
@@ -250,7 +250,7 @@ object FaceAnalyzer {
         if (stats.colorBuckets < MIN_COLOR_BUCKETS) return false
         if (stats.meanSaturation > MAX_MEAN_SATURATION) return false
         if (stats.highSaturationRatio > MAX_HIGH_SATURATION_RATIO &&
-            stats.skinRatio < 0.30f
+            stats.skinRatio < 0.26f
         ) {
             return false
         }
@@ -258,8 +258,8 @@ object FaceAnalyzer {
             return false
         }
         // 近乎纯白/纯黑且缺少肤色的区域通常是聊天气泡、白纸或误检。
-        if (stats.meanLuma > 0.94f && stats.skinRatio < 0.25f) return false
-        if (stats.meanLuma < 0.06f) return false
+        if (stats.meanLuma > 0.95f && stats.skinRatio < 0.20f) return false
+        if (stats.meanLuma < 0.05f) return false
         return true
     }
 
@@ -331,6 +331,6 @@ object FaceAnalyzer {
     fun hammingDistance(a: Long, b: Long): Int = FaceMatcher.hammingDistance(a, b)
 
     /** 两个签名是否足够接近；阈值偏保守，宁可多分几组也不要把不同人强行合并。 */
-    fun isSimilar(a: Long, b: Long, maxDistance: Int = 10): Boolean =
+    fun isSimilar(a: Long, b: Long, maxDistance: Int = FaceMatcher.MAX_HASH_DISTANCE): Boolean =
         hammingDistance(a, b) <= maxDistance
 }

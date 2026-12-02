@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>LumaCraft.Relay</RootNamespace>
+    <AssemblyName>LumaCraft.Relay</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LumaCraft.Core\LumaCraft.Core.csproj" />
+  </ItemGroup>
+
+</Project>

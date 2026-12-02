@@ -2,53 +2,408 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:LumaCraft.Studio.Views.Controls"
+             xmlns:conv="clr-namespace:LumaCraft.Studio.Converters"
              Focusable="False"
-             UseLayoutRounding="True">
+             UseLayoutRounding="True"
+             PreviewKeyDown="GradePage_PreviewKeyDown">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <conv:StringEqualsConverter x:Key="StringEquals" />
+
+        <Style x:Key="GradeStatusText" TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="InspectorGroup" TargetType="StackPanel">
+            <Setter Property="Margin" Value="0,0,0,2" />
+        </Style>
+    </UserControl.Resources>
+
     <Grid Background="{DynamicResource Token.BgBaseBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="44" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <!-- 顶部工具条：撤销/重做/重置/直方图/自动同步/生成工作流/应用；无椭圆徽标 -->
         <Border Style="{StaticResource PageToolbar}">
-            <Grid>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="调色" Style="{StaticResource PageTitle}" />
-                    <TextBlock Text="{Binding SelectedImage.FileName, FallbackValue=未选择图片, TargetNullValue=未选择图片}"
-                               Style="{StaticResource PageSubtitle}"
-                               Margin="10,1,0,0" />
-                    <Border Style="{StaticResource WarningBadge}" Margin="10,0,0,0">
-                        <TextBlock Text="Core 调色 API 门控" Style="{StaticResource StateBadgeText}" />
-                    </Border>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button Style="{StaticResource GhostButton}" Content="自动" IsEnabled="False"
-                            ToolTip="自动调色建议待接入 Core AutoGrade 页面" />
-                    <Button Style="{StaticResource GhostButton}" Content="重置" IsEnabled="False" Margin="4,0,0,0"
-                            ToolTip="调色配方重置待接入" />
-                    <Button Style="{StaticResource GhostButton}" Content="示波器" IsEnabled="False" Margin="4,0,0,0"
-                            ToolTip="波形/矢量/直方图采样待接入" />
-                    <Button Style="{StaticResource GhostButton}" Content="节点" IsEnabled="False" Margin="4,0,0,0"
-                            ToolTip="节点式调色待接入" />
-                </StackPanel>
-            </Grid>
+            <!-- 窄窗口下横向滚动，避免按钮与标题重叠或被裁切 -->
+            <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollBarVisibility="Disabled"
+                          VerticalContentAlignment="Center"
+                          HorizontalContentAlignment="Stretch"
+                          Focusable="False">
+                <Grid MinWidth="700">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="调色" Style="{StaticResource PageTitle}" />
+                        <TextBlock Text="{Binding SelectedImage.FileName, FallbackValue=未选择图片, TargetNullValue=未选择图片}"
+                                   Style="{StaticResource PageSubtitle}"
+                                   Margin="10,1,0,0"
+                                   MaxWidth="380"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Style="{StaticResource GhostButton}"
+                                Content="撤销"
+                                Command="{Binding Grade.UndoCommand}"
+                                ToolTip="撤销上一步（Ctrl+Z）" />
+                        <Button Style="{StaticResource GhostButton}"
+                                Content="重做"
+                                Command="{Binding Grade.RedoCommand}"
+                                Margin="2,0,0,0"
+                                ToolTip="重做（Ctrl+Y / Ctrl+Shift+Z）" />
+                        <Button Style="{StaticResource GhostButton}"
+                                Content="重置"
+                                Command="{Binding ResetGradeCommand}"
+                                Margin="2,0,0,0"
+                                ToolTip="恢复中性调色参数" />
+
+                        <ToggleButton Style="{StaticResource SegmentToggle}"
+                                      Content="直方图"
+                                      IsChecked="{Binding Grade.IsHistogramVisible, Mode=TwoWay}"
+                                      Margin="10,0,0,0"
+                                      ToolTip="显示/隐藏直方图" />
+                        <ToggleButton Style="{StaticResource SegmentToggle}"
+                                      Content="自动同步工作流"
+                                      IsChecked="{Binding Grade.AutoSyncWorkflow, Mode=TwoWay}"
+                                      Margin="6,0,0,0"
+                                      ToolTip="参数变化 600 ms 后自动更新调色工作流；撤销/重做立即同步" />
+
+                        <Border Width="1" Height="18" Background="{DynamicResource Token.BorderSubtleBrush}" Margin="10,0" />
+
+                        <Button Style="{StaticResource SecondaryButton}"
+                                Content="生成工作流"
+                                Command="{Binding GenerateGradeWorkflowCommand}"
+                                ToolTip="用当前调色参数覆盖/生成 load → 调色节点 → save 工作流" />
+                        <Button Style="{StaticResource PrimaryButton}"
+                                Content="应用"
+                                Command="{Binding ApplyGradeCommand}"
+                                Margin="6,0,0,0"
+                                ToolTip="确保工作流为最新后，以全分辨率执行并保存结果" />
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
         </Border>
 
-        <!-- 单图前后对比沿用现有 CompareView；多图对比见“对比”标签页 -->
+        <!-- 主体：中心前后对比 + 右侧检查器 + 底部状态栏 -->
         <Grid Grid.Row="1">
-            <controls:CompareView x:Name="CompareViewElement" />
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="340" />
+            </Grid.ColumnDefinitions>
 
-            <Border HorizontalAlignment="Left"
-                    VerticalAlignment="Top"
-                    Margin="12"
-                    Padding="10,6"
-                    CornerRadius="8"
+            <controls:CompareView x:Name="CompareViewElement"
+                                  Grid.Row="0"
+                                  Grid.Column="0" />
+
+            <Border Grid.Row="0"
+                    Grid.Column="1"
                     Background="{DynamicResource Token.BgElevatedBrush}"
                     BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
-                    BorderThickness="1"
-                    IsHitTestVisible="False">
-                <TextBlock Text="调色页骨架：四向色轮 / 曲线 / 限定器 / 窗口 / 示波器 / Log 等待 Core 能力接入"
-                           Style="{StaticResource CaptionText}" />
+                    BorderThickness="1,0,0,0">
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="12,12,12,16">
+                    <StackPanel>
+
+                        <!-- 直方图（工具栏开关控制显隐） -->
+                        <Border Background="{DynamicResource Token.BgSurfaceBrush}"
+                                BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="10,8"
+                                Margin="0,0,0,10"
+                                Visibility="{Binding Grade.IsHistogramVisible, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="直方图" Style="{StaticResource LabelText}" />
+                                <controls:HistogramView Height="70"
+                                                        Margin="0,4,0,0"
+                                                        Histogram="{Binding Grade.ScopeHistogram}"
+                                                        GridBrush="{DynamicResource Token.BorderSubtleBrush}"
+                                                        LumaBrush="{DynamicResource Token.TextSecondaryBrush}"
+                                                        RedBrush="{DynamicResource Token.DangerBrush}"
+                                                        GreenBrush="{DynamicResource Token.SuccessBrush}"
+                                                        BlueBrush="{DynamicResource Token.InfoBrush}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 主调色 -->
+                        <controls:GradeSection Title="主调色"
+                                               Description="色温 / 色调 / 曝光 / 对比 / 轴心 / 饱和 / 色相；近似 ASC CDL / sRGB 管线，不承诺与 DaVinci 逐像素一致。全局强度会缩放自动工作流各阶段参数。">
+                            <controls:GradeSection.SectionContent>
+                                <StackPanel Style="{StaticResource InspectorGroup}">
+                                    <controls:ValueSlider Label="曝光 (EV)" Minimum="-5" Maximum="5" Step="0.05"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Exposure, Mode=TwoWay}" />
+                                    <controls:ValueSlider Label="对比度" Minimum="-1" Maximum="1" Step="0.01"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Contrast, Mode=TwoWay}" />
+                                    <controls:ValueSlider Label="对比轴心" Minimum="0.05" Maximum="0.95" Step="0.01"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Pivot, Mode=TwoWay}" />
+                                    <controls:ValueSlider Label="色温" Minimum="-1" Maximum="1" Step="0.01"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Temperature, Mode=TwoWay}" />
+                                    <controls:ValueSlider Label="色调" Minimum="-1" Maximum="1" Step="0.01"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Tint, Mode=TwoWay}" />
+                                    <controls:ValueSlider Label="饱和度" Minimum="-1" Maximum="1" Step="0.01"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Saturation, Mode=TwoWay}" />
+                                    <controls:ValueSlider Label="色相旋转 (°)" Minimum="-180" Maximum="180" Step="1"
+                                                          DisplayFormat="0" Value="{Binding Grade.HueDegrees, Mode=TwoWay}" />
+                                    <Border Height="1" Background="{DynamicResource Token.BorderSubtleBrush}" Margin="0,4,0,6" />
+                                    <controls:ValueSlider Label="全局强度" Minimum="0" Maximum="1" Step="0.01"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.GlobalStrength, Mode=TwoWay}" />
+                                </StackPanel>
+                            </controls:GradeSection.SectionContent>
+                        </controls:GradeSection>
+
+                        <!-- 四向色轮 -->
+                        <controls:GradeSection Title="色轮"
+                                               Description="拖动圆点：X → 红，Y → 蓝，绿自动取 -(红+蓝)/2 保持亮度；Master 叠加到三通道。双击色轮或点“重置”归零。">
+                            <controls:GradeSection.SectionContent>
+                                <UniformGrid Columns="2">
+                                    <StackPanel Margin="0,0,6,8">
+                                        <TextBlock Text="Lift" Style="{StaticResource LabelText}" Margin="0,0,0,4" />
+                                        <controls:ColorWheelPad Width="128" Height="128"
+                                                                HorizontalAlignment="Left"
+                                                                AutomationProperties.Name="Lift 色轮"
+                                                                X="{Binding Grade.LiftX, Mode=TwoWay}"
+                                                                Y="{Binding Grade.LiftY, Mode=TwoWay}" />
+                                        <controls:ValueSlider Label="Master" Minimum="-1" Maximum="1" Step="0.01"
+                                                              DisplayFormat="0.00" Margin="0,6,0,0"
+                                                              Value="{Binding Grade.LiftMaster, Mode=TwoWay}" />
+                                    </StackPanel>
+                                    <StackPanel Margin="6,0,0,8">
+                                        <TextBlock Text="Gamma" Style="{StaticResource LabelText}" Margin="0,0,0,4" />
+                                        <controls:ColorWheelPad Width="128" Height="128"
+                                                                HorizontalAlignment="Left"
+                                                                AutomationProperties.Name="Gamma 色轮"
+                                                                X="{Binding Grade.GammaX, Mode=TwoWay}"
+                                                                Y="{Binding Grade.GammaY, Mode=TwoWay}" />
+                                        <controls:ValueSlider Label="Master" Minimum="-1" Maximum="1" Step="0.01"
+                                                              DisplayFormat="0.00" Margin="0,6,0,0"
+                                                              Value="{Binding Grade.GammaMaster, Mode=TwoWay}" />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,6,8">
+                                        <TextBlock Text="Gain" Style="{StaticResource LabelText}" Margin="0,0,0,4" />
+                                        <controls:ColorWheelPad Width="128" Height="128"
+                                                                HorizontalAlignment="Left"
+                                                                AutomationProperties.Name="Gain 色轮"
+                                                                X="{Binding Grade.GainX, Mode=TwoWay}"
+                                                                Y="{Binding Grade.GainY, Mode=TwoWay}" />
+                                        <controls:ValueSlider Label="Master" Minimum="-1" Maximum="1" Step="0.01"
+                                                              DisplayFormat="0.00" Margin="0,6,0,0"
+                                                              Value="{Binding Grade.GainMaster, Mode=TwoWay}" />
+                                    </StackPanel>
+                                    <StackPanel Margin="6,0,0,8">
+                                        <TextBlock Text="Offset" Style="{StaticResource LabelText}" Margin="0,0,0,4" />
+                                        <controls:ColorWheelPad Width="128" Height="128"
+                                                                HorizontalAlignment="Left"
+                                                                AutomationProperties.Name="Offset 色轮"
+                                                                X="{Binding Grade.OffsetX, Mode=TwoWay}"
+                                                                Y="{Binding Grade.OffsetY, Mode=TwoWay}" />
+                                        <controls:ValueSlider Label="Master" Minimum="-1" Maximum="1" Step="0.01"
+                                                              DisplayFormat="0.00" Margin="0,6,0,0"
+                                                              Value="{Binding Grade.OffsetMaster, Mode=TwoWay}" />
+                                    </StackPanel>
+                                </UniformGrid>
+                            </controls:GradeSection.SectionContent>
+                        </controls:GradeSection>
+
+                        <!-- 曲线 -->
+                        <controls:GradeSection Title="曲线"
+                                               Description="Luma / R / G / B 单调曲线：点击空白添加点，拖动移动，右键删除中间点（端点不可删，至少保留 2 个点）。">
+                            <controls:GradeSection.SectionContent>
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <ToggleButton Style="{StaticResource SegmentToggle}" Content="Luma"
+                                                      IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=Luma}" />
+                                        <ToggleButton Style="{StaticResource SegmentToggle}" Content="R" Margin="4,0,0,0"
+                                                      IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=Red}" />
+                                        <ToggleButton Style="{StaticResource SegmentToggle}" Content="G" Margin="4,0,0,0"
+                                                      IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=Green}" />
+                                        <ToggleButton Style="{StaticResource SegmentToggle}" Content="B" Margin="4,0,0,0"
+                                                      IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=Blue}" />
+                                    </StackPanel>
+
+                                    <Border Background="{DynamicResource Token.BgInsetBrush}"
+                                            BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="8"
+                                            Padding="6"
+                                            Margin="0,8,0,0">
+                                        <controls:CurveEditor Height="188"
+                                                              PointsText="{Binding Grade.ActiveCurveText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                              GridBrush="{DynamicResource Token.BorderSubtleBrush}"
+                                                              ReferenceBrush="{DynamicResource Token.BorderStrongBrush}"
+                                                              CurveBrush="{DynamicResource Token.AccentBrush}"
+                                                              PointBrush="{DynamicResource Token.TextPrimaryBrush}" />
+                                    </Border>
+
+                                    <Button Style="{StaticResource GhostButton}"
+                                            Content="重置当前曲线"
+                                            Command="{Binding Grade.ResetActiveCurveCommand}"
+                                            HorizontalAlignment="Left"
+                                            Margin="0,4,0,0" />
+                                </StackPanel>
+                            </controls:GradeSection.SectionContent>
+                        </controls:GradeSection>
+
+                        <!-- LUT / 滤镜 -->
+                        <controls:GradeSection Title="LUT / 滤镜"
+                                               Description="内置预设或导入 .cube（复制到 %LOCALAPPDATA%\LumaCraft\luts）；强度 0 表示关闭。">
+                            <controls:GradeSection.SectionContent>
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox Style="{StaticResource LumaComboBox}"
+                                                  ItemsSource="{Binding Grade.LutOptions}"
+                                                  SelectedItem="{Binding Grade.SelectedLut, Mode=TwoWay}" />
+                                        <Button Grid.Column="1"
+                                                Style="{StaticResource SecondaryButton}"
+                                                Content="导入 .cube"
+                                                Margin="6,0,0,0"
+                                                Click="ImportLut_Click" />
+                                    </Grid>
+                                    <controls:ValueSlider Label="LUT 强度" Minimum="0" Maximum="1" Step="0.01"
+                                                          DisplayFormat="0.00" Margin="0,8,0,0"
+                                                          Value="{Binding Grade.LutStrength, Mode=TwoWay}" />
+                                </StackPanel>
+                            </controls:GradeSection.SectionContent>
+                        </controls:GradeSection>
+
+                        <!-- 细节 -->
+                        <controls:GradeSection Title="细节"
+                                               Description="锐化、高光、阴影、自然饱和、清晰度、暗角、颗粒都会写入自动工作流，并在应用/导出时按相同参数执行。">
+                            <controls:GradeSection.SectionContent>
+                                <StackPanel>
+                                    <controls:ValueSlider Label="锐化" Minimum="0" Maximum="5" Step="0.05"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Sharpen, Mode=TwoWay}" />
+                                    <controls:ValueSlider Label="清晰度" Minimum="-1" Maximum="1" Step="0.01"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Clarity, Mode=TwoWay}" />
+                                    <controls:ValueSlider Label="颗粒" Minimum="0" Maximum="1" Step="0.01"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Grain, Mode=TwoWay}" />
+                                    <controls:ValueSlider Label="暗角" Minimum="-1" Maximum="1" Step="0.01"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Vignette, Mode=TwoWay}" />
+                                    <controls:ValueSlider Label="高光" Minimum="-1" Maximum="1" Step="0.01"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Highlights, Mode=TwoWay}" />
+                                    <controls:ValueSlider Label="阴影" Minimum="-1" Maximum="1" Step="0.01"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Shadows, Mode=TwoWay}" />
+                                    <controls:ValueSlider Label="自然饱和" Minimum="-1" Maximum="1" Step="0.01"
+                                                          DisplayFormat="0.00" Value="{Binding Grade.Vibrance, Mode=TwoWay}" />
+                                </StackPanel>
+                            </controls:GradeSection.SectionContent>
+                        </controls:GradeSection>
+
+                        <!-- AI 增强 / 超分 -->
+                        <controls:GradeSection Title="AI 增强 / 超分"
+                                               Description="预览不执行降噪/超分；应用或导出时由工作流按以下参数执行。模型缺失时运行前会自动下载。">
+                            <controls:GradeSection.SectionContent>
+                                <StackPanel>
+                                    <CheckBox Style="{StaticResource LumaCheckBox}"
+                                              Content="启用降噪（NAFNet）"
+                                              IsChecked="{Binding Grade.DenoiseEnabled, Mode=TwoWay}" />
+                                    <StackPanel IsEnabled="{Binding Grade.DenoiseEnabled}" Margin="0,6,0,0">
+                                        <ComboBox Style="{StaticResource LumaComboBox}"
+                                                  ItemsSource="{Binding Grade.DenoiseModelOptions}"
+                                                  SelectedItem="{Binding Grade.SelectedDenoiseModel, Mode=TwoWay}" />
+                                        <controls:ValueSlider Label="降噪强度" Minimum="0" Maximum="1" Step="0.01"
+                                                              DisplayFormat="0.00" Margin="0,6,0,0"
+                                                              Value="{Binding Grade.DenoiseStrength, Mode=TwoWay}" />
+                                    </StackPanel>
+
+                                    <Border Height="1" Background="{DynamicResource Token.BorderSubtleBrush}" Margin="0,8" />
+
+                                    <CheckBox Style="{StaticResource LumaCheckBox}"
+                                              Content="启用超分"
+                                              IsChecked="{Binding Grade.UpscaleEnabled, Mode=TwoWay}" />
+                                    <StackPanel IsEnabled="{Binding Grade.UpscaleEnabled}" Margin="0,6,0,0">
+                                        <ComboBox Style="{StaticResource LumaComboBox}"
+                                                  ItemsSource="{Binding Grade.UpscaleModelOptions}"
+                                                  SelectedItem="{Binding Grade.SelectedUpscaleModel, Mode=TwoWay}" />
+                                        <controls:ValueSlider Label="倍率" Minimum="1" Maximum="8" Step="1"
+                                                              DisplayFormat="0" Margin="0,6,0,0"
+                                                              Value="{Binding Grade.UpscaleScale, Mode=TwoWay}" />
+                                        <controls:ValueSlider Label="超分强度" Minimum="0" Maximum="1" Step="0.01"
+                                                              DisplayFormat="0.00"
+                                                              Value="{Binding Grade.UpscaleStrength, Mode=TwoWay}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </controls:GradeSection.SectionContent>
+                        </controls:GradeSection>
+
+                        <!-- 历史 -->
+                        <controls:GradeSection Title="历史"
+                                               Description="连续拖动 350 ms 合并为一步，最多保留 200 步；点击任意步骤回跳，Ctrl+Z / Ctrl+Y 撤销重做。">
+                            <controls:GradeSection.SectionContent>
+                                <ListBox Style="{StaticResource LumaListBox}"
+                                         Height="176"
+                                         ItemsSource="{Binding Grade.History}"
+                                         SelectedItem="{Binding Grade.SelectedHistoryItem, Mode=TwoWay}">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Width="3"
+                                                        Height="14"
+                                                        CornerRadius="2"
+                                                        Background="{DynamicResource Token.AccentBrush}"
+                                                        VerticalAlignment="Center"
+                                                        Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVis}}" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding Label}"
+                                                           Style="{StaticResource SecondaryText}"
+                                                           Margin="8,0,0,0"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </controls:GradeSection.SectionContent>
+                        </controls:GradeSection>
+
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <!-- 状态栏 -->
+            <Border Grid.Row="1"
+                    Grid.ColumnSpan="2"
+                    Background="{DynamicResource Token.BgElevatedBrush}"
+                    BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="12,4"
+                    MinHeight="26">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <ProgressBar Width="70"
+                                     Height="4"
+                                     Style="{StaticResource LumaProgressBar}"
+                                     IsIndeterminate="True"
+                                     Margin="0,0,8,0"
+                                     Visibility="{Binding Grade.IsRendering, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Text="{Binding Grade.WorkflowStatusText}"
+                                   Style="{StaticResource GradeStatusText}"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1"
+                               Text="预览最长边 1800 px · AI 阶段仅应用/导出时执行"
+                               Style="{StaticResource GradeStatusText}"
+                               Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                               Margin="12,0,0,0" />
+                </Grid>
             </Border>
         </Grid>
     </Grid>

@@ -21,9 +21,30 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 
-    <!-- 手机同步：局域网 HTTP 上传与 UDP 广播发现。广播不需要定位权限。 -->
+    <!-- 手机同步：局域网 HTTP 上传、P2P TCP 与 UDP 广播发现。广播不需要定位权限。 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!--
+        蓝牙辅助配对：只扫描 Manufacturer Data 获取 IP/端口/一次性票据，不传照片。
+        Android 12+ 使用 BLUETOOTH_SCAN/CONNECT；11 及以下 BLE 扫描需要定位权限。
+    -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="30" />
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
 
     <application
         android:name=".GalleryApplication"

@@ -72,6 +72,16 @@ class CameraSettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_SAVE_LUT_COPY, false)
         set(value) = prefs.edit().putBoolean(KEY_SAVE_LUT_COPY, value).apply()
 
+    /** AI 自动滤镜开关：端侧分析预览场景并自动选择 LUT。 */
+    var aiFilterEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AI_FILTER, true)
+        set(value) = prefs.edit().putBoolean(KEY_AI_FILTER, value).apply()
+
+    /** AI 滤镜写入照片：在保留原图的同时额外生成一份套用 AI LUT 的副本。 */
+    var aiLutCopyEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AI_LUT_COPY, true)
+        set(value) = prefs.edit().putBoolean(KEY_AI_LUT_COPY, value).apply()
+
     var peakingThresholdPercent: Int
         get() = prefs.getInt(KEY_PEAKING_THRESHOLD, 12).coerceIn(1, 40)
         set(value) = prefs.edit().putInt(KEY_PEAKING_THRESHOLD, value.coerceIn(1, 40)).apply()
@@ -195,6 +205,8 @@ class CameraSettingsStore(context: Context) {
         private const val KEY_LOG_PROFILE = "log_profile"
         private const val KEY_AUTO_GRADE = "auto_grade"
         private const val KEY_SAVE_LUT_COPY = "save_lut_copy"
+        private const val KEY_AI_FILTER = "ai_filter"
+        private const val KEY_AI_LUT_COPY = "ai_lut_copy"
         private const val KEY_GYRO = "gyro_record"
         private const val KEY_PEAKING_THRESHOLD = "peaking_threshold"
         private const val KEY_ZEBRA_THRESHOLD = "zebra_threshold"

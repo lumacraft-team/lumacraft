@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Windows.Threading;
+using LumaCraft.Core.Grading;
 using LumaCraft.Core.Workflow;
 using LumaCraft.Studio.MVVM;
 using LumaCraft.Studio.Services;
@@ -51,6 +52,8 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
     private bool _isUserWorkflow;
     private bool _isDirty;
     private bool _isRunning;
+    private bool _isGradeGenerated;
+    private bool _isGradeBuilding;
     private IReadOnlyList<string> _loadWarnings = [];
 
     public WorkflowCanvasViewModel(NodeRegistry registry)
@@ -226,6 +229,16 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         private set => SetProperty(ref _isDirty, value);
     }
 
+    /// <summary>
+    /// 当前画布是否由调色页自动生成。手动编辑节点/连线/参数或位置后置 false，
+    /// 避免之后的自动同步覆盖用户的手工修改；<see cref="ReplaceWithGradeWorkflow"/> 构建期间保持 true。
+    /// </summary>
+    public bool IsGradeGenerated
+    {
+        get => _isGradeGenerated;
+        private set => SetProperty(ref _isGradeGenerated, value);
+    }
+
     public bool IsRunning
     {
         get => _isRunning;
@@ -328,7 +341,7 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         Edges.Clear();
         foreach (WorkflowNodeViewModel node in newNodes)
         {
-            node.Changed = MarkDirty;
+            node.Changed = MarkManualEdit;
             Nodes.Add(node);
         }
 
@@ -344,6 +357,7 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
             fullPath.StartsWith(userDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
         LoadWarnings = warnings;
         IsDirty = false;
+        IsGradeGenerated = false;
         SelectedNode = newNodes.FirstOrDefault(static node => node.Type == "load") ?? newNodes.FirstOrDefault();
 
         GraphLoaded?.Invoke();
@@ -395,10 +409,10 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
             node.Y += 28;
         }
 
-        node.Changed = MarkDirty;
+        node.Changed = MarkManualEdit;
         Nodes.Add(node);
         SelectedNode = node;
-        IsDirty = true;
+        MarkManualEdit();
         return node;
     }
 
@@ -414,7 +428,7 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         SelectedEdge = null;
         if (Edges.Remove(edge))
         {
-            IsDirty = true;
+            MarkManualEdit();
             return true;
         }
 
@@ -446,7 +460,7 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
 
         SelectedNode = null;
         Nodes.Remove(node);
-        IsDirty = true;
+        MarkManualEdit();
         return true;
     }
 
@@ -513,7 +527,7 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         }
 
         Edges.Add(new WorkflowEdgeViewModel(fromId, toId));
-        MarkDirty();
+        MarkManualEdit();
         return true;
     }
 
@@ -897,6 +911,196 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 用户手动编辑（参数/位置/节点/连线）时调用：标记未保存并取消“调色自动生成”标记。
+    /// 自动生成构建期间不触发，避免构建过程自己把标记清掉。
+    /// </summary>
+    private void MarkManualEdit()
+    {
+        if (_isGradeBuilding)
+        {
+            return;
+        }
+
+        if (IsGradeGenerated)
+        {
+            IsGradeGenerated = false;
+        }
+
+        MarkDirty();
+    }
+
+    /// <summary>
+    /// 用调色页生成的固定线性链替换画布：load → 阶段节点 → save，按顺序连线。
+    ///
+    /// 设计约束：
+    /// - 构建期间 <see cref="IsGradeGenerated"/> 保持 true，参数写入不触发手动编辑标记；
+    /// - 节点位置确定（单行等距），保证每次同步后的画布布局一致；
+    /// - 保留用户自定义名称（调用方决定传入的 name）；
+    /// - 生成工作流不继承用户工作流的 SourcePath，避免自动保存覆盖用户文件。
+    /// </summary>
+    public void ReplaceWithGradeWorkflow(
+        string name,
+        string description,
+        IReadOnlyList<GradeWorkflowStage> stages)
+    {
+        ArgumentNullException.ThrowIfNull(stages);
+
+        bool wasGenerated = IsGradeGenerated;
+        string priorSource = SourcePath;
+        bool priorUserWorkflow = IsUserWorkflow;
+
+        _isGradeBuilding = true;
+        try
+        {
+            ClearPending();
+            SelectedEdge = null;
+            SelectedNode = null;
+            Nodes.Clear();
+            Edges.Clear();
+            IsGradeGenerated = true;
+
+            var middle = new List<GradeWorkflowStage>(stages);
+            GradeWorkflowStage? loadStage = null;
+            GradeWorkflowStage? saveStage = null;
+            if (middle.Count > 0 && string.Equals(middle[0].Type, "load", StringComparison.OrdinalIgnoreCase))
+            {
+                loadStage = middle[0];
+                middle.RemoveAt(0);
+            }
+
+            if (middle.Count > 0 &&
+                string.Equals(middle[^1].Type, "save", StringComparison.OrdinalIgnoreCase))
+            {
+                saveStage = middle[^1];
+                middle.RemoveAt(middle.Count - 1);
+            }
+
+            var definitions = new List<GradeWorkflowStage>(middle.Count + 2)
+            {
+                loadStage ?? new GradeWorkflowStage(
+                    "load", new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase))
+            };
+            definitions.AddRange(middle);
+            definitions.Add(saveStage ?? new GradeWorkflowStage(
+                "save", new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase)));
+
+            for (int index = 0; index < definitions.Count; index++)
+            {
+                GradeWorkflowStage stage = definitions[index];
+                NodeTypeDescriptor descriptor = NodeTypeSchema.Find(stage.Type)
+                    ?? throw new StudioWorkflowException(
+                        $"自动工作流引用了 Studio 未定义的节点类型“{stage.Type}”。");
+
+                string id = CreateUniqueId(stage.Type);
+                var parameters = descriptor.Parameters
+                    .Select(static parameter => new ParameterViewModel(parameter))
+                    .ToList();
+
+                // 单行等距布局：节点宽 220，间距 40；所有阶段从同一 y 开始。
+                var node = new WorkflowNodeViewModel(
+                    id,
+                    descriptor,
+                    parameters,
+                    48 + index * 260,
+                    96);
+                ApplyStageParameters(node, stage.Parameters);
+                node.ResetExecutionState();
+                node.Changed = MarkManualEdit;
+                Nodes.Add(node);
+            }
+
+            for (int index = 0; index + 1 < Nodes.Count; index++)
+            {
+                Edges.Add(new WorkflowEdgeViewModel(Nodes[index].Id, Nodes[index + 1].Id));
+            }
+
+            SetMeta(
+                string.IsNullOrWhiteSpace(name) ? "手动调色" : name.Trim(),
+                description ?? string.Empty);
+
+            // 只有此前也是自动生成的工作流才沿用保存路径；用户工作流被显式覆盖时另存新文件。
+            bool keepSource = wasGenerated && priorUserWorkflow;
+            SourcePath = keepSource ? priorSource : string.Empty;
+            IsUserWorkflow = keepSource;
+            IsGradeGenerated = true;
+            IsDirty = true;
+            SelectedNode = Nodes.FirstOrDefault(static node => node.Type == "load") ?? Nodes.FirstOrDefault();
+            GraphLoaded?.Invoke();
+        }
+        catch
+        {
+            IsGradeGenerated = false;
+            throw;
+        }
+        finally
+        {
+            _isGradeBuilding = false;
+        }
+    }
+
+    private static void ApplyStageParameters(
+        WorkflowNodeViewModel node,
+        IReadOnlyDictionary<string, JsonElement> values)
+    {
+        foreach (KeyValuePair<string, JsonElement> pair in values)
+        {
+            ParameterViewModel? parameter = node.FindParameter(pair.Key);
+            if (parameter is null)
+            {
+                continue;
+            }
+
+            switch (parameter.Kind)
+            {
+                case ParameterKind.Boolean:
+                    if (pair.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        parameter.BoolValue = pair.Value.GetBoolean();
+                    }
+
+                    break;
+
+                case ParameterKind.Integer:
+                case ParameterKind.Decimal:
+                    if (pair.Value.ValueKind == JsonValueKind.Number)
+                    {
+                        parameter.Text = pair.Value.GetRawText();
+                    }
+
+                    break;
+
+                case ParameterKind.Choice:
+                    if (pair.Value.ValueKind == JsonValueKind.String)
+                    {
+                        string text = pair.Value.GetString() ?? string.Empty;
+                        bool allowed = parameter.Descriptor.AllowCustom ||
+                                       parameter.Options.Any(option =>
+                                           string.Equals(option, text, StringComparison.OrdinalIgnoreCase));
+                        if (allowed)
+                        {
+                            parameter.Text = text;
+                        }
+                        else if (parameter.Options.Count > 0)
+                        {
+                            // 模型目录缺失时避免把不存在于下拉选项的 id 写进严格 Choice 参数。
+                            parameter.Text = parameter.Options[0];
+                        }
+                    }
+
+                    break;
+
+                default:
+                    if (pair.Value.ValueKind == JsonValueKind.String)
+                    {
+                        parameter.Text = pair.Value.GetString() ?? string.Empty;
+                    }
+
+                    break;
+            }
+        }
+    }
+
     private void ClearEdgeSelection()
     {
         if (_selectedEdge is null)
@@ -936,7 +1140,7 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         // 参数编辑只会改变 Summary；位置变化由 node.Changed 单独处理
         if (e.PropertyName == nameof(WorkflowNodeViewModel.Summary))
         {
-            MarkDirty();
+            MarkManualEdit();
         }
     }
 

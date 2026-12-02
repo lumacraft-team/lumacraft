@@ -4,8 +4,24 @@ import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { router } from '@kit.ArkUI';
 import { Format } from '../common/Format';
 import { Logger } from '../common/Logger';
-import { PhotoSyncManager } from '../common/PhotoSyncManager';
 import {
+  DiscoveryOutcome,
+  PcPhotoInput,
+  PcProcessProgress,
+  PhotoSyncManager
+} from '../common/PhotoSyncManager';
+import {
+  isValidBleTicket,
+  isValidRelayHost,
+  isValidRelayRoom,
+  P2pException,
+  P2pStage,
+  P2pWorkflow,
+  P2P_MAX_BATCH_PHOTOS,
+  P2P_DEFAULT_PORT
+} from '../common/P2pProtocol';
+import {
+  filenameFromUri,
   isValidIpv4,
   isValidPairingCode,
   isValidPort,
@@ -73,6 +89,27 @@ struct SyncPage {
   @State syncSummary: string = '';
   @State failures: SyncFailure[] = [];
 
+  @State selectedTicket: string = '';
+  @State p2pKeyReady: boolean = false;
+  @State p2pPortValue: number = P2P_DEFAULT_PORT;
+
+  @State workflows: P2pWorkflow[] = [];
+  @State workflowsLoading: boolean = false;
+  @State selectedWorkflowId: string = '';
+  @State workflowText: string = '';
+  @State pcBusy: boolean = false;
+  @State pcCancelling: boolean = false;
+  @State pcPercent: number = 0;
+  @State pcProgressText: string = '';
+  @State pcSummary: string = '';
+  @State pcFailures: SyncFailure[] = [];
+  @State pcSavedCount: number = 0;
+
+  @State relayHost: string = '';
+  @State relayPortText: string = '47824';
+  @State relayRoom: string = '';
+  @State relayText: string = '';
+
   private context: common.UIAbilityContext | undefined = undefined;
   private manager: PhotoSyncManager | undefined = undefined;
   private alive: boolean = true;
@@ -95,11 +132,16 @@ struct SyncPage {
         return;
       }
       this.refreshState();
+      this.loadRelaySettings();
       manager.onAppStart();
       if (this.paired) {
-        this.reconnect(false);
+        this.reconnect(false).then(() => {
+          if (this.alive && this.paired) {
+            this.loadWorkflows(false);
+          }
+        });
       } else {
-        this.scanComputers();
+        this.scanComputers(false);
       }
     }).catch((err: Error) => {
       if (!this.alive) {
@@ -115,6 +157,9 @@ struct SyncPage {
     const manager = this.manager;
     if (manager !== undefined) {
       manager.setStatusListener(null);
+      if (this.pcBusy) {
+        manager.cancelPcProcessing();
+      }
     }
   }
 
@@ -127,6 +172,8 @@ struct SyncPage {
     this.needsRepair = manager.needsRepair();
     this.autoSync = manager.isAutoSyncEnabled();
     this.autoStatus = manager.autoStatusText();
+    this.p2pKeyReady = manager.hasP2pKey();
+    this.p2pPortValue = manager.p2pPort();
     const endpoint = manager.savedEndpoint();
     if (endpoint !== null) {
       this.serverName = endpoint.displayName();
@@ -188,6 +235,9 @@ struct SyncPage {
         return;
       }
       this.applyOutcome(outcome, showToast);
+      if (outcome.state === SyncConnectionState.CONNECTED && this.paired) {
+        this.loadWorkflows(false);
+      }
     } catch (err) {
       if (!this.alive) {
         return;
@@ -243,23 +293,34 @@ struct SyncPage {
     }
   }
 
-  private async scanComputers(): Promise<void> {
+  private async scanComputers(requestBlePermission: boolean = true): Promise<void> {
     const manager = this.manager;
     if (manager === undefined || this.scanning || this.busy) {
       return;
     }
     this.scanning = true;
-    this.scanText = '正在扫描局域网中的电脑（约 1.5 秒）…';
+    this.scanText = '正在扫描局域网与蓝牙配对广播（约 5 秒）…';
     this.devices = [];
+    this.selectedTicket = '';
     try {
-      const found = await manager.discover();
+      const result: DiscoveryOutcome = await manager.discover(requestBlePermission);
       if (!this.alive) {
         return;
       }
-      this.devices = found;
-      this.scanText = found.length > 0
-        ? `发现 ${found.length} 台电脑，点击选择后输入配对码`
-        : '未发现电脑。请确认电脑端已启动「手机同步」、手机与电脑在同一 Wi-Fi，并允许防火墙入站；也可手动输入 IP。';
+      this.devices = result.endpoints;
+      if (result.endpoints.length > 0) {
+        const bluetoothCount = result.endpoints.filter((endpoint: SyncEndpoint) =>
+          endpoint.viaBluetooth()).length;
+        this.scanText = `发现 ${result.endpoints.length} 台电脑` +
+          (bluetoothCount > 0 ? `（其中 ${bluetoothCount} 台可蓝牙免码配对）` : '') +
+          '，点击选择后配对';
+      } else {
+        this.scanText = '未发现电脑。请确认电脑端已启动「手机同步」、手机与电脑在同一 Wi-Fi，' +
+          '并允许防火墙入站；也可手动输入 IP。';
+      }
+      if (result.bleMessage.length > 0) {
+        this.scanText += `\n${result.bleMessage}`;
+      }
     } catch (err) {
       if (!this.alive) {
         return;
@@ -277,7 +338,9 @@ struct SyncPage {
     this.manualPort = `${endpoint.port}`;
     this.probedName = endpoint.name;
     this.probeOk = true;
-    this.probeText = `已选择电脑：${endpoint.displayName()}（${endpoint.address()}）`;
+    this.selectedTicket = endpoint.ticket;
+    this.probeText = `已选择电脑：${endpoint.displayName()}（${endpoint.address()}）` +
+      (endpoint.viaBluetooth() ? ' · 蓝牙免码配对' : '');
     this.pairText = '';
   }
 
@@ -313,9 +376,10 @@ struct SyncPage {
     if (manager === undefined || this.busy) {
       return;
     }
+    const ticketReady = isValidBleTicket(this.selectedTicket);
     const code = this.pairCode.trim();
-    if (!isValidPairingCode(code)) {
-      Toast.show('配对码应为 6 位数字');
+    if (!ticketReady && !isValidPairingCode(code)) {
+      Toast.show('请输入 6 位数字配对码，或靠近电脑使用蓝牙免码配对');
       return;
     }
     const ip = this.manualIp.trim();
@@ -333,15 +397,22 @@ struct SyncPage {
     this.connectionKind = CONNECTION_BUSY;
     this.connectionText = '正在配对电脑…';
     try {
-      const outcome = await manager.pair(new SyncEndpoint(this.probedName, ip, port), code);
+      const endpoint = new SyncEndpoint(this.probedName, ip, port,
+        ticketReady ? this.selectedTicket : '');
+      const outcome = await manager.pair(endpoint, ticketReady ? '' : code);
       if (!this.alive) {
         return;
       }
       this.applyOutcome(outcome, false);
       if (outcome.state === SyncConnectionState.CONNECTED) {
         this.pairCode = '';
-        this.pairText = '配对成功，token 已保存到本机';
+        this.selectedTicket = '';
+        this.pairText = ticketReady
+          ? '蓝牙配对成功，token 与 P2P 密钥已保存到本机'
+          : '配对成功，token 与 P2P 密钥已保存到本机';
         Toast.show('配对成功');
+        this.loadRelaySettings();
+        this.loadWorkflows(false);
       } else {
         this.pairText = outcome.message;
         Toast.show(outcome.message);
@@ -367,7 +438,7 @@ struct SyncPage {
     }
     AlertDialog.show({
       title: '解除配对',
-      message: '将删除本机保存的电脑地址、token 与同步记录；电脑端已配对记录可在 LumaCraft Studio 中另行移除。是否继续？',
+      message: '将删除本机保存的电脑地址、token、P2P 密钥、中继设置与同步记录；电脑端已配对记录可在 LumaCraft Studio 中另行移除。是否继续？',
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: {
@@ -406,6 +477,14 @@ struct SyncPage {
       this.probedName = '';
       this.syncSummary = '';
       this.failures = [];
+      this.workflows = [];
+      this.selectedWorkflowId = '';
+      this.workflowText = '';
+      this.pcSummary = '';
+      this.pcFailures = [];
+      this.pcSavedCount = 0;
+      this.relayText = '';
+      this.loadRelaySettings();
       this.refreshState();
       Toast.show('已解除配对');
     } catch (err) {
@@ -417,6 +496,310 @@ struct SyncPage {
         this.busy = false;
       }
     }
+  }
+
+  // ---------------------------------------------------------------------
+  // 电脑处理（P2P v2）
+  // ---------------------------------------------------------------------
+
+  private loadRelaySettings(): void {
+    const manager = this.manager;
+    if (manager === undefined) {
+      return;
+    }
+    this.relayHost = manager.relayHost();
+    this.relayPortText = `${manager.relayPort()}`;
+    this.relayRoom = manager.relayRoom();
+  }
+
+  private async saveRelaySettingsUI(): Promise<void> {
+    const manager = this.manager;
+    if (manager === undefined || this.pcBusy) {
+      return;
+    }
+    const host = this.relayHost.trim();
+    const room = this.relayRoom.trim().toLowerCase();
+    const port = parsePort(this.relayPortText);
+    if (host.length === 0 && room.length === 0) {
+      try {
+        await manager.saveRelaySettings('', 47824, '');
+        if (!this.alive) {
+          return;
+        }
+        this.relayText = '中继已清空，将使用局域网直连';
+        this.workflows = [];
+        this.selectedWorkflowId = '';
+        this.loadWorkflows(false);
+      } catch (err) {
+        this.relayText = reasonOf(err as Error);
+      }
+      return;
+    }
+    if (!isValidRelayHost(host)) {
+      this.relayText = '中继地址无效（可填 IPv4 或域名）';
+      return;
+    }
+    if (!isValidPort(port)) {
+      this.relayText = '中继端口应为 1–65535，默认 47824';
+      return;
+    }
+    if (!isValidRelayRoom(room)) {
+      this.relayText = '房间号必须是 8 位十六进制';
+      return;
+    }
+    try {
+      await manager.saveRelaySettings(host, port, room);
+      if (!this.alive) {
+        return;
+      }
+      this.relayHost = host;
+      this.relayRoom = room;
+      this.relayText = '中继已保存，将优先通过中继连接';
+      this.workflows = [];
+      this.selectedWorkflowId = '';
+      this.loadWorkflows(false);
+      Toast.show(this.relayText);
+    } catch (err) {
+      this.relayText = reasonOf(err as Error);
+    }
+  }
+
+  private async loadWorkflows(announce: boolean): Promise<void> {
+    const manager = this.manager;
+    if (manager === undefined) {
+      return;
+    }
+    if (!manager.isPaired() || this.workflowsLoading || this.pcBusy) {
+      return;
+    }
+    if (!manager.hasP2pKey()) {
+      this.workflowText = '该配对缺少 P2P 密钥，请重新配对电脑';
+      return;
+    }
+    this.workflowsLoading = true;
+    this.workflowText = '正在连接电脑处理服务并获取工作流…';
+    try {
+      const list = await manager.listWorkflows();
+      if (!this.alive) {
+        return;
+      }
+      this.workflows = list;
+      if (list.length === 0) {
+        this.selectedWorkflowId = '';
+        this.workflowText = '未获取到工作流，请确认电脑端已配置工作流';
+      } else {
+        let keep = '';
+        for (let i = 0; i < list.length; i++) {
+          if (list[i].id === this.selectedWorkflowId) {
+            keep = list[i].id;
+          }
+        }
+        this.selectedWorkflowId = keep.length > 0 ? keep : list[0].id;
+        this.workflowText = `已获取 ${list.length} 个工作流`;
+      }
+      if (announce) {
+        Toast.show(this.workflowText);
+      }
+    } catch (err) {
+      if (!this.alive) {
+        return;
+      }
+      this.workflowText = `获取工作流失败：${reasonOf(err as Error)}`;
+      if (announce) {
+        Toast.show(this.workflowText);
+      }
+    } finally {
+      if (this.alive) {
+        this.workflowsLoading = false;
+      }
+    }
+  }
+
+  private selectWorkflow(workflow: P2pWorkflow): void {
+    this.selectedWorkflowId = workflow.id;
+    this.workflowText = `已选择：${workflow.displayName()}`;
+  }
+
+  private currentWorkflow(): P2pWorkflow | null {
+    const id = this.selectedWorkflowId;
+    if (id.length === 0) {
+      return null;
+    }
+    for (let i = 0; i < this.workflows.length; i++) {
+      if (this.workflows[i].id === id) {
+        return this.workflows[i];
+      }
+    }
+    return null;
+  }
+
+  private async pickAndProcess(): Promise<void> {
+    const manager = this.manager;
+    if (manager === undefined || this.pcBusy || this.syncing || this.busy) {
+      return;
+    }
+    if (!manager.isPaired()) {
+      Toast.show('请先配对电脑');
+      return;
+    }
+    const workflow = this.currentWorkflow();
+    if (workflow === null) {
+      Toast.show('请先选择电脑工作流');
+      this.loadWorkflows(true);
+      return;
+    }
+    let uris: string[] = [];
+    try {
+      const picker = new photoAccessHelper.PhotoViewPicker();
+      const options: photoAccessHelper.PhotoSelectOptions = {
+        MIMEType: photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE,
+        maxSelectNumber: P2P_MAX_BATCH_PHOTOS
+      };
+      const result = await picker.select(options);
+      uris = result.photoUris;
+    } catch (err) {
+      Logger.warn('打开系统照片选择器失败');
+      Toast.show('无法打开系统照片选择器');
+      return;
+    }
+    if (uris.length === 0) {
+      return;
+    }
+    const inputs: PcPhotoInput[] = [];
+    for (let i = 0; i < uris.length && i < P2P_MAX_BATCH_PHOTOS; i++) {
+      const input = new PcPhotoInput();
+      input.uri = uris[i];
+      input.displayName = filenameFromUri(uris[i]);
+      input.dateAddedSeconds = 0;
+      inputs.push(input);
+    }
+    this.startPcProcessing(inputs, false);
+  }
+
+  private async processRecentPhotos(): Promise<void> {
+    const manager = this.manager;
+    if (manager === undefined || this.pcBusy || this.syncing || this.busy) {
+      return;
+    }
+    if (!manager.isPaired()) {
+      Toast.show('请先配对电脑');
+      return;
+    }
+    const workflow = this.currentWorkflow();
+    if (workflow === null) {
+      Toast.show('请先选择电脑工作流');
+      this.loadWorkflows(true);
+      return;
+    }
+    let candidates: PcPhotoInput[] = [];
+    try {
+      candidates = await manager.queryProcessCandidates(P2P_MAX_BATCH_PHOTOS);
+    } catch (err) {
+      if (this.alive) {
+        Toast.show(`查询新照片失败：${reasonOf(err as Error)}`);
+      }
+      return;
+    }
+    if (!this.alive) {
+      return;
+    }
+    if (candidates.length === 0) {
+      Toast.show('没有可自动处理的新照片');
+      return;
+    }
+    let message = `发现 ${candidates.length} 张新照片，将使用「${workflow.displayName()}」处理。`;
+    if (candidates.length >= P2P_MAX_BATCH_PHOTOS) {
+      message += `\n一次最多处理 ${P2P_MAX_BATCH_PHOTOS} 张，本次先处理最早的 ${P2P_MAX_BATCH_PHOTOS} 张。`;
+    }
+    AlertDialog.show({
+      title: '自动批量处理',
+      message: message,
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        fontColor: Theme.TEXT_SECONDARY,
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '开始处理',
+        fontColor: Theme.ACCENT_CYAN,
+        action: () => {
+          this.startPcProcessing(candidates, true);
+        }
+      }
+    });
+  }
+
+  private async startPcProcessing(inputs: PcPhotoInput[],
+    advanceWatermark: boolean): Promise<void> {
+    const manager = this.manager;
+    if (manager === undefined || this.pcBusy || this.syncing) {
+      return;
+    }
+    const workflow = this.currentWorkflow();
+    if (workflow === null) {
+      Toast.show('请先选择电脑工作流');
+      return;
+    }
+    this.pcBusy = true;
+    this.pcCancelling = false;
+    this.pcPercent = 0;
+    this.pcProgressText = '准备处理…';
+    this.pcSummary = '';
+    this.pcFailures = [];
+    this.pcSavedCount = 0;
+    try {
+      const outcome = await manager.processPhotosWithPc(inputs, workflow,
+        advanceWatermark, (progress: PcProcessProgress): void => {
+          if (!this.alive) {
+            return;
+          }
+          this.pcPercent = Math.floor(progress.fraction * 100);
+          let text = `${progress.current}/${progress.total} · ${progress.fileName}\n` +
+            `${phaseLabel(progress.stage)} · ${this.pcPercent}%`;
+          if (progress.stage === P2pStage.PROCESSING && progress.jobPercent > 0) {
+            text += `（电脑 ${Math.floor(progress.jobPercent)}%）`;
+          }
+          this.pcProgressText = text;
+        });
+      if (!this.alive) {
+        return;
+      }
+      this.pcSummary = outcome.message;
+      this.pcFailures = outcome.failures;
+      this.pcSavedCount = outcome.savedCount;
+      if (outcome.connectionFailure.length > 0) {
+        this.connectionKind = CONNECTION_ERROR;
+        this.connectionText = `电脑处理连接失败：${outcome.connectionFailure}`;
+      } else if (outcome.savedCount > 0) {
+        this.connectionKind = CONNECTION_OK;
+      }
+      this.refreshState();
+      Toast.show(outcome.message);
+    } catch (err) {
+      if (!this.alive) {
+        return;
+      }
+      this.pcSummary = `电脑处理失败：${reasonOf(err as Error)}`;
+      Toast.show(this.pcSummary);
+    } finally {
+      if (this.alive) {
+        this.pcBusy = false;
+        this.pcCancelling = false;
+      }
+    }
+  }
+
+  private cancelPcProcessing(): void {
+    const manager = this.manager;
+    if (manager === undefined || !this.pcBusy) {
+      return;
+    }
+    this.pcCancelling = true;
+    manager.cancelPcProcessing();
+    Toast.show('正在取消电脑处理…');
   }
 
   private async pickAndSync(): Promise<void> {
@@ -510,7 +893,7 @@ struct SyncPage {
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
-        Text('局域网直连 · 无账号 · 不上传云端')
+        Text('局域网/中继 · P2P 加密 · 电脑处理')
           .fontSize(10)
           .fontColor(Theme.TEXT_MUTED)
       }
@@ -557,7 +940,7 @@ struct SyncPage {
       .width('100%')
 
       if (this.paired) {
-        Text(`${this.serverIp}:${this.serverPort}`)
+        Text(`HTTP ${this.serverIp}:${this.serverPort} · P2P 端口 ${this.p2pPortValue}`)
           .fontSize(11)
           .fontColor(Theme.TEXT_SECONDARY)
           .width('100%')
@@ -644,13 +1027,13 @@ struct SyncPage {
         .fontColor(Theme.TEXT)
         .width('100%')
       Text('在电脑端 LumaCraft Studio 打开「手机同步」，确认服务已启动并查看 6 位配对码。' +
-        '可扫描局域网自动发现，也可直接填写电脑 IP（跨网段时请手动输入）。')
+        '可扫描局域网与蓝牙配对广播自动发现；靠近电脑时可直接蓝牙免码配对，也可手动输入 IP。')
         .fontSize(10)
         .fontColor(Theme.TEXT_MUTED)
         .width('100%')
         .lineHeight(15)
 
-      Button(this.scanning ? '正在扫描…' : '扫描电脑')
+      Button(this.scanning ? '正在扫描…' : '扫描电脑（局域网 + 蓝牙）')
         .type(ButtonType.Capsule)
         .width('100%')
         .height(38)
@@ -659,7 +1042,7 @@ struct SyncPage {
         .backgroundColor(Theme.ACCENT_CYAN)
         .enabled(!this.scanning && !this.busy)
         .onClick(() => {
-          this.scanComputers();
+          this.scanComputers(true);
         })
       if (this.scanText.length > 0) {
         Text(this.scanText)
@@ -679,9 +1062,9 @@ struct SyncPage {
                   .width('100%')
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(device.address())
+                Text(device.address() + (device.viaBluetooth() ? ' · 蓝牙免码' : ''))
                   .fontSize(9)
-                  .fontColor(Theme.TEXT_MUTED)
+                  .fontColor(device.viaBluetooth() ? Theme.ACCENT_CYAN : Theme.TEXT_MUTED)
                   .width('100%')
               }
               .alignItems(HorizontalAlign.Start)
@@ -721,6 +1104,7 @@ struct SyncPage {
           .maxLength(15)
           .onChange((value: string) => {
             this.manualIp = value;
+            this.selectedTicket = '';
           })
         TextInput({ text: this.manualPort, placeholder: '47821' })
           .width(86)
@@ -733,6 +1117,7 @@ struct SyncPage {
           .placeholderColor(Theme.TEXT_MUTED)
           .onChange((value: string) => {
             this.manualPort = value;
+            this.selectedTicket = '';
           })
       }
       .width('100%')
@@ -756,6 +1141,13 @@ struct SyncPage {
           .lineHeight(16)
       }
 
+      if (isValidBleTicket(this.selectedTicket)) {
+        Text('已通过蓝牙发现电脑，可直接配对（无需输入 6 位码）。')
+          .fontSize(10)
+          .fontColor(Theme.ACCENT_CYAN)
+          .width('100%')
+          .lineHeight(15)
+      }
       TextInput({ text: this.pairCode, placeholder: '6 位数字配对码' })
         .width('100%')
         .height(42)
@@ -777,7 +1169,8 @@ struct SyncPage {
         .fontWeight(FontWeight.Medium)
         .fontColor(Theme.ON_ACCENT)
         .backgroundColor(Theme.ACCENT_CYAN)
-        .enabled(!this.busy && !this.syncing && this.pairCode.length === 6)
+        .enabled(!this.busy && !this.syncing && (this.pairCode.length === 6 ||
+          isValidBleTicket(this.selectedTicket)))
         .onClick(() => {
           this.startPair();
         })
@@ -928,6 +1321,268 @@ struct SyncPage {
   }
 
   @Builder
+  PcCard() {
+    Column({ space: 10 }) {
+      Text('电脑处理')
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Theme.TEXT)
+        .width('100%')
+      Text('选择电脑工作流后，把原图经 P2P 加密通道上传；电脑处理完成后回传结果，' +
+        '保存到系统相册（Pictures/LumaCraft 由系统相册管理），原图保留。')
+        .fontSize(10)
+        .fontColor(Theme.TEXT_MUTED)
+        .width('100%')
+        .lineHeight(15)
+
+      Row({ space: 8 }) {
+        Button(this.workflowsLoading ? '正在获取…' : '刷新工作流')
+          .type(ButtonType.Capsule)
+          .height(34)
+          .fontSize(12)
+          .fontColor(Theme.TEXT)
+          .backgroundColor(Theme.SURFACE_HIGH)
+          .enabled(!this.workflowsLoading && !this.pcBusy && !this.syncing)
+          .onClick(() => {
+            this.loadWorkflows(true);
+          })
+        Text(`P2P 端口 ${this.p2pPortValue}`)
+          .fontSize(10)
+          .fontColor(Theme.TEXT_MUTED)
+          .layoutWeight(1)
+        Text(this.p2pKeyReady ? 'P2P 密钥可用' : '缺少 P2P 密钥')
+          .fontSize(10)
+          .fontColor(this.p2pKeyReady ? Theme.SUCCESS : Theme.WARNING)
+      }
+      .width('100%')
+
+      if (this.workflowText.length > 0) {
+        Text(this.workflowText)
+          .fontSize(10)
+          .fontColor(this.workflowText.indexOf('失败') >= 0 ||
+            this.workflowText.indexOf('未获取') >= 0
+            ? Theme.WARNING : Theme.TEXT_SECONDARY)
+          .width('100%')
+          .lineHeight(15)
+      }
+
+      if (this.workflows.length > 0) {
+        Text('电脑工作流')
+          .fontSize(11)
+          .fontColor(Theme.TEXT_SECONDARY)
+          .width('100%')
+        Column({ space: 6 }) {
+          ForEach(this.workflows, (workflow: P2pWorkflow) => {
+            Row({ space: 8 }) {
+              Circle({ width: 14, height: 14 })
+                .fill(this.selectedWorkflowId === workflow.id
+                  ? Theme.ACCENT_CYAN : Color.Transparent)
+                .stroke(this.selectedWorkflowId === workflow.id
+                  ? Theme.ACCENT_CYAN : Theme.BORDER_STRONG)
+                .strokeWidth(2)
+              Column({ space: 2 }) {
+                Text(workflow.displayName())
+                  .fontSize(13)
+                  .fontColor(Theme.TEXT)
+                  .width('100%')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(workflow.description.length > 0
+                  ? workflow.description : `id: ${workflow.id}`)
+                  .fontSize(9)
+                  .fontColor(Theme.TEXT_MUTED)
+                  .width('100%')
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .padding(9)
+            .backgroundColor(Theme.SURFACE_HIGH)
+            .borderRadius(Theme.RADIUS_SMALL)
+            .onClick(() => {
+              this.selectWorkflow(workflow);
+            })
+          }, (workflow: P2pWorkflow): string => workflow.id)
+        }
+        .width('100%')
+      }
+
+      Button(this.pcBusy ? '正在处理…' : '选择照片并处理')
+        .type(ButtonType.Capsule)
+        .width('100%')
+        .height(42)
+        .fontSize(14)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Theme.ON_ACCENT)
+        .backgroundColor(Theme.ACCENT_CYAN)
+        .enabled(!this.pcBusy && !this.syncing && !this.workflowsLoading &&
+          this.workflows.length > 0)
+        .onClick(() => {
+          this.pickAndProcess();
+        })
+      Button('自动批量处理新照片（最多 50 张）')
+        .type(ButtonType.Capsule)
+        .width('100%')
+        .height(38)
+        .fontSize(12)
+        .fontColor(Theme.TEXT)
+        .backgroundColor(Theme.SURFACE_HIGH)
+        .enabled(!this.pcBusy && !this.syncing && !this.workflowsLoading &&
+          this.workflows.length > 0)
+        .onClick(() => {
+          this.processRecentPhotos();
+        })
+
+      if (this.pcBusy) {
+        Progress({ value: this.pcPercent, total: 100, type: ProgressType.Linear })
+          .width('100%')
+          .height(6)
+          .color(Theme.ACCENT_CYAN)
+          .backgroundColor(Theme.SURFACE_HIGH)
+        Text(this.pcProgressText)
+          .fontSize(10)
+          .fontColor(Theme.TEXT_SECONDARY)
+          .width('100%')
+          .lineHeight(15)
+        Button(this.pcCancelling ? '正在取消…' : '取消处理')
+          .type(ButtonType.Capsule)
+          .width('100%')
+          .height(34)
+          .fontSize(12)
+          .fontColor(Theme.DANGER)
+          .backgroundColor(Theme.SURFACE_HIGH)
+          .enabled(!this.pcCancelling)
+          .onClick(() => {
+            this.cancelPcProcessing();
+          })
+      }
+      if (this.pcSummary.length > 0) {
+        Text(this.pcSummary)
+          .fontSize(11)
+          .fontColor(Theme.TEXT)
+          .width('100%')
+          .lineHeight(16)
+      }
+      if (this.pcSavedCount > 0) {
+        Text(`已保存到系统相册：${this.pcSavedCount} 张（原图保留）`)
+          .fontSize(10)
+          .fontColor(Theme.SUCCESS)
+          .width('100%')
+      }
+      if (this.pcFailures.length > 0) {
+        Text('处理失败明细')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Theme.DANGER)
+          .width('100%')
+        Column({ space: 6 }) {
+          ForEach(this.pcFailures, (item: SyncFailure) => {
+            Column({ space: 2 }) {
+              Text(item.fileName)
+                .fontSize(10)
+                .fontColor(Theme.TEXT)
+                .width('100%')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(item.reason)
+                .fontSize(9)
+                .fontColor(Theme.DANGER)
+                .width('100%')
+                .lineHeight(13)
+            }
+            .width('100%')
+            .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+            .backgroundColor(Theme.SURFACE_HIGH)
+            .borderRadius(Theme.RADIUS_SMALL)
+          }, (item: SyncFailure, index: number): string => `pc_${index}_${item.fileName}`)
+        }
+        .width('100%')
+      }
+
+      Divider()
+        .color(Theme.BORDER)
+        .margin({ top: 2, bottom: 2 })
+      Text('远程中继（可选）')
+        .fontSize(12)
+        .fontColor(Theme.TEXT_SECONDARY)
+        .width('100%')
+      Row({ space: 8 }) {
+        TextInput({ text: this.relayHost, placeholder: '中继地址' })
+          .layoutWeight(1)
+          .height(38)
+          .fontSize(12)
+          .backgroundColor(Theme.SURFACE_HIGH)
+          .fontColor(Theme.TEXT)
+          .placeholderColor(Theme.TEXT_MUTED)
+          .maxLength(253)
+          .enabled(!this.pcBusy)
+          .onChange((value: string) => {
+            this.relayHost = value;
+          })
+        TextInput({ text: this.relayPortText, placeholder: '47824' })
+          .width(82)
+          .height(38)
+          .fontSize(12)
+          .type(InputType.Number)
+          .maxLength(5)
+          .backgroundColor(Theme.SURFACE_HIGH)
+          .fontColor(Theme.TEXT)
+          .placeholderColor(Theme.TEXT_MUTED)
+          .enabled(!this.pcBusy)
+          .onChange((value: string) => {
+            this.relayPortText = value;
+          })
+      }
+      .width('100%')
+      TextInput({ text: this.relayRoom, placeholder: '房间号（8 位十六进制）' })
+        .width('100%')
+        .height(38)
+        .fontSize(12)
+        .maxLength(8)
+        .backgroundColor(Theme.SURFACE_HIGH)
+        .fontColor(Theme.TEXT)
+        .placeholderColor(Theme.TEXT_MUTED)
+        .enabled(!this.pcBusy)
+        .onChange((value: string) => {
+          this.relayRoom = value;
+        })
+      Button('保存中继设置')
+        .type(ButtonType.Capsule)
+        .width('100%')
+        .height(34)
+        .fontSize(12)
+        .fontColor(Theme.TEXT)
+        .backgroundColor(Theme.SURFACE_HIGH)
+        .enabled(!this.pcBusy)
+        .onClick(() => {
+          this.saveRelaySettingsUI();
+        })
+      if (this.relayText.length > 0) {
+        Text(this.relayText)
+          .fontSize(10)
+          .fontColor(this.relayText.indexOf('无效') >= 0
+            ? Theme.DANGER : Theme.TEXT_SECONDARY)
+          .width('100%')
+          .lineHeight(15)
+      }
+      Text('异地使用需在电脑端开启中继并填写相同房间号；同一 Wi-Fi 下留空即可直连。' +
+        '中继只转发字节，看不到照片内容。')
+        .fontSize(9)
+        .fontColor(Theme.TEXT_MUTED)
+        .width('100%')
+        .lineHeight(14)
+    }
+    .width('100%')
+    .padding(14)
+    .backgroundColor(Theme.SURFACE)
+    .borderRadius(Theme.RADIUS_CARD)
+    .border({ width: 1, color: Theme.BORDER })
+  }
+
+  @Builder
   NotesCard() {
     Column({ space: 6 }) {
       Text('说明')
@@ -935,22 +1590,32 @@ struct SyncPage {
         .fontWeight(FontWeight.Medium)
         .fontColor(Theme.TEXT_SECONDARY)
         .width('100%')
-      Text('· 局域网直连，不经过云端；协议当前不做 TLS，请仅在可信 Wi-Fi 下使用。')
+      Text('· 局域网直连电脑 P2P 47823；HTTP 上传/配对使用 47821，UDP 发现 47822。')
         .fontSize(9)
         .fontColor(Theme.TEXT_MUTED)
         .width('100%')
         .lineHeight(14)
-      Text('· 电脑端需允许防火墙入站（TCP 47821；UDP 发现 47822）。')
+      Text('· P2P 帧使用 AES-256-GCM 认证加密与 HMAC 双向认证；中继只转发密文。')
         .fontSize(9)
         .fontColor(Theme.TEXT_MUTED)
         .width('100%')
         .lineHeight(14)
-      Text('· 配对 token 仅保存在本机应用私有存储中，不显示在界面、不写入日志。')
+      Text('· 电脑端需允许防火墙入站（TCP 47821/47823/47824；UDP 47822）。')
         .fontSize(9)
         .fontColor(Theme.TEXT_MUTED)
         .width('100%')
         .lineHeight(14)
-      Text('· 文件在电脑端保存为原始字节；重名时由电脑端自动追加后缀。')
+      Text('· 配对 token 与 p2pKey 仅保存在本机应用私有存储中，不显示在界面、不写入日志。')
+        .fontSize(9)
+        .fontColor(Theme.TEXT_MUTED)
+        .width('100%')
+        .lineHeight(14)
+      Text('· 蓝牙仅用于发现与免码配对，不传照片；无蓝牙时回退局域网/手动 IP。')
+        .fontSize(9)
+        .fontColor(Theme.TEXT_MUTED)
+        .width('100%')
+        .lineHeight(14)
+      Text('· 电脑处理结果保存为新资产，原图不会被删除或移动。')
         .fontSize(9)
         .fontColor(Theme.TEXT_MUTED)
         .width('100%')
@@ -974,8 +1639,11 @@ struct SyncPage {
           } else {
             this.SyncCard()
           }
+          if (this.paired) {
+            this.PcCard()
+          }
           this.NotesCard()
-          Text('手机同步为局域网直连功能；电脑需运行 LumaCraft Studio 并开启「手机同步」。')
+          Text('手机同步支持局域网直连或中继；电脑需运行 LumaCraft Studio 并开启「手机同步」。')
             .fontSize(9)
             .fontColor(Theme.TEXT_MUTED)
             .width('100%')
@@ -1008,6 +1676,9 @@ function reasonOf(err: Error): string {
   if (err instanceof SyncException) {
     return err.message;
   }
+  if (err instanceof P2pException) {
+    return err.message;
+  }
   const be = err as BusinessError;
   if (be !== undefined && be !== null && typeof be.message === 'string' &&
     be.message.length > 0) {
@@ -1017,4 +1688,23 @@ function reasonOf(err: Error): string {
     return be.message;
   }
   return '未知错误';
+}
+
+function phaseLabel(stage: P2pStage): string {
+  if (stage === P2pStage.CONNECTING) {
+    return '连接电脑';
+  }
+  if (stage === P2pStage.UPLOADING) {
+    return '上传原图';
+  }
+  if (stage === P2pStage.PROCESSING) {
+    return '电脑处理中';
+  }
+  if (stage === P2pStage.DOWNLOADING) {
+    return '接收结果';
+  }
+  if (stage === P2pStage.SAVING) {
+    return '保存到相册';
+  }
+  return '完成';
 }

@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -49,6 +50,16 @@ class CameraOverlayView @JvmOverloads constructor(
             }
         }
 
+    /** 取景框宽高比（传感器横向定义）；0 表示使用整个 Overlay 区域。 */
+    var viewfinderAspect: Float = 0f
+        set(value) {
+            val safe = if (value.isFinite() && value > 0f) value.coerceIn(0.2f, 5f) else 0f
+            if (field != safe) {
+                field = safe
+                invalidate()
+            }
+        }
+
     private val density = resources.displayMetrics.density
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -64,6 +75,11 @@ class CameraOverlayView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = dp(2f)
         color = ContextCompat.getColor(context, R.color.lc_cyan)
+    }
+    private val levelWarningPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(2.2f)
+        color = ContextCompat.getColor(context, R.color.lc_warning)
     }
     private val focusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -219,21 +235,60 @@ class CameraOverlayView @JvmOverloads constructor(
     }
 
     private fun drawLevel(canvas: Canvas) {
-        val centerX = width / 2f
-        val centerY = height / 2f
-        // 水平仪横贯整个画面，两侧不留空；旋转后由画布边界自然裁切。
-        val halfLength = width / 2f
-        val level = abs(rollDegrees) < 1.0f
-        val paint = if (level) levelAccentPaint else levelPaint
+        val rect = viewfinderRect()
+        val centerX = rect.centerX()
+        val centerY = rect.centerY()
+        val tilt = abs(rollDegrees)
+        // 只有一条连续横线；倾斜超过 5° 变琥珀色提醒。
+        val paint = when {
+            tilt >= LEVEL_WARNING_DEGREES -> levelWarningPaint
+            tilt < LEVEL_MATCH_DEGREES -> levelAccentPaint
+            else -> levelPaint
+        }
+
         canvas.save()
+        // 旋转后的线仍不得越出取景框，避免看起来贴在屏幕/UI 边缘。
+        canvas.clipRect(rect)
         canvas.rotate(rollDegrees, centerX, centerY)
-        canvas.drawLine(centerX - halfLength, centerY, centerX + halfLength, centerY, paint)
-        // 两端短刻度，帮助判断水平。
-        val tick = dp(7f)
-        canvas.drawLine(centerX - halfLength, centerY - tick, centerX - halfLength, centerY + tick, paint)
-        canvas.drawLine(centerX + halfLength, centerY - tick, centerX + halfLength, centerY + tick, paint)
-        canvas.drawCircle(centerX, centerY, dp(2.5f), focusDotPaint)
+        // 一条连续横线；不画竖线/刻度/中心点。
+        canvas.drawLine(rect.left, centerY, rect.right, centerY, paint)
         canvas.restore()
+    }
+
+    /**
+     * 取景框矩形：与 GlLutPreviewView 的 letterbox 逻辑一致。
+     * 有拍摄比例时按比例居中显示，两侧/上下留黑边；没有比例时使用整个 Overlay 区域。
+     */
+    private fun viewfinderRect(): RectF {
+        val viewWidth = width.toFloat()
+        val viewHeight = height.toFloat()
+        if (viewWidth <= 0f || viewHeight <= 0f) {
+            return RectF(0f, 0f, 0f, 0f)
+        }
+
+        if (viewfinderAspect <= 0f) {
+            return RectF(0f, 0f, viewWidth, viewHeight)
+        }
+
+        val viewAspect = viewWidth / viewHeight
+        val displayAspect = if (viewWidth >= viewHeight) {
+            if (viewfinderAspect >= 1f) viewfinderAspect else 1f / viewfinderAspect
+        } else {
+            if (viewfinderAspect >= 1f) 1f / viewfinderAspect else viewfinderAspect
+        }
+
+        var rectWidth = viewWidth
+        var rectHeight = viewHeight
+        if (displayAspect > viewAspect) {
+            rectHeight = viewWidth / displayAspect
+        } else {
+            rectWidth = viewHeight * displayAspect
+        }
+        rectWidth = rectWidth.coerceIn(1f, viewWidth)
+        rectHeight = rectHeight.coerceIn(1f, viewHeight)
+        val left = (viewWidth - rectWidth) / 2f
+        val top = (viewHeight - rectHeight) / 2f
+        return RectF(left, top, left + rectWidth, top + rectHeight)
     }
 
     private fun drawFocusRing(canvas: Canvas) {
@@ -255,5 +310,9 @@ class CameraOverlayView @JvmOverloads constructor(
 
     companion object {
         private const val FOCUS_HIDE_DELAY_MS = 1400L
+        /** 角度小于该值视为已水平（青色）。 */
+        private const val LEVEL_MATCH_DEGREES = 1.0f
+        /** 角度达到该值视为明显倾斜（琥珀色提醒）。 */
+        private const val LEVEL_WARNING_DEGREES = 5.0f
     }
 }

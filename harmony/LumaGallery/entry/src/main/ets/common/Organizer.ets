@@ -561,21 +561,21 @@ export class Organizer {
       const snapshot = await store.snapshot();
       const fallbackMode = quick ? SCAN_MODE_QUICK : SCAN_MODE_DEEP;
       if (cached === undefined) {
-        const reason = `整理缓存不可用，已回退完整${quick ? '快速' : '深度'}扫描`;
+        const reason = `整理缓存不可用，已回退${quick ? '快速' : '深度'}扫描`;
         Organizer.report(onProgress, 'querying', 0, 0, reason);
         return Organizer.runFullScan(
           lib, context, store, scanOptionsForMode(fallbackMode), token, onProgress
         );
       }
       if (!watermarkHasValue(snapshot.watermark)) {
-        const reason = `缺少扫描水位，已回退完整${quick ? '快速' : '深度'}扫描`;
+        const reason = `缺少扫描水位，已回退${quick ? '快速' : '深度'}扫描`;
         Organizer.report(onProgress, 'querying', 0, 0, reason);
         return Organizer.runFullScan(
           lib, context, store, scanOptionsForMode(fallbackMode), token, onProgress
         );
       }
       if (safe.mode === SCAN_MODE_INCREMENTAL && !snapshot.fullScanCompleted) {
-        const reason = '首次深度增量缺少完整人脸基线，已回退完整深度扫描';
+        const reason = '首次深度续扫缺少人脸基线，已回退深度扫描';
         Organizer.report(onProgress, 'querying', 0, 0, reason);
         return Organizer.runFullScan(
           lib, context, store, scanOptionsForMode(SCAN_MODE_DEEP), token, onProgress
@@ -690,7 +690,7 @@ export class Organizer {
     };
     await Organizer.saveCache(context, result);
     Organizer.report(onProgress, 'done', scannedCount, Math.max(1, scannedCount),
-      quick ? '快速扫描完成' : '完整深度扫描完成');
+      quick ? '快速扫描完成' : '深度扫描完成');
     return result;
   }
 
@@ -705,7 +705,7 @@ export class Organizer {
     const watermark = snapshotBefore.watermark;
     const analyzedBefore: Set<string> = new Set<string>(snapshotBefore.analyzedUris);
     Organizer.report(onProgress, 'querying', 0, 0,
-      `正在查找上次扫描后的新增/变化照片（${quick ? '快速' : '深度'}增量）`);
+      `正在查找上次扫描后的新增/变化照片（${quick ? '快速扫描' : '深度续扫'}）`);
 
     const newImages = await Organizer.collectIncrementalImages(
       lib, watermark, analyzedBefore, safe.maxItems, token, onProgress
@@ -720,7 +720,7 @@ export class Organizer {
     }
     if (alreadyAnalyzed >= INCREMENTAL_FALLBACK_MIN_ALREADY_ANALYZED &&
       alreadyAnalyzed * 100 >= newImages.length * INCREMENTAL_FALLBACK_ALREADY_PERCENT) {
-      const reason = '检测到大量已分析照片发生变化，增量水位不可靠，已回退完整' +
+      const reason = '检测到大量已分析照片发生变化，扫描水位不可靠，已回退' +
         (quick ? '快速' : '深度') + '扫描';
       Organizer.report(onProgress, 'querying', 0, 0, reason);
       return Organizer.runFullScan(
@@ -786,7 +786,7 @@ export class Organizer {
           }
           if (libraryTotal <= 0) {
             Organizer.report(onProgress, 'done', 0, 0,
-              '媒体库状态不可用，本次增量未写入；请稍后重试或完整重扫');
+              '媒体库状态不可用，本次续扫未写入；请稍后重试或使用深度扫描');
             return cached;
           }
         }
@@ -841,7 +841,7 @@ export class Organizer {
     };
     await Organizer.saveCache(context, result);
     Organizer.report(onProgress, 'done', newImages.length, Math.max(1, newImages.length),
-      `${quick ? '快速' : '深度'}增量扫描完成：新增/变化 ${newImages.length} 张`);
+      `${quick ? '快速扫描完成' : '深度续扫完成'}：新增/变化 ${newImages.length} 张`);
     return result;
   }
 

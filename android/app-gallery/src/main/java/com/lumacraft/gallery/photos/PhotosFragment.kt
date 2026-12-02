@@ -65,6 +65,7 @@ class PhotosFragment : Fragment() {
         observeState()
         observeSelection()
         observeRefreshEvents()
+        binding.recycler.post { updateStickyHeader() }
     }
 
     override fun onDestroyView() {
@@ -98,6 +99,7 @@ class PhotosFragment : Fragment() {
         binding.recycler.setHasFixedSize(false)
         binding.recycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                updateStickyHeader()
                 if (dy <= 0) return
                 val lastVisible = manager.findLastVisibleItemPosition()
                 if (lastVisible >= adapter.itemCount - PREFETCH_DISTANCE) {
@@ -220,9 +222,12 @@ class PhotosFragment : Fragment() {
         val anchor = pendingAnchorKey
         if (anchor != null && !state.loading) {
             pendingAnchorKey = null
-            adapter.submitList(state.rows) { scrollToAnchor(anchor) }
+            adapter.submitList(state.rows) {
+                scrollToAnchor(anchor)
+                updateStickyHeader()
+            }
         } else {
-            adapter.submitList(state.rows)
+            adapter.submitList(state.rows) { updateStickyHeader() }
         }
 
         val showEmpty = state.rows.isEmpty() && !state.loading
@@ -289,6 +294,38 @@ class PhotosFragment : Fragment() {
         val binding = binding ?: return
         binding.selectionBar.isVisible = count > 0
         binding.selectionCount.text = "已选 $count 项"
+    }
+
+    /**
+     * 顶部吸顶日期标题：滚动后显示当前日期分组，完全回到顶部时隐藏。
+     * 覆盖层不拦截触摸；列表滚动到任意位置仍可正常点按。
+     */
+    private fun updateStickyHeader() {
+        val binding = binding ?: return
+        val manager = layoutManager ?: return
+        val first = manager.findFirstVisibleItemPosition()
+        if (first == RecyclerView.NO_POSITION ||
+            binding.recycler.computeVerticalScrollOffset() <= 0
+        ) {
+            binding.stickyHeader.isVisible = false
+            return
+        }
+        var header: TimelineRow.Header? = null
+        var index = first
+        while (index >= 0) {
+            val row = adapter.currentList.getOrNull(index)
+            if (row is TimelineRow.Header) {
+                header = row
+                break
+            }
+            index--
+        }
+        if (header == null) {
+            binding.stickyHeader.isVisible = false
+            return
+        }
+        binding.stickyHeader.text = header.title
+        binding.stickyHeader.isVisible = true
     }
 
     private fun firstVisibleRowKey(): String? {

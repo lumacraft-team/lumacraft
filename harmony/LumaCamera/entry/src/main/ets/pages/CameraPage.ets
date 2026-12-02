@@ -11,6 +11,7 @@ import { CameraManualController, FocusLockResult, ManualCapabilities,
 import {
   CameraSettings,
   DEFAULT_LUT_ID,
+  KEY_AI_FILTER,
   KEY_EV,
   KEY_FLASH_MODE,
   KEY_GRID_ENABLED,
@@ -29,6 +30,7 @@ import { Interop } from '../common/Interop';
 import { Lut3D, LutPresetInfo, LutPresets, LutProcessor, MAX_LUT_PIXELS } from '../common/Lut';
 import { MediaLib } from '../common/MediaLib';
 import { SafeArea } from '../common/SafeArea';
+import { SceneAnalyzer, SceneLutChoice, SceneLutMapper, sceneLabel } from '../common/SceneAnalyzer';
 import {
   CancelToken,
   ERR_CANCELLED,
@@ -105,6 +107,10 @@ struct CameraPage {
   @State lutEnabled: boolean = false;
   @State selectedLut: number = 0;
   @State lutStrength: number = 1.0;
+  /** AI 自动滤镜：拍摄后分析成片并生成自动调色副本（非实时预览）。 */
+  @State aiFilterEnabled: boolean = true;
+  @State aiNote: string = '';
+  @State processingTitle: string = '正在应用 LUT';
   @State capturing: boolean = false;
   @State processing: boolean = false;
   @State progress: number = 0;
@@ -454,6 +460,8 @@ struct CameraPage {
     this.selectedLut = storedLutIndex >= 0 ? storedLutIndex : 0;
     this.lutStrength = this.clamp(CameraSettings.getNumber(KEY_LUT_STRENGTH, 1.0), 0, 1);
     this.lutEnabled = CameraSettings.getBoolean(KEY_LUT_ENABLED, false);
+    // AI 自动滤镜默认关闭；只有用户显式开启后才在拍摄后生成自动调色副本。
+    this.aiFilterEnabled = CameraSettings.getBoolean(KEY_AI_FILTER, true);
     // EV 持久化的是 EV 值（与 Android manualSettings.evIndex 的语义对应）；默认 0。
     this.evValue = CameraSettings.getNumber(KEY_EV, 0);
     // 闪光灯默认 AUTO，与 Android ImageCapture.FLASH_MODE_AUTO 对齐。
@@ -1195,7 +1203,8 @@ struct CameraPage {
       if (exif.focalLengthMm > 0) {
         metadata.focalLengthMm = exif.focalLengthMm;
       }
-      if (this.effectiveLutEnabled()) {
+      // AI 自动滤镜开启时成片副本由场景决定，不把手动滤镜写进旁车，避免元数据失真。
+      if (this.effectiveLutEnabled() && !this.effectiveAiEnabled()) {
         metadata.lut = LutPresets.getInfo(this.selectedLut).id;
       }
       if (gyroFile.length > 0) {
@@ -1210,7 +1219,11 @@ struct CameraPage {
       Logger.warn(TAG, `构建拍摄信息失败：${formatError(error as Object)}`);
     }
 
-    if (this.effectiveLutEnabled() && !this.destroyed) {
+    if (this.effectiveAiEnabled() && !this.destroyed) {
+      // AI 自动滤镜优先：分析成片后生成自动调色副本，原图始终保留；
+      // 手动 LUT 选择与设置不被修改，关闭 AI 后继续按手动选择生成副本。
+      await this.bakeAiLutCopy(jpeg, baseTitle);
+    } else if (this.effectiveLutEnabled() && !this.destroyed) {
       await this.bakeLutCopy(jpeg, baseTitle);
     } else {
       let message: string = '已保存到系统相册';
@@ -1225,6 +1238,7 @@ struct CameraPage {
     const token: CancelToken = new CancelToken();
     this.processingToken = token;
     this.processing = true;
+    this.processingTitle = '正在应用 LUT';
     this.progress = 0;
     let source: image.ImageSource | undefined = undefined;
     let pixelMap: image.PixelMap | undefined = undefined;
@@ -1294,6 +1308,119 @@ struct CameraPage {
       this.processing = false;
       this.progress = 0;
       this.processingToken = undefined;
+    }
+  }
+
+  /**
+   * AI 自动滤镜（拍摄后自动应用，非实时预览）：
+   * 1) 解码已拍摄的成片并做端侧场景分类；
+   * 2) 按场景选择一个内置 LUT 与建议强度；
+   * 3) 用现有 LutProcessor 生成调色副本并保存，原图始终保留。
+   *
+   * 分析失败、取消或保存失败都只提示，不覆盖原图；未识别场景时保留原图不动。
+   */
+  private async bakeAiLutCopy(jpeg: ArrayBuffer, baseTitle: string): Promise<void> {
+    const token: CancelToken = new CancelToken();
+    this.processingToken = token;
+    this.processing = true;
+    this.processingTitle = 'AI 正在分析场景';
+    this.progress = 0;
+    let source: image.ImageSource | undefined = undefined;
+    let pixelMap: image.PixelMap | undefined = undefined;
+    let packer: image.ImagePacker | undefined = undefined;
+    try {
+      source = image.createImageSource(jpeg);
+      if (source === undefined) {
+        throw new LumacraftError('无法解析照片数据');
+      }
+      const info: image.ImageInfo = await withTimeout(source.getImageInfo(), 5000, '读取照片信息');
+      const desired: image.Size = LutProcessor.fitToPixelBudget(
+        info.size.width, info.size.height, MAX_LUT_PIXELS);
+      const decodeOptions: image.DecodingOptions = {
+        desiredSize: desired,
+        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        editable: true
+      };
+      pixelMap = await withTimeout(source.createPixelMap(decodeOptions), 10000, '解码照片');
+      if (pixelMap === undefined) {
+        throw new LumacraftError('解码照片失败');
+      }
+      if (token.isCancelled()) {
+        throw new LumacraftError('已取消 AI 滤镜处理', ERR_CANCELLED);
+      }
+
+      // 只分析已解码的成片副本，不触碰实时预览（Camera Kit 预览为系统 Surface）。
+      const result = await SceneAnalyzer.analyzePixelMap(pixelMap);
+      if (token.isCancelled()) {
+        throw new LumacraftError('已取消 AI 滤镜处理', ERR_CANCELLED);
+      }
+      const choice: SceneLutChoice | undefined = SceneLutMapper.choiceFor(result);
+      if (choice === undefined) {
+        this.aiNote = 'AI 滤镜：未识别场景 · 原图保留';
+        this.toast('AI 自动滤镜未识别场景，原图已保留');
+        return;
+      }
+      const presetIndex: number = LutPresets.indexOfId(choice.presetId);
+      if (presetIndex <= 0) {
+        throw new LumacraftError(`没有可用的 AI 滤镜预设：${choice.presetId}`);
+      }
+      const preset: LutPresetInfo = LutPresets.getInfo(presetIndex);
+      this.processingTitle = `AI 滤镜：${sceneLabel(choice.scene)} · ${preset.name}`;
+
+      const lut: Lut3D = LutPresets.getLut(presetIndex);
+      await LutProcessor.applyToPixelMap(pixelMap, lut, choice.strength, token, (ratio: number) => {
+        this.progress = Math.round(ratio * 100);
+      });
+
+      packer = image.createImagePacker();
+      const packingOptions: image.PackingOption = {
+        format: 'image/jpeg',
+        quality: 92
+      };
+      const baked: ArrayBuffer = await withTimeout(
+        packer.packing(pixelMap, packingOptions), 15000, '编码 AI 滤镜照片');
+      const title: string = `${baseTitle}_ai_${preset.id}`;
+      const uri: string = await MediaLib.saveImageBuffer(this.context, baked, title);
+      this.lastPhotoUri = uri;
+      const note: string = `AI 滤镜：${sceneLabel(choice.scene)} · ${preset.name}`;
+      this.aiNote = note;
+      Logger.info(TAG, `${note} 副本已保存：${uri}`);
+      this.toast(`已保存${note}副本`);
+    } catch (error) {
+      if (hasErrorCode(error as Object, ERR_CANCELLED)) {
+        this.aiNote = 'AI 滤镜已取消 · 原图已保留';
+        this.toast('已取消 AI 滤镜处理，原图已保存');
+      } else if (formatError(error as Object).indexOf('用户取消') >= 0) {
+        this.aiNote = 'AI 滤镜已取消 · 原图已保留';
+        this.toast('已取消保存 AI 滤镜副本，原图已保留');
+      } else {
+        this.aiNote = 'AI 滤镜失败 · 原图已保留';
+        Logger.error(TAG, `AI 滤镜处理失败：${formatError(error as Object)}`);
+        this.toast(`AI 滤镜处理失败，原图已保留：${formatError(error as Object)}`);
+      }
+    } finally {
+      if (packer !== undefined) {
+        try {
+          await packer.release();
+        } catch (error) {
+        }
+      }
+      if (pixelMap !== undefined) {
+        try {
+          await pixelMap.release();
+        } catch (error) {
+        }
+      }
+      if (source !== undefined) {
+        try {
+          await source.release();
+        } catch (error) {
+        }
+      }
+      this.processing = false;
+      this.progress = 0;
+      this.processingToken = undefined;
+      this.processingTitle = '正在应用 LUT';
     }
   }
 
@@ -1439,6 +1566,25 @@ struct CameraPage {
   /** 生效的 LUT 开关：简易模式不生成 LUT 副本，避免风格突变。 */
   private effectiveLutEnabled(): boolean {
     return this.lutEnabled && !this.simpleMode && this.selectedLut > 0;
+  }
+
+  /**
+   * AI 自动滤镜开关（持久化）。
+   * 只决定拍摄后是否分析成片并生成自动调色副本，不改动手动 LUT 选择；
+   * 简易模式下与手动 LUT 一样不参与，避免风格突变。
+   */
+  private setAiFilterEnabled(enabled: boolean): void {
+    this.aiFilterEnabled = enabled;
+    CameraSettings.setBoolean(KEY_AI_FILTER, enabled);
+    if (!enabled) {
+      this.aiNote = '';
+    }
+    this.refreshCaptureInfo();
+    this.toast(enabled ? 'AI 自动滤镜已开启：拍摄后自动应用' : '已关闭 AI 自动滤镜');
+  }
+
+  private effectiveAiEnabled(): boolean {
+    return this.aiFilterEnabled && !this.simpleMode;
   }
 
   private startLiveInfoTimer(): void {
@@ -1689,6 +1835,9 @@ struct CameraPage {
     lines.push(`曝光补偿 EV ${evText}`);
     lines.push(`闪光 ${this.flashModeText()}`);
     lines.push(`滤镜 ${this.effectiveLutEnabled() ? LutPresets.getInfo(this.selectedLut).name : '原始'}`);
+    lines.push(`AI 滤镜 ${this.aiFilterEnabled
+      ? (this.simpleMode ? '开启（简易模式不应用）' : '开启 · 拍摄后自动应用')
+      : '关闭'}`);
     lines.push(`陀螺仪 ${this.latestGyroFile.length > 0 ? this.latestGyroFile : '—'}`);
     if (this.latestMetadataFile.length > 0) {
       lines.push(`拍摄信息 ${this.latestMetadataFile}`);
@@ -2738,6 +2887,19 @@ struct CameraPage {
             .backgroundColor('rgba(8,10,15,0.66)')
         }
 
+        // AI 自动滤镜结果提示（拍摄后应用；失败/取消也在这里说明原图已保留）。
+        if (this.aiNote.length > 0 && !this.simpleMode) {
+          Text(this.aiNote)
+            .fontSize(9)
+            .fontColor('#6EE7F9')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 300 })
+            .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+            .borderRadius(8)
+            .backgroundColor('rgba(8,10,15,0.72)')
+        }
+
         if (this.gyroActive) {
           Row({ space: 5 }) {
             Row()
@@ -3280,6 +3442,14 @@ struct CameraPage {
         .width('100%')
         .constraintSize({ minHeight: 56 })
 
+        this.SettingsSectionTitle('AI 滤镜')
+        this.AiToggleRow()
+        Text('AI 自动滤镜只在拍摄完成后分析成片并保存调色副本，不参与实时预览；' +
+          '开启时 AI 副本优先于手动滤镜副本，但手动选择的滤镜、强度与开关不会被修改，原图始终保留。')
+          .fontSize(10)
+          .fontColor('#8B96B2')
+          .width('100%')
+
         this.SettingsSectionTitle('防抖与数据')
         Row() {
           this.SettingTextBlock('记录陀螺仪数据',
@@ -3473,10 +3643,42 @@ struct CameraPage {
     .width('100%')
   }
 
+  /** AI 自动滤镜开关：主界面滤镜条与设置页共用，文案明确“拍摄后自动应用”。 */
+  @Builder
+  AiToggleRow() {
+    Row({ space: 8 }) {
+      Column({ space: 2 }) {
+        Text('AI 自动滤镜')
+          .fontSize(12)
+          .fontColor('#E8ECF6')
+        Text(this.simpleMode
+          ? '简易模式下暂不应用 AI 滤镜，退出简易模式后恢复'
+          : '拍摄后自动应用：分析成片并选择合适 LUT 生成副本；开启时优先于手动滤镜副本，原图保留')
+          .fontSize(9)
+          .fontColor('#8B96B2')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: this.aiFilterEnabled })
+        .selectedColor('#A855F7')
+        .onChange((isOn: boolean) => {
+          this.setAiFilterEnabled(isOn);
+        })
+    }
+    .width('100%')
+    .height(46)
+  }
+
   @Builder
   LutStrip() {
     Column({ space: 10 }) {
       this.LutHeader()
+
+      this.AiToggleRow()
 
       if (this.lutExpanded) {
         List({ space: 9 }) {
@@ -3894,7 +4096,7 @@ struct CameraPage {
             .width(20)
             .height(20)
             .color('#22D3EE')
-          Text('正在应用 LUT')
+          Text(this.processingTitle)
             .fontSize(16)
             .fontWeight(FontWeight.Medium)
             .fontColor('#F5F7FA')
@@ -4091,7 +4293,8 @@ struct GridOverlay {
 }
 
 /**
- * 水平仪：按加速度计横滚角绘制一条横贯取景器的参考线（贴近水平时变青色）。
+ * 水平仪：按加速度计横滚角绘制一条横贯取景器的连续横线（无竖线/刻度）。
+ * 贴近水平时青色；倾斜超过 5° 时琥珀色提醒。
  * 页面固定竖屏，因此无需像 Android 那样按 display rotation 重映射坐标；
  * 传感器缺失、权限拒绝或订阅失败时保持不绘制，绝不影响相机。
  */
@@ -4166,22 +4369,19 @@ struct LevelOverlay {
     if (!this.hasGravity || width <= 0 || height <= 0) {
       return;
     }
-    const level: boolean = Math.abs(this.rollRadians * 180 / Math.PI) < 1;
+    const degrees: number = Math.abs(this.rollRadians * 180 / Math.PI);
+    const level: boolean = degrees < 1;
+    const warning: boolean = degrees >= 5;
     this.canvasContext.save();
+    // 以取景器中心旋转；只画一条连续横线，不画任何竖线/刻度。
     this.canvasContext.translate(width / 2, height / 2);
     this.canvasContext.rotate(this.rollRadians);
-    this.canvasContext.strokeStyle = level ? '#22D3EE' : 'rgba(255,255,255,0.72)';
-    this.canvasContext.lineWidth = level ? 2 : 1.4;
+    this.canvasContext.strokeStyle = level ? '#22D3EE'
+      : (warning ? '#FBBF24' : 'rgba(255,255,255,0.72)');
+    this.canvasContext.lineWidth = warning ? 2.2 : (level ? 2 : 1.4);
     this.canvasContext.beginPath();
     this.canvasContext.moveTo(-width / 2, 0);
     this.canvasContext.lineTo(width / 2, 0);
-    this.canvasContext.stroke();
-    const tick: number = 7;
-    this.canvasContext.beginPath();
-    this.canvasContext.moveTo(-width / 2, -tick);
-    this.canvasContext.lineTo(-width / 2, tick);
-    this.canvasContext.moveTo(width / 2, -tick);
-    this.canvasContext.lineTo(width / 2, tick);
     this.canvasContext.stroke();
     this.canvasContext.restore();
   }

@@ -96,7 +96,7 @@ public sealed class NodeRegistry
     /// <summary>
     /// 创建包含内置节点的默认注册表：
     /// load / resize / upscale / lut / sharpen / save +
-    /// autoGrade / beautify / denoise / deblur / faceRestore / segmentSubject / localAdjust / colorWheels / qualifier +
+    /// autoGrade / beautify / denoise / deblur / faceRestore / segmentSubject / localAdjust / colorWheels / colorAdjust / curves / qualifier +
     /// dlssNr（实验性外部工具，不内置二进制）。
     /// </summary>
     public static NodeRegistry CreateDefault()
@@ -117,6 +117,8 @@ public sealed class NodeRegistry
         registry.Register("segmentSubject", static () => new SegmentSubjectNode());
         registry.Register("localAdjust", static () => new LocalAdjustNode());
         registry.Register("colorWheels", static () => new ColorWheelsNode());
+        registry.Register("colorAdjust", static () => new ColorAdjustNode());
+        registry.Register("curves", static () => new CurvesNode());
         registry.Register("qualifier", static () => new QualifierNode());
         registry.Register("dlssNr", static () => new DlssNrNode());
 
@@ -129,6 +131,8 @@ public sealed class NodeRegistry
         NodeSchemaRegistry.RegisterOrReplace("segmentSubject", SegmentSubjectNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("localAdjust", LocalAdjustNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("colorWheels", ColorWheelsNode.Schema);
+        NodeSchemaRegistry.RegisterOrReplace("colorAdjust", ColorAdjustNode.Schema);
+        NodeSchemaRegistry.RegisterOrReplace("curves", CurvesNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("qualifier", QualifierNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("dlssNr", DlssNrNode.Schema);
         return registry;

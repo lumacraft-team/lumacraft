@@ -138,8 +138,11 @@ export struct PhotoTab {
   @State selectionMode: boolean = false;
   @State selectedUris: string[] = [];
   @State columns: number = 3;
+  /** 滚动时吸顶显示当前日期；完全回到顶部时清空。 */
+  @State stickyTitle: string = '';
 
   private timelineSource: TimelineDataSource = new TimelineDataSource();
+  private firstVisibleRow: number = 0;
   private gridScroller: Scroller = new Scroller();
   private rows: TimelineRowModel[] = [];
   private items: MediaEntry[] = [];
@@ -265,6 +268,44 @@ export struct PhotoTab {
       return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 · ${week}`;
     } catch (err) {
       return '未知日期';
+    }
+  }
+
+  // ---------------- 吸顶日期标题 ----------------
+
+  private resetStickyHeader(): void {
+    this.firstVisibleRow = 0;
+    if (this.stickyTitle.length > 0) {
+      this.stickyTitle = '';
+    }
+  }
+
+  /**
+   * 用 Grid 的首个可见行号回溯最近的日期头；滚动偏移为 0（回到顶部）时隐藏。
+   * 覆盖层不拦截触摸，列表本身仍可正常点按。
+   */
+  private updateStickyDate(firstIndex: number): void {
+    const safeFirst = Number.isFinite(firstIndex) ? Math.floor(firstIndex) : 0;
+    this.firstVisibleRow = Math.max(0, safeFirst);
+    let offset = 0;
+    try {
+      offset = this.gridScroller.currentOffset().yOffset;
+    } catch (err) {
+      offset = 0;
+    }
+    if (!Number.isFinite(offset) || offset <= 0.5 || this.rows.length === 0) {
+      if (this.stickyTitle.length > 0) {
+        this.stickyTitle = '';
+      }
+      return;
+    }
+    let index = Math.min(this.firstVisibleRow, this.rows.length - 1);
+    while (index >= 0 && !this.rows[index].isHeader) {
+      index--;
+    }
+    const title = index >= 0 ? this.rows[index].title : '';
+    if (title !== this.stickyTitle) {
+      this.stickyTitle = title;
     }
   }
 
@@ -467,6 +508,7 @@ export struct PhotoTab {
     this.items = [];
     this.rows = [];
     this.entriesCount = 0;
+    this.resetStickyHeader();
     this.refreshGridOptions();
     this.timelineSource.setRows([]);
     this.setSelectionMode(false);
@@ -844,6 +886,34 @@ export struct PhotoTab {
     .alignItems(VerticalAlign.Bottom)
   }
 
+  /** 滚动中吸顶的日期标题；隐藏于列表顶部，带内边距且不拦截触摸。 */
+  @Builder
+  StickyHeader() {
+    Column() {
+      Row() {
+        Text(this.stickyTitle)
+          .fontSize(14)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .height(38)
+      .padding({ left: Theme.PAGE_PADDING, right: Theme.PAGE_PADDING })
+
+      Row()
+        .width('100%')
+        .height(1)
+        .backgroundColor(Theme.BORDER)
+    }
+    .width('100%')
+    .backgroundColor(Theme.BG)
+    .position({ x: 0, y: 0 })
+    .hitTestBehavior(HitTestMode.None)
+  }
+
   @Builder
   TimelineCell(row: TimelineRowModel) {
     if (row.isHeader) {
@@ -1081,6 +1151,18 @@ export struct PhotoTab {
           .onReachEnd(() => {
             this.loadMore();
           })
+          .onScrollIndex((first: number, _last: number) => {
+            this.updateStickyDate(first);
+          })
+          .onDidScroll((_scrollOffset: number, _scrollState: ScrollState) => {
+            this.updateStickyDate(this.firstVisibleRow);
+          })
+          .onScrollStop(() => {
+            this.updateStickyDate(this.firstVisibleRow);
+          })
+          .onReachStart(() => {
+            this.resetStickyHeader();
+          })
           .gesture(
             PinchGesture({ fingers: 2 })
               .onActionEnd((event: GestureEvent) => {
@@ -1104,6 +1186,10 @@ export struct PhotoTab {
                 }
               })
           )
+        }
+
+        if (this.stickyTitle.length > 0) {
+          this.StickyHeader()
         }
 
         if (this.loadingMore) {

@@ -128,6 +128,34 @@ class SyncProtocolTest {
     }
 
     @Test
+    fun pairRequest_v2AddsClientKeyAndBleTicket() {
+        val clientKey = "ab".repeat(32)
+        val ticket = "0123456789abcdef"
+        val raw = SyncProtocol.encodePairRequest(
+            code = "",
+            device = "Pixel 9",
+            clientKey = clientKey,
+            bleTicket = ticket
+        )
+        val json = JSONObject(raw)
+        assertFalse(json.has("code"))
+        assertEquals(clientKey, json.getString("clientKey"))
+        assertEquals(ticket, json.getString("bleTicket"))
+
+        val codeOnly = JSONObject(
+            SyncProtocol.encodePairRequest("123456", "Pixel 9", clientKey)
+        )
+        assertTrue(codeOnly.has("code"))
+        assertFalse(codeOnly.has("bleTicket"))
+        assertThrows(SyncProtocolException::class.java) {
+            SyncProtocol.encodePairRequest("", "Pixel 9")
+        }
+        assertThrows(SyncProtocolException::class.java) {
+            SyncProtocol.encodePairRequest("", "Pixel 9", bleTicket = "abc")
+        }
+    }
+
+    @Test
     fun pairResponse_parsesTokenAndServerName() {
         val credentials = SyncProtocol.parsePairResponse(
             """{"token":"$token64","serverName":"DESKTOP-XXX"}"""
@@ -137,6 +165,38 @@ class SyncProtocolTest {
 
         val fallback = SyncProtocol.parsePairResponse("""{"token":"$token64"}""")
         assertEquals("LumaCraft PC", fallback.serverName)
+    }
+
+    @Test
+    fun pairResponse_v2ParsesP2pKeyPortAndRelay() {
+        val p2pKey = "cd".repeat(32)
+        val credentials = SyncProtocol.parsePairResponse(
+            """{"token":"$token64","serverName":"DESKTOP","p2pKey":"$p2pKey","p2pPort":47823,
+               "relay":{"host":"relay.example.com","port":47824,"room":"a1b2c3d4"}}"""
+        )
+        assertEquals(p2pKey, credentials.p2pKey)
+        assertEquals(47823, credentials.p2pPort)
+        assertNotNull(credentials.relay)
+        assertEquals("relay.example.com", credentials.relay!!.host)
+        assertEquals(47824, credentials.relay!!.port)
+        assertEquals("a1b2c3d4", credentials.relay!!.room)
+        assertTrue(credentials.relay!!.isValid)
+
+        // 旧电脑无 p2pKey/relay：保持 v1 兼容默认值。
+        val legacy = SyncProtocol.parsePairResponse("""{"token":"$token64"}""")
+        assertNull(legacy.p2pKey)
+        assertEquals(SyncProtocol.P2P_PORT, legacy.p2pPort)
+        assertNull(legacy.relay)
+
+        // 非法 relay 直接忽略，不影响配对。
+        val badRelay = SyncProtocol.parsePairResponse(
+            """{"token":"$token64","relay":{"host":"","port":0,"room":"xyz"}}"""
+        )
+        assertNull(badRelay.relay)
+
+        assertThrows(SyncProtocolException::class.java) {
+            SyncProtocol.parsePairResponse("""{"token":"$token64","p2pKey":"abc"}""")
+        }
     }
 
     @Test

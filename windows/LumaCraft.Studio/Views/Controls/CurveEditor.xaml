@@ -1,0 +1,15 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Controls.CurveEditor"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False"
+             UseLayoutRounding="True"
+             ClipToBounds="True"
+             MinHeight="160"
+             MouseLeftButtonDown="Editor_MouseLeftButtonDown"
+             MouseMove="Editor_MouseMove"
+             MouseLeftButtonUp="Editor_MouseLeftButtonUp"
+             MouseRightButtonDown="Editor_MouseRightButtonDown">
+    <!-- 透明 Grid 负责命中测试；曲线/网格通过 UserControl.OnRender 绘制在其后方。
+         鼠标事件挂在 UserControl 上，捕获鼠标后仍能收到事件。 -->
+    <Grid Background="Transparent" />
+</UserControl>

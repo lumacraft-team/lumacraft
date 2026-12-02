@@ -1,7 +1,13 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { Logger } from './Logger';
-import { SyncEndpoint, SYNC_HTTP_PORT } from './SyncProtocol';
+import {
+  SyncEndpoint,
+  SyncRelayConfig,
+  SYNC_HTTP_PORT,
+  SYNC_P2P_PORT,
+  SYNC_RELAY_PORT
+} from './SyncProtocol';
 
 /**
  * 同步设置持久化（Preferences，应用私有）。
@@ -9,7 +15,10 @@ import { SyncEndpoint, SYNC_HTTP_PORT } from './SyncProtocol';
  * 保存内容：
  * - 电脑 IP / 端口 / 名称；
  * - 配对后电脑返回的长期 token（仅本机存储，不写日志、不上传）；
- * - 自动同步开关、最近同步时间、自动同步水位与已同步 URI 集合。
+ * - P2P v2 的 p2pKey / p2pPort / relay（旧配对缺失 p2pKey 时由 Manager 按
+ *   `SHA256(token || "LumaCraft-P2P-Key-v1")` 派生后写回）；
+ * - 自动同步开关、最近同步时间、自动同步水位与已同步 URI 集合；
+ * - 电脑处理的进度水位与最近 jobId（用于“自动批量处理新照片”去重）。
  *
  * 写入使用串行队列 + 快照，避免多个异步操作交叉导致半更新状态。
  */
@@ -24,9 +33,21 @@ const KEY_LAST_SYNC_AT: string = 'lastSyncAt';
 const KEY_WATERMARK: string = 'autoWatermarkSeconds';
 const KEY_SYNCED_URIS: string = 'syncedUris';
 const KEY_NEEDS_REPAIR: string = 'needsRepair';
+const KEY_P2P_KEY: string = 'p2pKey';
+const KEY_P2P_PORT: string = 'p2pPort';
+const KEY_RELAY_HOST: string = 'relayHost';
+const KEY_RELAY_PORT: string = 'relayPort';
+const KEY_RELAY_ROOM: string = 'relayRoom';
+const KEY_PC_WATERMARK: string = 'pcWatermarkSeconds';
+const KEY_PC_LAST_JOB: string = 'pcLastJobId';
+const KEY_PC_LAST_AT: string = 'pcLastProcessedAt';
+const KEY_PC_PROCESSED_URIS: string = 'pcProcessedUris';
 
 /** 自动同步去重集合上限；水位负责更早数据，旧 URI 可安全淘汰。 */
 const MAX_SYNCED_URIS: number = 1000;
+
+/** 电脑处理去重集合上限（同一秒内多张照片靠 URI 精确去重）。 */
+const MAX_PC_PROCESSED_URIS: number = 500;
 
 class SyncStoreSnapshot {
   ip: string = '';
@@ -38,6 +59,15 @@ class SyncStoreSnapshot {
   watermark: number = 0;
   syncedUrisJson: string = '[]';
   needsRepair: boolean = false;
+  p2pKey: string = '';
+  p2pPort: number = SYNC_P2P_PORT;
+  relayHost: string = '';
+  relayPort: number = SYNC_RELAY_PORT;
+  relayRoom: string = '';
+  pcWatermark: number = 0;
+  pcLastJobId: string = '';
+  pcLastProcessedAt: number = 0;
+  pcProcessedUrisJson: string = '[]';
 }
 
 export class SyncStore {
@@ -51,6 +81,15 @@ export class SyncStore {
   private watermarkValue: number = 0;
   private syncedUrisValue: Set<string> = new Set<string>();
   private needsRepairValue: boolean = false;
+  private p2pKeyValue: string = '';
+  private p2pPortValue: number = SYNC_P2P_PORT;
+  private relayHostValue: string = '';
+  private relayPortValue: number = SYNC_RELAY_PORT;
+  private relayRoomValue: string = '';
+  private pcWatermarkValue: number = 0;
+  private pcLastJobIdValue: string = '';
+  private pcLastProcessedAtValue: number = 0;
+  private pcProcessedUrisValue: Set<string> = new Set<string>();
   private queue: Promise<void> = Promise.resolve();
 
   /** 读取磁盘设置；失败抛错，由页面显示可读提示（不静默伪造已配对）。 */
@@ -65,6 +104,20 @@ export class SyncStore {
     this.lastSyncAtValue = await this.readNumber(prefs, KEY_LAST_SYNC_AT, 0);
     this.watermarkValue = await this.readNumber(prefs, KEY_WATERMARK, 0);
     this.needsRepairValue = await this.readBoolean(prefs, KEY_NEEDS_REPAIR, false);
+    const rawP2pKey = await this.readString(prefs, KEY_P2P_KEY, '');
+    this.p2pKeyValue = isValidP2pKeyValue(rawP2pKey) ? rawP2pKey.toLowerCase() : '';
+    const rawP2pPort = await this.readNumber(prefs, KEY_P2P_PORT, SYNC_P2P_PORT);
+    this.p2pPortValue = isValidPortValue(rawP2pPort) ? Math.floor(rawP2pPort) : SYNC_P2P_PORT;
+    this.relayHostValue = await this.readString(prefs, KEY_RELAY_HOST, '');
+    const rawRelayPort = await this.readNumber(prefs, KEY_RELAY_PORT, SYNC_RELAY_PORT);
+    this.relayPortValue = isValidPortValue(rawRelayPort)
+      ? Math.floor(rawRelayPort) : SYNC_RELAY_PORT;
+    this.relayRoomValue = await this.readString(prefs, KEY_RELAY_ROOM, '');
+    this.pcWatermarkValue = await this.readNumber(prefs, KEY_PC_WATERMARK, 0);
+    this.pcLastJobIdValue = await this.readString(prefs, KEY_PC_LAST_JOB, '');
+    this.pcLastProcessedAtValue = await this.readNumber(prefs, KEY_PC_LAST_AT, 0);
+    const rawPcUris = await this.readString(prefs, KEY_PC_PROCESSED_URIS, '[]');
+    this.pcProcessedUrisValue = parseUriList(rawPcUris);
     const rawUris = await this.readString(prefs, KEY_SYNCED_URIS, '[]');
     this.syncedUrisValue = parseUriList(rawUris);
     Logger.info('手机同步设置已加载');
@@ -116,6 +169,110 @@ export class SyncStore {
     return this.ipValue.length > 0 && this.tokenValue.length > 0;
   }
 
+  /** P2P v2 长期密钥（64 位十六进制）；缺失时由 Manager 按 token 兼容派生。 */
+  get p2pKey(): string {
+    return this.p2pKeyValue;
+  }
+
+  get p2pPort(): number {
+    return this.p2pPortValue;
+  }
+
+  get relayHost(): string {
+    return this.relayHostValue;
+  }
+
+  get relayPort(): number {
+    return this.relayPortValue;
+  }
+
+  get relayRoom(): string {
+    return this.relayRoomValue;
+  }
+
+  /** 已配置且字段完整的中继；否则返回 null（走局域网直连）。 */
+  relayConfig(): SyncRelayConfig | null {
+    const relay = new SyncRelayConfig(this.relayHostValue, this.relayPortValue,
+      this.relayRoomValue);
+    return relay.isValid() ? relay : null;
+  }
+
+  get pcWatermarkSeconds(): number {
+    return this.pcWatermarkValue;
+  }
+
+  get pcLastJobId(): string {
+    return this.pcLastJobIdValue;
+  }
+
+  get pcLastProcessedAtMs(): number {
+    return this.pcLastProcessedAtValue;
+  }
+
+  /** 保存从 token 兼容派生的 p2pKey（旧配对升级用）。 */
+  saveP2pKey(key: string): void {
+    const normalized = key.trim().toLowerCase();
+    if (!isValidP2pKeyValue(normalized)) {
+      return;
+    }
+    this.p2pKeyValue = normalized;
+    this.persist();
+  }
+
+  /** 保存用户手动配置的中继；字段无效时清除。 */
+  saveRelay(host: string, port: number, room: string): void {
+    const relay = new SyncRelayConfig(host.trim(), Math.floor(port),
+      room.trim().toLowerCase());
+    if (relay.isValid()) {
+      this.relayHostValue = relay.host;
+      this.relayPortValue = relay.port;
+      this.relayRoomValue = relay.room;
+    } else {
+      this.relayHostValue = '';
+      this.relayPortValue = SYNC_RELAY_PORT;
+      this.relayRoomValue = '';
+    }
+    this.persist();
+  }
+
+  clearRelay(): void {
+    this.relayHostValue = '';
+    this.relayPortValue = SYNC_RELAY_PORT;
+    this.relayRoomValue = '';
+    this.persist();
+  }
+
+  /** 记录一张照片的电脑处理结果；水位与 URI 集合用于“自动批量处理新照片”去重。 */
+  markPcProcessed(jobId: string, dateAddedSeconds: number, nowMs: number,
+    uri: string = ''): void {
+    this.pcLastProcessedAtValue = nowMs > 0 ? Math.floor(nowMs) : Date.now();
+    if (jobId.trim().length > 0) {
+      this.pcLastJobIdValue = jobId.trim();
+    }
+    if (dateAddedSeconds > 0 && dateAddedSeconds > this.pcWatermarkValue) {
+      this.pcWatermarkValue = Math.floor(dateAddedSeconds);
+    }
+    if (uri.length > 0) {
+      this.pcProcessedUrisValue.add(uri);
+      trimSyncedUris(this.pcProcessedUrisValue, MAX_PC_PROCESSED_URIS);
+    }
+    this.persist();
+  }
+
+  /** 该 URI 是否已成功完成电脑处理（同一秒多张照片精确去重）。 */
+  isPcProcessed(uri: string): boolean {
+    return uri.length > 0 && this.pcProcessedUrisValue.has(uri);
+  }
+
+  /** 处理整批完成后推进电脑处理水位，避免把刚保存的结果图再次送去处理。 */
+  advancePcWatermark(seconds: number): void {
+    if (seconds <= 0 || seconds <= this.pcWatermarkValue) {
+      return;
+    }
+    this.pcWatermarkValue = Math.floor(seconds);
+    this.persist();
+  }
+
   savedEndpoint(): SyncEndpoint | null {
     if (this.ipValue.length === 0) {
       return null;
@@ -123,13 +280,32 @@ export class SyncStore {
     return new SyncEndpoint(this.nameValue, this.ipValue, this.portValue);
   }
 
-  /** 配对成功：保存电脑地址、token 与电脑名，并清除“需要重新配对”标记。 */
-  savePairing(ip: string, port: number, token: string, computerName: string): void {
+  /**
+   * 配对成功：保存电脑地址、token、电脑名与 P2P v2 凭证。
+   *
+   * p2pKey 缺失（旧电脑未返回）时清除旧值，读取时由 Manager 按 token 兼容派生；
+   * relay 缺失表示直连模式，同时清除旧中继配置。
+   */
+  savePairing(ip: string, port: number, token: string, computerName: string,
+    p2pKey: string = '', p2pPort: number = SYNC_P2P_PORT,
+    relay: SyncRelayConfig | null = null): void {
     this.ipValue = ip.trim();
     this.portValue = Math.floor(port);
     this.tokenValue = token.trim();
     this.nameValue = computerName.trim();
     this.needsRepairValue = false;
+    const normalizedKey = p2pKey.trim().toLowerCase();
+    this.p2pKeyValue = isValidP2pKeyValue(normalizedKey) ? normalizedKey : '';
+    this.p2pPortValue = isValidPortValue(p2pPort) ? Math.floor(p2pPort) : SYNC_P2P_PORT;
+    if (relay !== null && relay !== undefined && relay.isValid()) {
+      this.relayHostValue = relay.host;
+      this.relayPortValue = relay.port;
+      this.relayRoomValue = relay.room;
+    } else {
+      this.relayHostValue = '';
+      this.relayPortValue = SYNC_RELAY_PORT;
+      this.relayRoomValue = '';
+    }
     this.persist();
   }
 
@@ -143,7 +319,7 @@ export class SyncStore {
     this.persist();
   }
 
-  /** 清除配对：token、地址、自动同步开关、同步进度标记一并清空。 */
+  /** 清除配对：token、地址、P2P 密钥、中继、自动同步开关、同步进度标记一并清空。 */
   clearPairing(): void {
     this.ipValue = '';
     this.portValue = SYNC_HTTP_PORT;
@@ -154,6 +330,15 @@ export class SyncStore {
     this.watermarkValue = 0;
     this.syncedUrisValue = new Set<string>();
     this.needsRepairValue = false;
+    this.p2pKeyValue = '';
+    this.p2pPortValue = SYNC_P2P_PORT;
+    this.relayHostValue = '';
+    this.relayPortValue = SYNC_RELAY_PORT;
+    this.relayRoomValue = '';
+    this.pcWatermarkValue = 0;
+    this.pcLastJobIdValue = '';
+    this.pcLastProcessedAtValue = 0;
+    this.pcProcessedUrisValue = new Set<string>();
     this.persist();
   }
 
@@ -225,6 +410,15 @@ export class SyncStore {
     snap.watermark = this.watermarkValue;
     snap.syncedUrisJson = JSON.stringify(uriSetToArray(this.syncedUrisValue));
     snap.needsRepair = this.needsRepairValue;
+    snap.p2pKey = this.p2pKeyValue;
+    snap.p2pPort = this.p2pPortValue;
+    snap.relayHost = this.relayHostValue;
+    snap.relayPort = this.relayPortValue;
+    snap.relayRoom = this.relayRoomValue;
+    snap.pcWatermark = this.pcWatermarkValue;
+    snap.pcLastJobId = this.pcLastJobIdValue;
+    snap.pcLastProcessedAt = this.pcLastProcessedAtValue;
+    snap.pcProcessedUrisJson = JSON.stringify(uriSetToArray(this.pcProcessedUrisValue));
     return snap;
   }
 
@@ -251,6 +445,15 @@ export class SyncStore {
     await prefs.put(KEY_WATERMARK, snapshot.watermark);
     await prefs.put(KEY_SYNCED_URIS, snapshot.syncedUrisJson);
     await prefs.put(KEY_NEEDS_REPAIR, snapshot.needsRepair);
+    await prefs.put(KEY_P2P_KEY, snapshot.p2pKey);
+    await prefs.put(KEY_P2P_PORT, snapshot.p2pPort);
+    await prefs.put(KEY_RELAY_HOST, snapshot.relayHost);
+    await prefs.put(KEY_RELAY_PORT, snapshot.relayPort);
+    await prefs.put(KEY_RELAY_ROOM, snapshot.relayRoom);
+    await prefs.put(KEY_PC_WATERMARK, snapshot.pcWatermark);
+    await prefs.put(KEY_PC_LAST_JOB, snapshot.pcLastJobId);
+    await prefs.put(KEY_PC_LAST_AT, snapshot.pcLastProcessedAt);
+    await prefs.put(KEY_PC_PROCESSED_URIS, snapshot.pcProcessedUrisJson);
     await prefs.flush();
   }
 
@@ -298,8 +501,27 @@ export class SyncStore {
   }
 }
 
-function parseUriList(raw: string): Set<string> {
-  const result = new Set<string>();
+function isValidP2pKeyValue(value: string): boolean {
+  if (value.length !== 64) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    const isDigit = code >= 48 && code <= 57;
+    const isHex = (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+    if (!isDigit && !isHex) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isValidPortValue(value: number): boolean {
+  return Number.isFinite(value) && value >= 1 && value <= 65535 &&
+    Math.floor(value) === value;
+}
+
+function parseUriList(raw: string): Set<string> {  const result = new Set<string>();
   if (raw.length === 0) {
     return result;
   }

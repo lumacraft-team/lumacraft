@@ -19,6 +19,12 @@ public sealed class PairedDeviceRecord
 
     /// <summary>最近一次通过 token 鉴权的时间。</summary>
     public DateTimeOffset? LastSeen { get; set; }
+
+    /// <summary>
+    /// P2P v2 长期密钥（64 位十六进制）。旧记录缺失时 Normalize 按兼容公式补算，
+    /// 不需要重新配对。
+    /// </summary>
+    public string P2PKey { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -50,6 +56,18 @@ public sealed class PhoneSyncSettings
     /// <summary>已配对设备。</summary>
     public List<PairedDeviceRecord> Devices { get; set; } = [];
 
+    /// <summary>是否启用远程中继（电脑主动连接中继并扮演 LCP2 服务端）。</summary>
+    public bool RelayEnabled { get; set; }
+
+    /// <summary>中继主机名或 IPv4。</summary>
+    public string RelayHost { get; set; } = string.Empty;
+
+    /// <summary>中继端口（默认 47824）。</summary>
+    public int RelayPort { get; set; } = P2PProtocol.DefaultRelayPort;
+
+    /// <summary>中继房间号（8 位十六进制）；空表示启动时自动生成。</summary>
+    public string RelayRoom { get; set; } = string.Empty;
+
     /// <summary>把损坏/越界字段修正为安全值；可重复调用。</summary>
     public void Normalize()
     {
@@ -66,6 +84,23 @@ public sealed class PhoneSyncSettings
         if (Received < 0)
         {
             Received = 0;
+        }
+
+        RelayHost = (RelayHost ?? string.Empty).Trim();
+        if (RelayHost.Length > 253)
+        {
+            RelayHost = RelayHost[..253];
+        }
+
+        if (RelayPort is < 1 or > 65535)
+        {
+            RelayPort = P2PProtocol.DefaultRelayPort;
+        }
+
+        RelayRoom = (RelayRoom ?? string.Empty).Trim().ToLowerInvariant();
+        if (!P2PKeyDerivation.IsHex(RelayRoom, P2PProtocol.RelayRoomHexLength))
+        {
+            RelayRoom = string.Empty;
         }
 
         if (!PairingCodeManager.IsWellFormedCode(PairingCode) ||
@@ -104,6 +139,7 @@ public sealed class PhoneSyncSettings
                 Name = name,
                 PairedAt = device.PairedAt,
                 LastSeen = device.LastSeen,
+                P2PKey = NormalizeP2PKey(device.P2PKey, token),
             });
         }
 
@@ -120,6 +156,28 @@ public sealed class PhoneSyncSettings
         }
 
         Devices = cleaned;
+    }
+
+    /// <summary>
+    /// 旧记录缺少/损坏 P2PKey 时按兼容公式补算（与手机端 deriveLegacyP2pKey 一致），
+    /// 用户无需重新配对即可升级到 P2P v2。
+    /// </summary>
+    private static string NormalizeP2PKey(string? existing, string token)
+    {
+        string value = (existing ?? string.Empty).Trim().ToLowerInvariant();
+        if (P2PKeyDerivation.IsValidKey(value))
+        {
+            return value;
+        }
+
+        try
+        {
+            return P2PKeyDerivation.DeriveLegacyP2PKey(token);
+        }
+        catch (P2PProtocolException)
+        {
+            return string.Empty;
+        }
     }
 }
 

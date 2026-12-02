@@ -1,0 +1,1288 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using System.Windows.Threading;
+using LumaCraft.Core.Grading;
+using LumaCraft.Core.Lut;
+using LumaCraft.Core.Models;
+using LumaCraft.Studio.MVVM;
+using LumaCraft.Studio.Services;
+using LumaCraft.Studio.Workflow;
+
+namespace LumaCraft.Studio.ViewModels;
+
+/// <summary>调色历史中的一个快照条目（用于右侧历史列表）。</summary>
+public sealed class GradeHistoryItem : ObservableObject
+{
+    internal GradeHistoryItem(GradeState state, string label)
+    {
+        State = state;
+        Label = label;
+    }
+
+    internal GradeState State { get; }
+
+    public string Label { get; }
+
+    private bool _isCurrent;
+
+    /// <summary>是否为当前所在的历史步骤（用于高亮）。</summary>
+    public bool IsCurrent
+    {
+        get => _isCurrent;
+        internal set => SetProperty(ref _isCurrent, value);
+    }
+}
+
+/// <summary>
+/// 调色页 ViewModel：持有 GradeState、撤销/重做历史、参数绑定、LUT 列表与预览渲染。
+///
+/// 线程模型：
+/// - 所有状态与历史只在 UI 线程修改；
+/// - 预览在后台线程渲染（<see cref="GradePreviewRenderer"/>），新参数会取消旧渲染；
+/// - 只有最新版本可以写入 UI（版本号 + CancellationToken 双重校验）。
+///
+/// 历史合并：连续拖动时 350 ms 合并为一步；最多 200 步。
+/// 预览防抖：120 ms；预览与导出共用同一份参数，AI 阶段只在导出/应用时执行。
+/// </summary>
+public sealed class GradeViewModel : ObservableObject, IDisposable
+{
+    private const int MaxHistory = 200;
+    private const string NoLutLabel = "无";
+    private static readonly TimeSpan HistoryCommitDelay = TimeSpan.FromMilliseconds(350);
+    private static readonly TimeSpan PreviewDebounce = TimeSpan.FromMilliseconds(120);
+    private static readonly GradeState DefaultState = new();
+
+    private readonly Func<PreviewFrame?> _previewProvider;
+    private readonly Action<string>? _warning;
+    private readonly Dispatcher _dispatcher;
+    private readonly DispatcherTimer _commitTimer;
+    private readonly DispatcherTimer _renderTimer;
+    private readonly Dictionary<string, Lut3D> _lutCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _lutLock = new();
+
+    private GradeState _state = new();
+    private GradeHistoryItem? _selectedHistoryItem;
+    private int _historyIndex;
+    private string? _pendingLabel;
+    private bool _suppressHistorySelection;
+    private CancellationTokenSource? _renderCts;
+    private int _renderVersion;
+    private bool _isRendering;
+    private bool _isDisposed;
+    private string _selectedCurveChannel = "Luma";
+    private string _workflowStatusText = "调色参数会自动同步到工作流";
+    private HistogramData? _scopeHistogram;
+    private string _imageName = string.Empty;
+    private bool _autoSyncWorkflow = true;
+    private bool _isHistogramVisible = true;
+
+    public GradeViewModel(
+        StudioContext context,
+        Func<PreviewFrame?> previewProvider,
+        Action<string>? warning = null)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _previewProvider = previewProvider ?? throw new ArgumentNullException(nameof(previewProvider));
+        _warning = warning;
+        _dispatcher = Dispatcher.CurrentDispatcher;
+
+        History.Add(new GradeHistoryItem(_state, "初始状态") { IsCurrent = true });
+        _selectedHistoryItem = History[0];
+
+        DenoiseModelOptions = BuildModelOptions(
+            context,
+            static id => id.Contains("denoise", StringComparison.OrdinalIgnoreCase),
+            "nafnet-denoise-sidd-w64");
+        UpscaleModelOptions = BuildModelOptions(
+            context,
+            static id => id.Contains("esrgan", StringComparison.OrdinalIgnoreCase) ||
+                         id.Contains("heart", StringComparison.OrdinalIgnoreCase),
+            "heart-4x-otf-gan-fp32");
+
+        RefreshLutOptions();
+
+        _commitTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = HistoryCommitDelay
+        };
+        _commitTimer.Tick += (_, _) => CommitPendingHistory();
+
+        _renderTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = PreviewDebounce
+        };
+        _renderTimer.Tick += (_, _) =>
+        {
+            _renderTimer.Stop();
+            StartRender();
+        };
+
+        UndoCommand = new RelayCommand(Undo, () => CanUndo);
+        RedoCommand = new RelayCommand(Redo, () => CanRedo);
+        ResetActiveCurveCommand = new RelayCommand(
+            () => SetCurve(SelectedCurveChannel, CurveText.IdentityText),
+            () => true);
+    }
+
+    /// <summary>预览帧就绪（BGRA、预览尺寸）。订阅方负责在 UI 线程创建 WriteableBitmap。</summary>
+    public event Action<PreviewFrame, string>? PreviewReady;
+
+    /// <summary>任意参数变更（用于 600 ms 自动工作流同步去抖）。</summary>
+    public event Action? StateChanged;
+
+    /// <summary>撤销/重做/历史跳转：要求立即同步工作流。</summary>
+    public event Action? ImmediateSyncRequested;
+
+    public ObservableCollection<GradeHistoryItem> History { get; } = [];
+
+    public ObservableCollection<string> LutOptions { get; } = [];
+
+    public IReadOnlyList<string> DenoiseModelOptions { get; }
+
+    public IReadOnlyList<string> UpscaleModelOptions { get; }
+
+    public RelayCommand UndoCommand { get; }
+
+    public RelayCommand RedoCommand { get; }
+
+    public RelayCommand ResetActiveCurveCommand { get; }
+
+    public bool CanUndo => _historyIndex > 0;
+
+    public bool CanRedo => _historyIndex < History.Count - 1;
+
+    /// <summary>当前完整参数快照。</summary>
+    public GradeState CurrentState => _state;
+
+    /// <summary>是否已偏离中性默认值（图片切换时决定是否需要同步工作流名称）。</summary>
+    public bool HasEdits => _state != DefaultState;
+
+    public string SelectedCurveChannel
+    {
+        get => _selectedCurveChannel;
+        set
+        {
+            string normalized = NormalizeChannel(value);
+            if (string.Equals(_selectedCurveChannel, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            CommitPendingHistory();
+            _selectedCurveChannel = normalized;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ActiveCurveText));
+        }
+    }
+
+    /// <summary>当前通道的曲线文本；两个方向都写回对应通道。</summary>
+    public string ActiveCurveText
+    {
+        get => SelectedCurveChannel switch
+        {
+            "Red" => _state.RedCurve,
+            "Green" => _state.GreenCurve,
+            "Blue" => _state.BlueCurve,
+            _ => _state.LumaCurve
+        };
+        set => SetCurve(SelectedCurveChannel, value);
+    }
+
+    public string LumaCurve
+    {
+        get => _state.LumaCurve;
+        set => SetCurve("Luma", value);
+    }
+
+    public string RedCurve
+    {
+        get => _state.RedCurve;
+        set => SetCurve("Red", value);
+    }
+
+    public string GreenCurve
+    {
+        get => _state.GreenCurve;
+        set => SetCurve("Green", value);
+    }
+
+    public string BlueCurve
+    {
+        get => _state.BlueCurve;
+        set => SetCurve("Blue", value);
+    }
+
+    public bool AutoSyncWorkflow
+    {
+        get => _autoSyncWorkflow;
+        set => SetProperty(ref _autoSyncWorkflow, value);
+    }
+
+    public bool IsHistogramVisible
+    {
+        get => _isHistogramVisible;
+        set => SetProperty(ref _isHistogramVisible, value);
+    }
+
+    public bool IsRendering
+    {
+        get => _isRendering;
+        private set => SetProperty(ref _isRendering, value);
+    }
+
+    public HistogramData? ScopeHistogram
+    {
+        get => _scopeHistogram;
+        private set => SetProperty(ref _scopeHistogram, value);
+    }
+
+    /// <summary>调色页状态栏提示（由主界面/自动同步写入）。</summary>
+    public string WorkflowStatusText
+    {
+        get => _workflowStatusText;
+        set => SetProperty(ref _workflowStatusText, value ?? string.Empty);
+    }
+
+    public GradeHistoryItem? SelectedHistoryItem
+    {
+        get => _selectedHistoryItem;
+        set
+        {
+            if (!SetProperty(ref _selectedHistoryItem, value))
+            {
+                return;
+            }
+
+            if (_suppressHistorySelection || value is null)
+            {
+                return;
+            }
+
+            CommitPendingHistory();
+            int index = History.IndexOf(value);
+            if (index < 0 || index == _historyIndex)
+            {
+                return;
+            }
+
+            RestoreHistory(index);
+        }
+    }
+
+    // ============================ 主调色 ============================
+
+    public double Exposure
+    {
+        get => _state.Primaries.Exposure;
+        set => Mutate(
+            _state with { Primaries = _state.Primaries with { Exposure = (float)ClampFinite(value, -5, 5) } },
+            $"曝光 {Signed(value)}",
+            nameof(Exposure));
+    }
+
+    public double Contrast
+    {
+        get => _state.Primaries.Contrast;
+        set => Mutate(
+            _state with { Primaries = _state.Primaries with { Contrast = (float)ClampFinite(value, -1, 1) } },
+            $"对比度 {Signed(value)}",
+            nameof(Contrast));
+    }
+
+    public double Pivot
+    {
+        get => _state.Primaries.Pivot;
+        set => Mutate(
+            _state with { Primaries = _state.Primaries with { Pivot = (float)ClampFinite(value, 0.05, 0.95) } },
+            $"对比轴心 {value:0.00}",
+            nameof(Pivot));
+    }
+
+    public double Temperature
+    {
+        get => _state.Primaries.Temperature;
+        set => Mutate(
+            _state with { Primaries = _state.Primaries with { Temperature = (float)ClampFinite(value, -1, 1) } },
+            $"色温 {Signed(value)}",
+            nameof(Temperature));
+    }
+
+    public double Tint
+    {
+        get => _state.Primaries.Tint;
+        set => Mutate(
+            _state with { Primaries = _state.Primaries with { Tint = (float)ClampFinite(value, -1, 1) } },
+            $"色调 {Signed(value)}",
+            nameof(Tint));
+    }
+
+    public double Saturation
+    {
+        get => _state.Primaries.Saturation;
+        set => Mutate(
+            _state with { Primaries = _state.Primaries with { Saturation = (float)ClampFinite(value, -1, 1) } },
+            $"饱和度 {Signed(value)}",
+            nameof(Saturation));
+    }
+
+    public double HueDegrees
+    {
+        get => _state.Primaries.HueDegrees;
+        set => Mutate(
+            _state with { Primaries = _state.Primaries with { HueDegrees = (float)ClampFinite(value, -180, 180) } },
+            $"色相 {Signed(value)}°",
+            nameof(HueDegrees));
+    }
+
+    // ============================ 四向色轮 ============================
+
+    public double LiftX
+    {
+        get => _state.Wheels.Lift.Red;
+        set => SetWheel(0, value, null, null, nameof(LiftX), "Lift 色轮");
+    }
+
+    public double LiftY
+    {
+        get => _state.Wheels.Lift.Blue;
+        set => SetWheel(0, null, value, null, nameof(LiftY), "Lift 色轮");
+    }
+
+    public double LiftMaster
+    {
+        get => _state.Wheels.Lift.Master;
+        set => SetWheel(0, null, null, value, nameof(LiftMaster), "Lift Master");
+    }
+
+    public double GammaX
+    {
+        get => _state.Wheels.Gamma.Red;
+        set => SetWheel(1, value, null, null, nameof(GammaX), "Gamma 色轮");
+    }
+
+    public double GammaY
+    {
+        get => _state.Wheels.Gamma.Blue;
+        set => SetWheel(1, null, value, null, nameof(GammaY), "Gamma 色轮");
+    }
+
+    public double GammaMaster
+    {
+        get => _state.Wheels.Gamma.Master;
+        set => SetWheel(1, null, null, value, nameof(GammaMaster), "Gamma Master");
+    }
+
+    public double GainX
+    {
+        get => _state.Wheels.Gain.Red;
+        set => SetWheel(2, value, null, null, nameof(GainX), "Gain 色轮");
+    }
+
+    public double GainY
+    {
+        get => _state.Wheels.Gain.Blue;
+        set => SetWheel(2, null, value, null, nameof(GainY), "Gain 色轮");
+    }
+
+    public double GainMaster
+    {
+        get => _state.Wheels.Gain.Master;
+        set => SetWheel(2, null, null, value, nameof(GainMaster), "Gain Master");
+    }
+
+    public double OffsetX
+    {
+        get => _state.Wheels.Offset.Red;
+        set => SetWheel(3, value, null, null, nameof(OffsetX), "Offset 色轮");
+    }
+
+    public double OffsetY
+    {
+        get => _state.Wheels.Offset.Blue;
+        set => SetWheel(3, null, value, null, nameof(OffsetY), "Offset 色轮");
+    }
+
+    public double OffsetMaster
+    {
+        get => _state.Wheels.Offset.Master;
+        set => SetWheel(3, null, null, value, nameof(OffsetMaster), "Offset Master");
+    }
+
+    // ============================ 细节 / 全局 ============================
+
+    public double Highlights
+    {
+        get => _state.Adjustments.Highlights;
+        set => Mutate(
+            _state with { Adjustments = _state.Adjustments with { Highlights = (float)ClampFinite(value, -1, 1) } },
+            $"高光 {Signed(value)}",
+            nameof(Highlights));
+    }
+
+    public double Shadows
+    {
+        get => _state.Adjustments.Shadows;
+        set => Mutate(
+            _state with { Adjustments = _state.Adjustments with { Shadows = (float)ClampFinite(value, -1, 1) } },
+            $"阴影 {Signed(value)}",
+            nameof(Shadows));
+    }
+
+    public double Vibrance
+    {
+        get => _state.Adjustments.Vibrance;
+        set => Mutate(
+            _state with { Adjustments = _state.Adjustments with { Vibrance = (float)ClampFinite(value, -1, 1) } },
+            $"自然饱和 {Signed(value)}",
+            nameof(Vibrance));
+    }
+
+    public double Clarity
+    {
+        get => _state.Adjustments.Clarity;
+        set => Mutate(
+            _state with { Adjustments = _state.Adjustments with { Clarity = (float)ClampFinite(value, -1, 1) } },
+            $"清晰度 {Signed(value)}",
+            nameof(Clarity));
+    }
+
+    public double Vignette
+    {
+        get => _state.Adjustments.Vignette;
+        set => Mutate(
+            _state with { Adjustments = _state.Adjustments with { Vignette = (float)ClampFinite(value, -1, 1) } },
+            $"暗角 {Signed(value)}",
+            nameof(Vignette));
+    }
+
+    public double Grain
+    {
+        get => _state.Adjustments.Grain;
+        set => Mutate(
+            _state with { Adjustments = _state.Adjustments with { Grain = (float)ClampFinite(value, 0, 1) } },
+            $"颗粒 {value:0.00}",
+            nameof(Grain));
+    }
+
+    public double Sharpen
+    {
+        get => _state.Sharpen;
+        set => Mutate(
+            _state with { Sharpen = ClampFinite(value, 0, 5) },
+            $"锐化 {value:0.00}",
+            nameof(Sharpen));
+    }
+
+    public double GlobalStrength
+    {
+        get => _state.GlobalStrength;
+        set => Mutate(
+            _state with { GlobalStrength = ClampFinite(value, 0, 1) },
+            $"全局强度 {value:0.00}",
+            nameof(GlobalStrength));
+    }
+
+    // ============================ LUT ============================
+
+    public string SelectedLut
+    {
+        get => string.IsNullOrWhiteSpace(_state.Lut) ? NoLutLabel : _state.Lut;
+        set
+        {
+            string lut = string.IsNullOrWhiteSpace(value) || string.Equals(value, NoLutLabel, StringComparison.Ordinal)
+                ? string.Empty
+                : value.Trim();
+            double strength = _state.LutStrength;
+            if (lut.Length > 0 && strength <= 0)
+            {
+                strength = 1;
+            }
+
+            GradeState next = _state with { Lut = lut, LutStrength = Math.Clamp(strength, 0, 1) };
+            if (next == _state)
+            {
+                return;
+            }
+
+            Mutate(
+                next,
+                lut.Length == 0 ? "关闭 LUT" : $"LUT：{lut}",
+                nameof(SelectedLut),
+                nameof(LutStrength));
+        }
+    }
+
+    public double LutStrength
+    {
+        get => _state.LutStrength;
+        set => Mutate(
+            _state with { LutStrength = ClampFinite(value, 0, 1) },
+            $"LUT 强度 {value:0.00}",
+            nameof(LutStrength));
+    }
+
+    /// <summary>导入 .cube：先校验，再复制到 %LOCALAPPDATA%/LumaCraft/luts，并选中该文件。</summary>
+    public string ImportLut(string sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath))
+        {
+            throw new InvalidOperationException("LUT 文件路径为空。");
+        }
+
+        if (!File.Exists(sourcePath))
+        {
+            throw new InvalidOperationException($"LUT 文件不存在：{sourcePath}");
+        }
+
+        if (!string.Equals(Path.GetExtension(sourcePath), ".cube", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("仅支持 Adobe .cube 3D LUT 文件。");
+        }
+
+        // 校验失败会抛出 LutFormatException（消息面向用户），不会复制坏文件。
+        _ = Lut3D.LoadFile(sourcePath);
+
+        string fileName = Path.GetFileName(sourcePath);
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            throw new InvalidOperationException("无法确定 LUT 文件名。");
+        }
+
+        string destination;
+        try
+        {
+            Directory.CreateDirectory(AppPaths.LutDirectory);
+            destination = Path.Combine(AppPaths.LutDirectory, fileName);
+            if (!string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
+            {
+                File.Copy(sourcePath, destination, overwrite: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            throw new InvalidOperationException($"复制 LUT 到本地目录失败：{ex.Message}", ex);
+        }
+
+        lock (_lutLock)
+        {
+            _lutCache.Remove(fileName);
+        }
+
+        if (!LutOptions.Contains(fileName, StringComparer.OrdinalIgnoreCase))
+        {
+            LutOptions.Add(fileName);
+        }
+
+        SelectedLut = fileName;
+        return destination;
+    }
+
+    // ============================ AI 增强 / 超分 ============================
+
+    public bool DenoiseEnabled
+    {
+        get => _state.DenoiseEnabled;
+        set => Mutate(
+            _state with { DenoiseEnabled = value },
+            value ? "降噪 开启" : "降噪 关闭",
+            nameof(DenoiseEnabled));
+    }
+
+    public string SelectedDenoiseModel
+    {
+        get => _state.DenoiseModel;
+        set
+        {
+            string model = string.IsNullOrWhiteSpace(value) ? _state.DenoiseModel : value.Trim();
+            if (string.Equals(model, _state.DenoiseModel, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            Mutate(_state with { DenoiseModel = model }, "降噪模型", nameof(SelectedDenoiseModel));
+        }
+    }
+
+    public double DenoiseStrength
+    {
+        get => _state.DenoiseStrength;
+        set => Mutate(
+            _state with { DenoiseStrength = ClampFinite(value, 0, 1) },
+            $"降噪强度 {value:0.00}",
+            nameof(DenoiseStrength));
+    }
+
+    public bool UpscaleEnabled
+    {
+        get => _state.UpscaleEnabled;
+        set => Mutate(
+            _state with { UpscaleEnabled = value },
+            value ? "超分 开启" : "超分 关闭",
+            nameof(UpscaleEnabled));
+    }
+
+    public string SelectedUpscaleModel
+    {
+        get => _state.UpscaleModel;
+        set
+        {
+            string model = string.IsNullOrWhiteSpace(value) ? _state.UpscaleModel : value.Trim();
+            if (string.Equals(model, _state.UpscaleModel, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            Mutate(_state with { UpscaleModel = model }, "超分模型", nameof(SelectedUpscaleModel));
+        }
+    }
+
+    public double UpscaleScale
+    {
+        get => _state.UpscaleScale;
+        set => Mutate(
+            _state with { UpscaleScale = (int)Math.Round(ClampFinite(value, 1, 8), MidpointRounding.AwayFromZero) },
+            $"超分倍率 {value:0}×",
+            nameof(UpscaleScale));
+    }
+
+    public double UpscaleStrength
+    {
+        get => _state.UpscaleStrength;
+        set => Mutate(
+            _state with { UpscaleStrength = ClampFinite(value, 0, 1) },
+            $"超分强度 {value:0.00}",
+            nameof(UpscaleStrength));
+    }
+
+    // ============================ 历史 / 状态 ============================
+
+    /// <summary>恢复默认参数（作为一步可撤销历史）。</summary>
+    public void Reset()
+    {
+        CommitPendingHistory();
+        var next = new GradeState();
+        if (next == _state)
+        {
+            WorkflowStatusText = "调色参数已为默认值";
+            return;
+        }
+
+        _state = next;
+        OnPropertyChanged(string.Empty);
+        ScheduleRender();
+        BeginHistoryCommit("重置调色");
+        StateChanged?.Invoke();
+    }
+
+    public void Undo()
+    {
+        CommitPendingHistory();
+        if (_historyIndex <= 0)
+        {
+            return;
+        }
+
+        RestoreHistory(_historyIndex - 1);
+    }
+
+    public void Redo()
+    {
+        CommitPendingHistory();
+        if (_historyIndex >= History.Count - 1)
+        {
+            return;
+        }
+
+        RestoreHistory(_historyIndex + 1);
+    }
+
+    /// <summary>图片切换：取消旧渲染，用同一组参数渲染新图（名称变化由主界面同步）。</summary>
+    public void NotifyImageChanged(string? fileName)
+    {
+        CommitPendingHistory();
+        _imageName = fileName ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(_imageName))
+        {
+            CancelPreview();
+            return;
+        }
+
+        ScheduleRender();
+    }
+
+    /// <summary>构建自动工作流计划（不修改画布）。</summary>
+    public GradeWorkflowPlan BuildWorkflowPlan(string? imageName = null)
+    {
+        return GradeWorkflowBuilder.Build(_state, imageName ?? _imageName);
+    }
+
+    /// <summary>取消当前预览渲染（例如应用全分辨率工作流前）。</summary>
+    public void CancelPreview()
+    {
+        _renderTimer.Stop();
+        try
+        {
+            _renderCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 已释放
+        }
+
+        IsRendering = false;
+    }
+
+    public void Dispose()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        _isDisposed = true;
+        _commitTimer.Stop();
+        CancelPreview();
+        try
+        {
+            _renderCts?.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 已释放
+        }
+
+        _renderCts = null;
+        History.Clear();
+    }
+
+    // ============================ 内部实现 ============================
+
+    private void Mutate(GradeState next, string label, string propertyName, params string[] additionalProperties)
+    {
+        if (next == _state)
+        {
+            return;
+        }
+
+        _state = next;
+        OnPropertyChanged(propertyName);
+        foreach (string property in additionalProperties)
+        {
+            OnPropertyChanged(property);
+        }
+
+        ScheduleRender();
+        BeginHistoryCommit(label);
+        StateChanged?.Invoke();
+    }
+
+    private void SetWheel(
+        int wheelIndex,
+        double? x,
+        double? y,
+        double? master,
+        string propertyName,
+        string label)
+    {
+        ColorWheelValue current = GetWheel(_state.Wheels, wheelIndex);
+        ColorWheelValue updated = BuildWheel(current, x, y, master);
+        if (updated.Equals(current))
+        {
+            return;
+        }
+
+        ColorWheels wheels = WithWheel(_state.Wheels, wheelIndex, updated);
+        Mutate(_state with { Wheels = wheels }, label, propertyName);
+    }
+
+    private static ColorWheelValue GetWheel(ColorWheels wheels, int index)
+    {
+        return index switch
+        {
+            0 => wheels.Lift,
+            1 => wheels.Gamma,
+            2 => wheels.Gain,
+            _ => wheels.Offset
+        };
+    }
+
+    private static ColorWheels WithWheel(ColorWheels wheels, int index, ColorWheelValue value)
+    {
+        return index switch
+        {
+            0 => wheels with { Lift = value },
+            1 => wheels with { Gamma = value },
+            2 => wheels with { Gain = value },
+            _ => wheels with { Offset = value }
+        };
+    }
+
+    private static ColorWheelValue BuildWheel(
+        ColorWheelValue current,
+        double? x,
+        double? y,
+        double? master)
+    {
+        float masterValue = (float)ClampFinite(master ?? current.Master, -1, 1);
+        if (x is null && y is null)
+        {
+            return new ColorWheelValue(current.Red, current.Green, current.Blue, masterValue);
+        }
+
+        // X → Red，Y → Blue；Green = -(Red+Blue)/2 保持亮度中性。
+        // 未拖动的轴沿用原值，避免只动一个轴时另一轴被意外重置。
+        float red = (float)ClampFinite(x ?? current.Red, -1, 1);
+        float blue = (float)ClampFinite(y ?? current.Blue, -1, 1);
+        float green = (float)ClampFinite(-(red + blue) / 2.0, -1, 1);
+        return new ColorWheelValue(red, green, blue, masterValue);
+    }
+
+    private void SetCurve(string channel, string? value)
+    {
+        string text = string.IsNullOrWhiteSpace(value) ? CurveText.IdentityText : value.Trim();
+        if (!CurveText.TryParse(text, out _, out string? error))
+        {
+            RaiseWarning($"曲线格式错误：{error ?? "无法解析曲线文本"}");
+            return;
+        }
+
+        GradeState next = NormalizeChannel(channel) switch
+        {
+            "Red" => _state with { RedCurve = text },
+            "Green" => _state with { GreenCurve = text },
+            "Blue" => _state with { BlueCurve = text },
+            _ => _state with { LumaCurve = text }
+        };
+
+        if (next == _state)
+        {
+            return;
+        }
+
+        Mutate(
+            next,
+            $"{ChannelLabel(channel)} 曲线",
+            nameof(ActiveCurveText),
+            ChannelPropertyName(channel));
+    }
+
+    private static string NormalizeChannel(string? channel)
+    {
+        if (string.Equals(channel, "Red", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Red";
+        }
+
+        if (string.Equals(channel, "Green", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Green";
+        }
+
+        if (string.Equals(channel, "Blue", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Blue";
+        }
+
+        return "Luma";
+    }
+
+    private static string ChannelLabel(string? channel)
+    {
+        return NormalizeChannel(channel) switch
+        {
+            "Red" => "红色",
+            "Green" => "绿色",
+            "Blue" => "蓝色",
+            _ => "亮度"
+        };
+    }
+
+    private static string ChannelPropertyName(string? channel)
+    {
+        return NormalizeChannel(channel) switch
+        {
+            "Red" => nameof(RedCurve),
+            "Green" => nameof(GreenCurve),
+            "Blue" => nameof(BlueCurve),
+            _ => nameof(LumaCurve)
+        };
+    }
+
+    private void BeginHistoryCommit(string label)
+    {
+        _pendingLabel ??= label;
+        _commitTimer.Stop();
+        _commitTimer.Start();
+    }
+
+    private void CommitPendingHistory()
+    {
+        _commitTimer.Stop();
+        if (_pendingLabel is null)
+        {
+            return;
+        }
+
+        string label = _pendingLabel;
+        _pendingLabel = null;
+        AddHistoryEntry(label);
+    }
+
+    private void AddHistoryEntry(string label)
+    {
+        while (History.Count > _historyIndex + 1)
+        {
+            History.RemoveAt(History.Count - 1);
+        }
+
+        if (History.Count >= MaxHistory)
+        {
+            History.RemoveAt(0);
+            _historyIndex = Math.Max(0, _historyIndex - 1);
+        }
+
+        var item = new GradeHistoryItem(_state, label);
+        History.Add(item);
+        _historyIndex = History.Count - 1;
+        UpdateHistoryFlags();
+        SelectCurrentHistoryItem();
+        RefreshHistoryCommands();
+    }
+
+    private void RestoreHistory(int index)
+    {
+        if (index < 0 || index >= History.Count)
+        {
+            return;
+        }
+
+        _historyIndex = index;
+        _state = History[index].State;
+        OnPropertyChanged(string.Empty);
+        ScheduleRender();
+        UpdateHistoryFlags();
+        SelectCurrentHistoryItem();
+        RefreshHistoryCommands();
+        ImmediateSyncRequested?.Invoke();
+    }
+
+    private void UpdateHistoryFlags()
+    {
+        for (int i = 0; i < History.Count; i++)
+        {
+            History[i].IsCurrent = i == _historyIndex;
+        }
+    }
+
+    private void SelectCurrentHistoryItem()
+    {
+        _suppressHistorySelection = true;
+        try
+        {
+            SelectedHistoryItem = History[_historyIndex];
+        }
+        finally
+        {
+            _suppressHistorySelection = false;
+        }
+    }
+
+    private void RefreshHistoryCommands()
+    {
+        UndoCommand.RaiseCanExecuteChanged();
+        RedoCommand.RaiseCanExecuteChanged();
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(CanRedo));
+    }
+
+    private void ScheduleRender()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        _renderTimer.Stop();
+        _renderTimer.Start();
+    }
+
+    private void StartRender()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        PreviewFrame? frame = _previewProvider();
+        if (frame is not { Width: > 0, Height: > 0 } sourceFrame)
+        {
+            IsRendering = false;
+            return;
+        }
+
+        try
+        {
+            _renderCts?.Cancel();
+            _renderCts?.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 已释放
+        }
+
+        var cts = new CancellationTokenSource();
+        _renderCts = cts;
+        int version = ++_renderVersion;
+        GradeState snapshot = _state;
+        IsRendering = true;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                CancellationToken token = cts.Token;
+                token.ThrowIfCancellationRequested();
+
+                int width = sourceFrame.Width;
+                int height = sourceFrame.Height;
+                long expected = (long)width * height * 4;
+                if (sourceFrame.Bgra.Length < expected)
+                {
+                    throw new InvalidOperationException("预览帧像素数据不足。");
+                }
+
+                // PreviewFrame 为 BGRA；调色管线要求 RGBA。
+                var rgba = new byte[expected];
+                byte[] bgra = sourceFrame.Bgra;
+                for (int i = 0; i + 3 < expected; i += 4)
+                {
+                    rgba[i] = bgra[i + 2];
+                    rgba[i + 1] = bgra[i + 1];
+                    rgba[i + 2] = bgra[i];
+                    rgba[i + 3] = bgra[i + 3];
+                }
+
+                string? lutWarning = null;
+                Lut3D? lut = null;
+                if (snapshot.HasLut)
+                {
+                    try
+                    {
+                        lut = ResolveLut(snapshot.Lut, token);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        lutWarning = ex.Message;
+                    }
+                }
+
+                byte[] graded = GradePreviewRenderer.Render(rgba, width, height, snapshot, lut, token);
+                token.ThrowIfCancellationRequested();
+
+                HistogramData histogram = Scopes.Histogram(graded, width, height, cancellationToken: token);
+                token.ThrowIfCancellationRequested();
+
+                var output = new byte[graded.Length];
+                for (int i = 0; i + 3 < graded.Length; i += 4)
+                {
+                    output[i] = graded[i + 2];
+                    output[i + 1] = graded[i + 1];
+                    output[i + 2] = graded[i];
+                    output[i + 3] = graded[i + 3];
+                }
+
+                var frameResult = new PreviewFrame(output, width, height);
+                string info = $"调色预览 · {width}×{height}";
+                _dispatcher.BeginInvoke(new Action(() =>
+                    CompleteRender(version, frameResult, histogram, lutWarning)));
+            }
+            catch (OperationCanceledException)
+            {
+                // 新参数/切换图片导致取消：正常路径
+            }
+            catch (Exception ex)
+            {
+                _dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (version == _renderVersion)
+                    {
+                        IsRendering = false;
+                    }
+
+                    RaiseWarning($"预览渲染失败：{ex.Message}");
+                }));
+            }
+        }, cts.Token);
+    }
+
+    private void CompleteRender(
+        int version,
+        PreviewFrame frame,
+        HistogramData histogram,
+        string? lutWarning)
+    {
+        if (_isDisposed || version != _renderVersion)
+        {
+            return;
+        }
+
+        IsRendering = false;
+        ScopeHistogram = histogram;
+        PreviewReady?.Invoke(frame, $"调色预览 · {frame.Width}×{frame.Height}");
+        if (!string.IsNullOrWhiteSpace(lutWarning))
+        {
+            RaiseWarning($"LUT 未应用：{lutWarning}");
+        }
+    }
+
+    private Lut3D? ResolveLut(string name, CancellationToken cancellationToken)
+    {
+        string trimmed = (name ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        lock (_lutLock)
+        {
+            if (_lutCache.TryGetValue(trimmed, out Lut3D? cached))
+            {
+                return cached;
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        Lut3D? lut;
+        if (LutPresets.TryCreate(trimmed, out Lut3D? preset) && preset is not null)
+        {
+            lut = preset;
+        }
+        else
+        {
+            string stem = trimmed.EndsWith(".cube", StringComparison.OrdinalIgnoreCase)
+                ? trimmed[..^5]
+                : trimmed;
+            if (LutPresets.TryCreate(stem, out preset) && preset is not null)
+            {
+                lut = preset;
+            }
+            else
+            {
+                string fileName = trimmed.EndsWith(".cube", StringComparison.OrdinalIgnoreCase)
+                    ? trimmed
+                    : trimmed + ".cube";
+                string path = Path.IsPathRooted(trimmed)
+                    ? trimmed
+                    : Path.Combine(AppPaths.LutDirectory, fileName);
+
+                if (!File.Exists(path))
+                {
+                    throw new InvalidOperationException(
+                        $"找不到 LUT“{trimmed}”；请先导入 .cube 或选择内置预设。");
+                }
+
+                lut = Lut3D.LoadFile(path);
+            }
+        }
+
+        lock (_lutLock)
+        {
+            _lutCache[trimmed] = lut;
+        }
+
+        return lut;
+    }
+
+    private void RefreshLutOptions()
+    {
+        LutOptions.Clear();
+        LutOptions.Add(NoLutLabel);
+        foreach (string preset in LutPresets.Names)
+        {
+            if (!string.Equals(preset, "identity", StringComparison.OrdinalIgnoreCase))
+            {
+                LutOptions.Add(preset);
+            }
+        }
+
+        try
+        {
+            if (Directory.Exists(AppPaths.LutDirectory))
+            {
+                foreach (string file in Directory
+                             .EnumerateFiles(AppPaths.LutDirectory, "*.cube", SearchOption.TopDirectoryOnly)
+                             .OrderBy(static path => path, StringComparer.OrdinalIgnoreCase))
+                {
+                    string name = Path.GetFileName(file);
+                    if (!LutOptions.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        LutOptions.Add(name);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            AppLog.Warn($"枚举 LUT 目录失败：{ex.Message}");
+        }
+    }
+
+    private static IReadOnlyList<string> BuildModelOptions(
+        StudioContext context,
+        Func<string, bool> predicate,
+        string fallback)
+    {
+        var options = new List<string> { fallback };
+        try
+        {
+            IReadOnlyList<ModelDescriptor> models = context.Catalog?.Models ?? Array.Empty<ModelDescriptor>();
+            foreach (ModelDescriptor model in models)
+            {
+                if (predicate(model.Id) &&
+                    !options.Contains(model.Id, StringComparer.OrdinalIgnoreCase))
+                {
+                    options.Add(model.Id);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            AppLog.Warn($"读取模型列表失败：{ex.Message}");
+        }
+
+        return options;
+    }
+
+    private void RaiseWarning(string message)
+    {
+        if (_warning is null)
+        {
+            return;
+        }
+
+        if (_dispatcher.CheckAccess())
+        {
+            _warning(message);
+        }
+        else
+        {
+            _dispatcher.BeginInvoke(new Action(() => _warning(message)));
+        }
+    }
+
+    private static double ClampFinite(double value, double min, double max)
+    {
+        if (!double.IsFinite(value))
+        {
+            return Math.Clamp(0, min, max);
+        }
+
+        return Math.Clamp(value, min, max);
+    }
+
+    private static string Signed(double value)
+    {
+        return value.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture);
+    }
+}

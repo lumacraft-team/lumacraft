@@ -581,7 +581,7 @@ export struct MeTab {
 
           Divider().color(Theme.BORDER).margin({ top: 4, bottom: 4 })
           this.SettingRow('清除缓存', '删除整理扫描缓存（不删除照片）', 0)
-          this.SettingRow('手机同步', '配对电脑并通过局域网上传照片', 5)
+          this.SettingRow('手机同步', '配对电脑、P2P 传输照片与电脑工作流处理', 5)
           this.SettingRow('导出目录', '系统媒体库（Pictures/LumaCraft）', 1)
           this.SettingRow('隐私说明', '端侧处理、不上传原图、无账号', 2)
           this.SettingRow('语言', '跟随系统（应用内不提供语言切换）', 3)

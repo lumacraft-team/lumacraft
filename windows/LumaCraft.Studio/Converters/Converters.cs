@@ -32,3 +32,20 @@ public sealed class NonEmptyStringToVisibilityConverter : IValueConverter
         throw new NotSupportedException();
     }
 }
+
+/// <summary>
+/// 字符串与 ConverterParameter 相等 → true（双向）。用于单选式 ToggleButton 绑定：
+/// 选中时写入参数值，取消选中时返回 Binding.DoNothing 由同组其它按钮接管。
+/// </summary>
+public sealed class StringEqualsConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        return string.Equals(value as string, parameter as string, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        return value is true && parameter is string text ? text : Binding.DoNothing;
+    }
+}

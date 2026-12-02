@@ -22,6 +22,7 @@ import {
   OrganizeResult,
   SCAN_MODE_DEEP,
   SCAN_MODE_INCREMENTAL,
+  SCAN_MODE_QUICK,
   SCAN_MODE_QUICK_INCREMENTAL,
   ScanOptions,
   ScanProgress,
@@ -50,6 +51,11 @@ const ALL_SECTIONS: string[] = [
   SECTION_DUPLICATES, SECTION_PEOPLE, SECTION_BLURRY,
   SECTION_OLD_SCREENSHOTS, SECTION_LARGE_VIDEOS, SECTION_EVENTS
 ];
+/** 吸顶标题按实际渲染顺序查找最后一个越过顶部的分区。 */
+const SECTION_RENDER_ORDER: string[] = [
+  SECTION_DUPLICATES, SECTION_PEOPLE, SECTION_BLURRY,
+  SECTION_OLD_SCREENSHOTS, SECTION_LARGE_VIDEOS, SECTION_EVENTS
+];
 const PREF_NAME: string = 'organizer_ui';
 const KEY_EXPANDED_SECTIONS: string = 'expanded_sections';
 
@@ -61,7 +67,7 @@ const CLEANUP_PAGE_SIZE: number = 200;
 
 /**
  * 整理 Tab：
- * - 智能整理卡片可收起/展开；快速增量 / 深度增量 / 完整重扫三种扫描；
+ * - 智能整理卡片可收起/展开；快速扫描 / 深度扫描（完成后变为深度续扫）两种入口；
  * - 分区（重复/人物/模糊/旧截图/大视频/事件）可折叠，人物分区默认收起；
  * - 持久人物卡片展示名称/数量/封面，支持重命名、管理与进入人物详情页；
  * - 清理建议支持勾选与批量删除，删除走系统确认。
@@ -89,6 +95,10 @@ export struct OrganizeTab {
   @State selectedUris: string[] = [];
   @State deleting: boolean = false;
   @State stale: boolean = false;
+  /** 是否已完成过一次完整深度扫描；完成后深度按钮自动变为「深度续扫」。 */
+  @State deepScanBaseline: boolean = false;
+  /** 滚动时吸顶显示当前分区标题；完全回到顶部时清空。 */
+  @State stickySection: string = '';
   @State organizerExpanded: boolean = true;
   @State collapsedSections: string[] = DEFAULT_COLLAPSED_SECTIONS.slice();
   @State duplicateShown: number = DUPLICATE_PAGE_SIZE;
@@ -108,6 +118,13 @@ export struct OrganizeTab {
   private alive: boolean = true;
   private ignoreNextRefresh: boolean = false;
   private options: ScanOptions = scanOptionsForMode(SCAN_MODE_DEEP);
+  /** 整理内容滚动器：吸顶标题需要绝对滚动偏移。 */
+  private contentScroller: Scroller = new Scroller();
+  /** 分区标题在 ResultContent 内的相对 y（vp）与标题文案；吸顶时用绝对偏移匹配。 */
+  private sectionTops: Map<string, number> = new Map<string, number>();
+  private sectionTitles: Map<string, string> = new Map<string, string>();
+  /** ResultContent 在滚动内容中的相对 y（vp）；无结果时人物分区直接挂在内容列下，记为 0。 */
+  private resultContentTop: number = 0;
   /** 长按进入多选后，部分设备会补发 click；500ms 内忽略，避免同时打开查看器。 */
   private lastLongPressAt: number = 0;
 
@@ -259,9 +276,53 @@ export struct OrganizeTab {
       }
       if (this.alive) {
         this.people = snapshot.persons;
+        this.deepScanBaseline = snapshot.fullScanCompleted;
       }
     } catch (err) {
       Logger.warn(`读取人物库失败: ${describeError(err as Error)}`);
+    }
+  }
+
+  // ---------------- 吸顶分区标题 ----------------
+
+  private registerSectionTop(section: string, title: string, y: number): void {
+    this.sectionTitles.set(section, title);
+    if (Number.isFinite(y)) {
+      this.sectionTops.set(section, y);
+    }
+    this.updateStickySection();
+  }
+
+  private updateStickySection(): void {
+    let offset: number = 0;
+    try {
+      offset = this.contentScroller.currentOffset().yOffset;
+    } catch (err) {
+      offset = 0;
+    }
+    if (!Number.isFinite(offset) || offset <= 0.5) {
+      if (this.stickySection.length > 0) {
+        this.stickySection = '';
+      }
+      return;
+    }
+    let bestTitle: string = '';
+    let bestTop: number = -1;
+    for (let i = 0; i < SECTION_RENDER_ORDER.length; i++) {
+      const section = SECTION_RENDER_ORDER[i];
+      const top = this.sectionTops.get(section);
+      if (top === undefined) {
+        continue;
+      }
+      const absoluteTop = this.resultContentTop + top;
+      if (absoluteTop <= offset + 1 && absoluteTop >= bestTop) {
+        bestTop = absoluteTop;
+        const title = this.sectionTitles.get(section);
+        bestTitle = title !== undefined ? title : '';
+      }
+    }
+    if (bestTitle !== this.stickySection) {
+      this.stickySection = bestTitle;
     }
   }
 
@@ -301,6 +362,7 @@ export struct OrganizeTab {
     this.scanTotal = 0;
     this.scanPhase = '准备扫描';
     this.selectedUris = [];
+    this.stickySection = '';
     this.duplicateShown = DUPLICATE_PAGE_SIZE;
     this.blurryShown = CLEANUP_PAGE_SIZE;
     this.oldScreenshotsShown = CLEANUP_PAGE_SIZE;
@@ -345,7 +407,7 @@ export struct OrganizeTab {
       await this.reloadPeople();
       if (isIncrementalScanMode(scanned.scanMode)) {
         Toast.show(scanned.scannedCount > 0
-          ? `${scanned.scanMode === SCAN_MODE_QUICK_INCREMENTAL ? '快速' : '深度'}增量完成：新增/变化 ${scanned.scannedCount} 张`
+          ? `${scanned.scanMode === SCAN_MODE_QUICK_INCREMENTAL ? '快速扫描完成' : '深度续扫完成'}：新增/变化 ${scanned.scannedCount} 张`
           : '没有发现新增/变化的照片');
       } else {
         Toast.show(`扫描完成：分析 ${scanned.scannedCount} 项，人物 ${this.people.length} 人`);
@@ -383,30 +445,24 @@ export struct OrganizeTab {
     Toast.show('正在取消扫描…');
   }
 
-  private confirmFullScan(): void {
-    if (this.scanning) {
-      return;
-    }
-    AlertDialog.show({
-      title: '完整重扫',
-      message: '将重新分析最多 5 万张图片，并清空旧的自动人物分组；' +
-        '人物名称、手动归属和外部照片会保留。是否继续？',
-      autoCancel: true,
-      alignment: DialogAlignment.Center,
-      primaryButton: {
-        value: '取消',
-        fontColor: Theme.TEXT_SECONDARY,
-        action: () => {
-        }
-      },
-      secondaryButton: {
-        value: '完整重扫',
-        fontColor: Theme.ACCENT_CYAN,
-        action: () => {
-          this.startScan(SCAN_MODE_DEEP);
-        }
-      }
-    });
+  /**
+   * 快速扫描：首次使用轻量完整分析，之后只处理新增/变化照片。
+   * 是否有历史结果由当前缓存判断，底层在缺少基线时会自动回退。
+   */
+  private onQuickScan(): void {
+    const mode: string = (this.result === null && !this.deepScanBaseline)
+      ? SCAN_MODE_QUICK : SCAN_MODE_QUICK_INCREMENTAL;
+    this.startScan(mode);
+  }
+
+  /** 深度扫描：未建立人脸基线时完整分析，完成后自动变为只处理新增/变化照片的「深度续扫」。 */
+  private onDeepScan(): void {
+    const mode: string = this.deepScanBaseline ? SCAN_MODE_INCREMENTAL : SCAN_MODE_DEEP;
+    this.startScan(mode);
+  }
+
+  private deepScanLabel(): string {
+    return this.deepScanBaseline ? '深度续扫' : '深度扫描';
   }
 
   // ---------------- 结果访问与选择 ----------------
@@ -533,16 +589,13 @@ export struct OrganizeTab {
   }
 
   private scanModeName(mode: string): string {
-    if (mode === SCAN_MODE_QUICK_INCREMENTAL) {
-      return '快速增量';
+    if (mode === SCAN_MODE_QUICK || mode === SCAN_MODE_QUICK_INCREMENTAL) {
+      return '快速扫描';
     }
-    if (mode === SCAN_MODE_INCREMENTAL) {
-      return '深度增量';
+    if (mode === SCAN_MODE_DEEP) {
+      return '深度扫描';
     }
-    if (mode === 'quick') {
-      return '完整快速扫描';
-    }
-    return '完整深度扫描';
+    return '深度续扫';
   }
 
   private scanCountLabel(): string {
@@ -556,7 +609,7 @@ export struct OrganizeTab {
 
   private lastScanLine(): string {
     if (this.result === null) {
-      return '尚未扫描 · 建议先快速增量或深度增量';
+      return '尚未扫描 · 建议先快速扫描或深度扫描';
     }
     return `上次 ${this.scannedAtText()} · ${this.scanModeName(this.result.scanMode)} · ${this.scanCountLabel()}`;
   }
@@ -577,7 +630,7 @@ export struct OrganizeTab {
       return '';
     }
     if (isQuickScanMode(current.scanMode)) {
-      return '快速模式不启用人脸检测；使用深度增量或完整重扫可生成/更新人物分组。';
+      return '快速扫描不启用人脸检测；使用深度扫描或深度续扫可生成/更新人物分组。';
     }
     if (current.faceStatus === FACE_STATUS_UNAVAILABLE) {
       return '本机端侧人脸检测不可用，人物分组已降级并保留既有成员；其余整理功能不受影响。';
@@ -590,10 +643,10 @@ export struct OrganizeTab {
 
   private peopleEmptyHint(): string {
     if (this.result === null) {
-      return '请先执行深度增量或完整重扫生成人物分组。';
+      return '请先执行深度扫描生成人物分组。';
     }
     if (isQuickScanMode(this.result.scanMode)) {
-      return '快速模式未启用人脸检测；使用深度增量或完整重扫可生成人物分组。';
+      return '快速扫描未启用人脸检测；使用深度扫描或深度续扫可生成人物分组。';
     }
     if (this.result.faceStatus === FACE_STATUS_UNAVAILABLE) {
       return '本机端侧人脸检测不可用，人物分组已降级；既有成员不会被删除。';
@@ -1058,7 +1111,7 @@ export struct OrganizeTab {
           .fontSize(24)
           .fontWeight(FontWeight.Bold)
           .fontColor(Theme.TEXT)
-        Text(this.scanning ? '正在扫描媒体库…' : (this.hasResult() ? this.lastScanLine() : '快速/深度增量 · 本地分析'))
+        Text(this.scanning ? '正在扫描媒体库…' : (this.hasResult() ? this.lastScanLine() : '快速扫描 / 深度扫描 · 本地分析'))
           .fontSize(12)
           .fontColor(Theme.TEXT_SECONDARY)
           .maxLines(1)
@@ -1066,16 +1119,6 @@ export struct OrganizeTab {
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-
-      if (this.hasResult() && !this.scanning) {
-        Text('完整重扫')
-          .fontSize(12)
-          .fontColor(Theme.ACCENT_CYAN)
-          .padding({ left: 10, right: 4, top: 6, bottom: 6 })
-          .onClick(() => {
-            this.confirmFullScan();
-          })
-      }
     }
     .width('100%')
     .padding({ left: Theme.PAGE_PADDING, right: Theme.PAGE_PADDING, top: this.safeTop + 10, bottom: 10 })
@@ -1107,6 +1150,10 @@ export struct OrganizeTab {
     }
     .width('100%')
     .margin({ top: 16, bottom: 10 })
+    .onAreaChange((_oldArea: Area, newArea: Area) => {
+      const y: number = Number(newArea.position.y);
+      this.registerSectionTop(section, title, y);
+    })
     .onClick(() => {
       this.toggleSection(section);
     })
@@ -1185,8 +1232,8 @@ export struct OrganizeTab {
         .width('100%')
 
         Column({ space: 8 }) {
-          this.BulletRow('增量扫描只处理新增/变化照片，保留人物名称与手动归属')
-          this.BulletRow('完整重扫最多 5 万张，清掉旧的自动误分组但保留手动成员')
+          this.BulletRow('再次扫描只处理新增/变化照片，保留人物名称与手动归属')
+          this.BulletRow('深度扫描会检测人脸并建立人物分组；完成后可随时深度续扫')
           this.BulletRow('dHash 重复检测 · Laplacian 模糊检测 · 时间聚类事件')
           this.BulletRow('深度模式用 CoreVisionKit 检测人脸并匹配持久人物库')
           this.BulletRow('场景（花鸟/夜景/美食/城市/日落/雪景/文档）为实验性像素启发式')
@@ -1194,7 +1241,7 @@ export struct OrganizeTab {
         .width('100%')
 
         Row({ space: 10 }) {
-          Button('快速增量')
+          Button('快速扫描')
             .type(ButtonType.Capsule)
             .layoutWeight(1)
             .height(42)
@@ -1203,9 +1250,9 @@ export struct OrganizeTab {
             .backgroundColor(Theme.SURFACE_HIGH)
             .enabled(!this.scanning)
             .onClick(() => {
-              this.startScan(SCAN_MODE_QUICK_INCREMENTAL);
+              this.onQuickScan();
             })
-          Button('深度增量')
+          Button(this.deepScanLabel())
             .type(ButtonType.Capsule)
             .layoutWeight(1)
             .height(42)
@@ -1215,24 +1262,12 @@ export struct OrganizeTab {
             .backgroundColor(Theme.ACCENT_CYAN)
             .enabled(!this.scanning)
             .onClick(() => {
-              this.startScan(SCAN_MODE_INCREMENTAL);
+              this.onDeepScan();
             })
         }
         .width('100%')
 
-        Button('完整重扫（最多 5 万张）')
-          .type(ButtonType.Capsule)
-          .width('100%')
-          .height(38)
-          .fontSize(12)
-          .fontColor(Theme.WARNING)
-          .backgroundColor(Theme.SURFACE_HIGH)
-          .enabled(!this.scanning)
-          .onClick(() => {
-            this.confirmFullScan();
-          })
-
-        Text('没有扫描基线、缓存损坏或检测到大量已分析照片变化时，增量会自动回退完整扫描并提示。')
+        Text('没有扫描基线、缓存损坏或检测到大量已分析照片变化时，扫描会自动回退到完整扫描并提示。')
           .fontSize(9)
           .fontColor(Theme.TEXT_MUTED)
           .lineHeight(14)
@@ -1358,28 +1393,16 @@ export struct OrganizeTab {
   @Builder
   ActionRow() {
     Row({ space: 10 }) {
-      Button('完整重扫')
+      Button('选中全部建议')
         .type(ButtonType.Capsule)
         .layoutWeight(1)
         .height(40)
         .fontSize(13)
-        .fontColor(Theme.TEXT)
-        .backgroundColor(Theme.SURFACE_HIGH)
+        .fontColor(Theme.ON_ACCENT)
+        .backgroundColor(Theme.ACCENT_CYAN)
         .onClick(() => {
-          this.confirmFullScan();
+          this.selectAllSuggestions();
         })
-      if (this.cleanupItems().length > 0) {
-        Button('选中全部建议')
-          .type(ButtonType.Capsule)
-          .layoutWeight(1)
-          .height(40)
-          .fontSize(13)
-          .fontColor(Theme.ON_ACCENT)
-          .backgroundColor(Theme.ACCENT_CYAN)
-          .onClick(() => {
-            this.selectAllSuggestions();
-          })
-      }
     }
     .width('100%')
   }
@@ -1391,11 +1414,11 @@ export struct OrganizeTab {
         .fontSize(11)
         .fontColor(Theme.WARNING)
         .layoutWeight(1)
-      Text('深度增量')
+      Text(this.deepScanLabel())
         .fontSize(11)
         .fontColor(Theme.ACCENT_CYAN)
         .onClick(() => {
-          this.startScan(SCAN_MODE_INCREMENTAL);
+          this.onDeepScan();
         })
     }
     .width('100%')
@@ -1729,7 +1752,7 @@ export struct OrganizeTab {
     this.SectionHeader(SECTION_DUPLICATES, '重复照片', `${this.groups().length} 组 · 点击查看原图`)
     if (!this.isCollapsed(SECTION_DUPLICATES)) {
       if (this.groups().length === 0) {
-        this.HintRow('没有发现重复照片。增量扫描只追加新照片，完整重扫结果更完整。')
+        this.HintRow('没有发现重复照片。快速扫描只追加新照片，深度扫描结果更完整。')
       } else {
         if (this.duplicateNonBestCount() > 0) {
           Row() {
@@ -1838,7 +1861,7 @@ export struct OrganizeTab {
     this.SectionHeader(SECTION_EVENTS, '事件', `${this.events().length} 个事件 · 点击查看时间段`)
     if (!this.isCollapsed(SECTION_EVENTS)) {
       if (this.events().length === 0) {
-        this.HintRow('暂无事件相册；完整扫描后按时间间隔自动聚类生成。')
+        this.HintRow('暂无事件相册；深度扫描后按时间间隔自动聚类生成。')
       } else {
         ForEach(this.eventsPreview(), (event: EventGroup) => {
           Column() {
@@ -1860,7 +1883,7 @@ export struct OrganizeTab {
   ResultContent() {
     Column({ space: 10 }) {
       if (this.isTruncated()) {
-        Text(`本次已分析 ${this.scannedCountText()} 项；图库较大，完整重扫也受 5 万张上限保护。`)
+        Text(`本次已分析 ${this.scannedCountText()} 项；图库较大，深度扫描也受 5 万张上限保护。`)
           .fontSize(10)
           .fontColor(Theme.WARNING)
           .width('100%')
@@ -1894,7 +1917,7 @@ export struct OrganizeTab {
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor(Theme.TEXT)
-          Text('可尝试深度增量：重复检测基于 dHash，模糊检测基于 Laplacian 方差，人物基于端侧人脸匹配。')
+          Text('可尝试深度扫描：重复检测基于 dHash，模糊检测基于 Laplacian 方差，人物基于端侧人脸匹配。')
             .fontSize(11)
             .fontColor(Theme.TEXT_SECONDARY)
             .lineHeight(17)
@@ -1909,6 +1932,39 @@ export struct OrganizeTab {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+    .onAreaChange((_oldArea: Area, newArea: Area) => {
+      const y: number = Number(newArea.position.y);
+      if (Number.isFinite(y)) {
+        this.resultContentTop = y;
+      }
+      this.updateStickySection();
+    })
+  }
+
+  @Builder
+  StickyHeader() {
+    Column() {
+      Row() {
+        Text(this.stickySection)
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Theme.TEXT)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .height(38)
+      .padding({ left: Theme.PAGE_PADDING, right: Theme.PAGE_PADDING })
+
+      Row()
+        .width('100%')
+        .height(1)
+        .backgroundColor(Theme.BORDER)
+    }
+    .width('100%')
+    .backgroundColor(Theme.BG)
+    .hitTestBehavior(HitTestMode.None)
   }
 
   @Builder
@@ -2032,35 +2088,49 @@ export struct OrganizeTab {
               .fontSize(11)
               .fontColor(Theme.ACCENT_CYAN)
               .onClick(() => {
-                this.startScan(SCAN_MODE_INCREMENTAL);
+                this.onDeepScan();
               })
           }
           .width('100%')
           .padding({ left: Theme.PAGE_PADDING, right: Theme.PAGE_PADDING, top: 8, bottom: 8 })
         }
 
-        Scroll() {
-          Column({ space: 12 }) {
-            this.ScanCard()
-            if (this.hasResult() || this.people.length > 0) {
-              this.StatsRow()
-              if (!this.scanning) {
-                this.ActionRow()
-              }
-              if (this.hasResult()) {
-                this.ResultContent()
-              } else {
-                this.PeopleSection()
+        Stack({ alignContent: Alignment.TopStart }) {
+          Scroll(this.contentScroller) {
+            Column({ space: 12 }) {
+              this.ScanCard()
+              if (this.hasResult() || this.people.length > 0) {
+                this.StatsRow()
+                if (!this.scanning && this.cleanupItems().length > 0) {
+                  this.ActionRow()
+                }
+                if (this.hasResult()) {
+                  this.ResultContent()
+                } else {
+                  this.PeopleSection()
+                }
               }
             }
+            .width('100%')
+            .padding({ left: Theme.PAGE_PADDING, right: Theme.PAGE_PADDING, bottom: 24 })
+            .alignItems(HorizontalAlign.Start)
           }
           .width('100%')
-          .padding({ left: Theme.PAGE_PADDING, right: Theme.PAGE_PADDING, bottom: 24 })
-          .alignItems(HorizontalAlign.Start)
+          .height('100%')
+          .scrollBar(BarState.Off)
+          .onDidScroll((_xOffset: number, _yOffset: number, _scrollState: ScrollState) => {
+            this.updateStickySection();
+          })
+          .onScrollStop(() => {
+            this.updateStickySection();
+          })
+
+          if (this.stickySection.length > 0) {
+            this.StickyHeader()
+          }
         }
         .width('100%')
         .layoutWeight(1)
-        .scrollBar(BarState.Off)
 
         if (this.selectedUris.length > 0 || this.deleting) {
           this.SelectionBar()

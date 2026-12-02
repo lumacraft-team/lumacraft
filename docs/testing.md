@@ -21,12 +21,11 @@
 
 | 组件 | 已验证 | 未验证 |
 | --- | --- | --- |
-| Android shared | 57 个单元测试通过；离线编译 | 完整 Gradle 构建（随主流程） |
-| Android 相机/相册 | app-camera/app-gallery debug 构建通过；app-camera 专家模式/原画比例改动后重新构建与单测通过 | 模拟器/真机点击、相机硬件 |
-| Windows Core | 构建成功；91 个测试通过 | 真实 CUDA 推理、真实模型下载 |
-| Windows Studio | Release 构建通过；工作流画布滚轮/Ctrl+滚轮、「−」「+」、百分比复位、适应与 Ctrl+=/Ctrl+-/Ctrl+0 已实现；文件夹批量入口（递归默认关闭、格式过滤/去重/后台扫描，当前工作流）与单张/多张路由已实现 | 实际 UI 点击/主题切换/批量、从本地工作流库选择工作流、手动阶段模式、未保存退出对话框 |
+| Android shared/gallery/camera | shared 人脸/调色单测通过；gallery 同步/协议单测通过；camera 场景分类单测通过；双 App debug 构建通过 | P2P 真机配对/传输、BLE、电脑处理回传、相机硬件 |
+| Windows Core | 构建成功；388 个测试通过（含 P2P 帧/密钥/续传/中继/电脑处理、调色工作流映射） | 真实蓝牙广播、公网中继、真实 CUDA 推理 |
+| Windows Studio | Debug 构建成功；调色页（色轮/曲线/LUT/细节/撤销/自动工作流）与手机同步 P2P/电脑处理 UI 已接入 | 实际 UI 点击/主题切换、真机手机处理闭环 |
 | 后端 | 36 个测试通过；内存降级 HTTP 启动 | **真实 MySQL/Redis**、华为云 RDS/DCS/OBS/MaaS |
-| 鸿蒙 | 项目内 CLT 5.0.5.200 实际构建 LumaCamera / LumaGallery 通过（unsigned HAP） | 签名/真机安装、DevEco Studio 调试 |
+| 鸿蒙 | 项目内 CLT 5.0.5.200 实际构建 LumaCamera / LumaGallery 通过（unsigned HAP）；P2P/BLE/电脑处理、扫描/人脸/AI 滤镜已编译 | 签名/真机安装、P2P 加密运行时、BLE、ArkUI 悬浮标题视觉 |
 
 > 结论：后端的「36 测试通过」只覆盖 L1–L3；**L4 已于 2026-12-01 使用项目内便携 MySQL 8.4 + Redis 5 实测通过**（health=ok、MySQL/Redis=up、POST 201、落库、缓存命中）；脚本见 `server/scripts/e2e-local.cjs`。L6 需要你们在华为云开通资源后执行。
 

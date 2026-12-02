@@ -34,6 +34,10 @@ const MAX_NAME_LENGTH: number = 40;
 const MIN_FEATURE_QUALITY: number = 0.12;
 const MIN_REP_QUALITY: number = 0.18;
 const REP_DUPLICATE_DISTANCE: number = 0.06;
+/** 自动合并重复人物组要求的高置信距离（与 Android FacePersonStore 对齐，比常规匹配更严格）。 */
+const AUTO_MERGE_MAX_DISTANCE: number = 0.13;
+const AUTO_MERGE_MAX_HASH_DISTANCE: number = 11;
+const AUTO_MERGE_MAX_EMBEDDING_DISTANCE: number = 0.26;
 // Harmony 成员以 URI 字符串存储，比 Android 数字 id 占用更大；上限放宽到 64MB。
 const MAX_JSON_CHARS: number = 64 * 1024 * 1024;
 const MAX_URI_LENGTH: number = 4096;
@@ -83,6 +87,8 @@ export interface FaceMergeResult {
   createdPersons: number;
   matchedFaces: number;
   ignoredFaces: number;
+  /** 本次合并扫描结束后自动合并的高置信重复人物组数量。 */
+  mergedPersons: number;
 }
 
 /** 人物照片总数（媒体成员 + 外部照片）。 */
@@ -97,13 +103,14 @@ export function watermarkHasValue(watermark: FaceScanWatermark): boolean {
 /**
  * 人脸匹配度量（与 Android FaceMatcher 完全一致）：
  * dHash 归一化 Hamming × 0.55 + embedding 归一化 RMS × 0.45；
- * 先做 dHash 硬门槛（>12 直接拒绝）与 embedding 硬门槛（>0.28 拒绝），
- * 综合距离 ≤0.16 才认为是同一人；阈值偏保守，宁可拆组也不误并。
+ * 先做 dHash 硬门槛（>14 直接拒绝）与 embedding 硬门槛（>0.30 拒绝），
+ * 综合距离 ≤0.18 才认为是同一人；在保守基础上适度放宽，减少同一人被拆组，
+ * 同时仍由 FaceAnalyzer 的真人脸校验拒绝截图/贴纸。
  */
 export class FaceMatcher {
-  static readonly MAX_HASH_DISTANCE: number = 12;
-  static readonly MAX_EMBEDDING_DISTANCE: number = 0.28;
-  static readonly MAX_MATCH_DISTANCE: number = 0.16;
+  static readonly MAX_HASH_DISTANCE: number = 14;
+  static readonly MAX_EMBEDDING_DISTANCE: number = 0.30;
+  static readonly MAX_MATCH_DISTANCE: number = 0.18;
   static readonly HASH_WEIGHT: number = 0.55;
   static readonly EMBEDDING_WEIGHT: number = 0.45;
 
@@ -494,6 +501,9 @@ export class FacePersonStore {
     }
 
     this.pruneEmptyPersons();
+    // 阈值调整/历史扫描可能把同一人拆成多组；每次合并扫描结束时做一次高置信自动合并，
+    // 保留名称、手动归属、排除集与外部照片（与 Android FacePersonStore 行为一致）。
+    const mergedPersons = this.autoMergeDuplicatePersons();
     this.watermark = {
       addedAfterMs: Math.max(this.watermark.addedAfterMs, Math.max(0, observedMaxAddedMs)),
       modifiedAfterMs: Math.max(this.watermark.modifiedAfterMs, Math.max(0, observedMaxModifiedMs)),
@@ -507,7 +517,8 @@ export class FacePersonStore {
       snapshot: this.buildSnapshot(),
       createdPersons: created,
       matchedFaces: matched,
-      ignoredFaces: ignored
+      ignoredFaces: ignored,
+      mergedPersons: mergedPersons
     };
     return result;
   }
@@ -911,8 +922,9 @@ export class FacePersonStore {
     return undefined;
   }
 
-  private maybeAddRepresentative(person: MutablePerson, feature: FaceFeature): void {
-    if (feature.quality < MIN_REP_QUALITY) {
+  private maybeAddRepresentative(person: MutablePerson, feature: FaceFeature,
+    minQuality: number = MIN_REP_QUALITY): void {
+    if (feature.quality < minQuality) {
       return;
     }
     for (let i = 0; i < person.representatives.length; i++) {
@@ -935,6 +947,180 @@ export class FacePersonStore {
     if (worstIndex >= 0 && feature.quality > worstQuality) {
       person.representatives[worstIndex] = feature;
     }
+  }
+
+  /**
+   * 高置信自动合并重复人物组（与 Android FacePersonStore.autoMergeDuplicatePersonsLocked 对齐）。
+   *
+   * 触发条件（全部满足才合并）：
+   * - 两组都有人脸代表特征（手动新建、没有代表特征的人物不自动合并）；
+   * - 至少一对代表特征距离 <= AUTO_MERGE_MAX_DISTANCE，且 dHash/embedding 均通过更严格的硬门槛；
+   * - 一组明确排除的照片不在另一组成员中（尊重用户“移出人物”操作）；
+   * - 同一张照片没有被两组同时手动指定；
+   * - 两组都已重命名且名称不同时不合并（无法同时保留两个自定义名称）；
+   * - 合并后的成员/排除集/外部照片不超过持久化上限。
+   *
+   * 合并时保留目标人物的名称（优先自定义名称，其次较小 id），成员、手动归属、
+   * 排除集与外部照片取并集，代表特征合并去重。返回成功合并的组数。
+   */
+  private autoMergeDuplicatePersons(): number {
+    if (this.persons.length < 2) {
+      return 0;
+    }
+    let merged = 0;
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const ordered = this.persons.slice(0);
+      ordered.sort((a: MutablePerson, b: MutablePerson): number => a.id - b.id);
+      for (let i = 0; i < ordered.length && !changed; i++) {
+        const first = ordered[i];
+        if (this.persons.indexOf(first) < 0) {
+          continue;
+        }
+        for (let j = i + 1; j < ordered.length; j++) {
+          const second = ordered[j];
+          if (this.persons.indexOf(second) < 0) {
+            continue;
+          }
+          const target = this.autoMergeTarget(first, second);
+          if (target === undefined) {
+            continue;
+          }
+          const source = target === first ? second : first;
+          this.mergePerson(target, source);
+          const sourceIndex = this.persons.indexOf(source);
+          if (sourceIndex >= 0) {
+            this.persons.splice(sourceIndex, 1);
+          }
+          merged++;
+          changed = true;
+          break;
+        }
+      }
+    }
+    return merged;
+  }
+
+  /** 判断两组是否满足高置信合并条件；满足时返回应保留的目标人物。 */
+  private autoMergeTarget(first: MutablePerson, second: MutablePerson): MutablePerson | undefined {
+    if (first.representatives.length === 0 || second.representatives.length === 0) {
+      return undefined;
+    }
+    if (!this.hasHighConfidenceMatch(first, second)) {
+      return undefined;
+    }
+    if (this.hasMergeConflict(first, second)) {
+      return undefined;
+    }
+    if (FacePersonStore.unionSize(first.mediaUris, second.mediaUris) > MAX_MEDIA_URIS_PER_PERSON) {
+      return undefined;
+    }
+    if (FacePersonStore.unionSize(first.excludedMediaUris, second.excludedMediaUris) >
+      MAX_EXCLUDED_URIS_PER_PERSON) {
+      return undefined;
+    }
+    const unionExternal = FacePersonStore.unionSize(first.externalUris, second.externalUris);
+    if (unionExternal > MAX_EXTERNAL_URIS_PER_PERSON) {
+      return undefined;
+    }
+
+    const firstCustom = first.name !== defaultNameForId(first.id);
+    const secondCustom = second.name !== defaultNameForId(second.id);
+    if (firstCustom && secondCustom && first.name !== second.name) {
+      return undefined;
+    }
+    if (firstCustom) {
+      return first;
+    }
+    if (secondCustom) {
+      return second;
+    }
+    return first.id <= second.id ? first : second;
+  }
+
+  /**
+   * 排除/手动归属冲突时不合并：
+   * - A 明确移出的照片属于 B，或 B 明确移出的照片属于 A；
+   * - 同一张照片被两组同时手动指定（数据异常时保守跳过）。
+   */
+  private hasMergeConflict(first: MutablePerson, second: MutablePerson): boolean {
+    let conflict = false;
+    first.excludedMediaUris.forEach((uri: string) => {
+      if (second.mediaUris.has(uri)) {
+        conflict = true;
+      }
+    });
+    if (conflict) {
+      return true;
+    }
+    second.excludedMediaUris.forEach((uri: string) => {
+      if (first.mediaUris.has(uri)) {
+        conflict = true;
+      }
+    });
+    if (conflict) {
+      return true;
+    }
+    first.manualMediaUris.forEach((uri: string) => {
+      if (second.manualMediaUris.has(uri)) {
+        conflict = true;
+      }
+    });
+    return conflict;
+  }
+
+  private hasHighConfidenceMatch(first: MutablePerson, second: MutablePerson): boolean {
+    for (let a = 0; a < first.representatives.length; a++) {
+      const left = first.representatives[a];
+      for (let b = 0; b < second.representatives.length; b++) {
+        const right = second.representatives[b];
+        if (FaceMatcher.hammingDistance(left.hash, right.hash) > AUTO_MERGE_MAX_HASH_DISTANCE) {
+          continue;
+        }
+        if (FaceMatcher.embeddingDistance(left.embedding, right.embedding) >
+          AUTO_MERGE_MAX_EMBEDDING_DISTANCE) {
+          continue;
+        }
+        if (FaceMatcher.distance(left, right) <= AUTO_MERGE_MAX_DISTANCE) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private mergePerson(target: MutablePerson, source: MutablePerson): void {
+    source.mediaUris.forEach((uri: string) => {
+      target.mediaUris.add(uri);
+    });
+    source.manualMediaUris.forEach((uri: string) => {
+      target.manualMediaUris.add(uri);
+    });
+    source.excludedMediaUris.forEach((uri: string) => {
+      target.excludedMediaUris.add(uri);
+    });
+    source.externalUris.forEach((uri: string) => {
+      if (target.externalUris.size < MAX_EXTERNAL_URIS_PER_PERSON ||
+        target.externalUris.has(uri)) {
+        target.externalUris.add(uri);
+      }
+    });
+    // 代表特征全部尝试并入；低质量代表也保留，避免合并后丢失唯一可匹配特征。
+    for (let i = 0; i < source.representatives.length; i++) {
+      this.maybeAddRepresentative(target, source.representatives[i], 0);
+    }
+  }
+
+  private static unionSize(first: Set<string>, second: Set<string>): number {
+    const union: Set<string> = new Set<string>();
+    first.forEach((value: string) => {
+      union.add(value);
+    });
+    second.forEach((value: string) => {
+      union.add(value);
+    });
+    return union.size;
   }
 
   private addExcluded(person: MutablePerson, uri: string): void {

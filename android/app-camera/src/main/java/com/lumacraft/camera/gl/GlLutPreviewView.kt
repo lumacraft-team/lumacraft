@@ -48,6 +48,12 @@ class GlLutPreviewView @JvmOverloads constructor(
 
         /** 预览降采样直方图；数组长度均为 256。 */
         fun onHistogram(luma: IntArray, red: IntArray, green: IntArray, blue: IntArray)
+
+        /**
+         * 低频场景采样（约每 2.5 秒一次），pixels 为 ARGB 降采样图。
+         * 仅用于相机端侧 AI 滤镜，不阻塞预览；默认空实现便于其他 Listener 复用。
+         */
+        fun onSceneSample(pixels: IntArray, width: Int, height: Int) {}
     }
 
     @Volatile
@@ -97,6 +103,10 @@ class GlLutPreviewView @JvmOverloads constructor(
 
     @Volatile
     private var zebraEnabled: Boolean = false
+
+    /** AI 滤镜开启时低频读回一帧缩小画面供 SceneAnalyzer 分类。 */
+    @Volatile
+    private var sceneSamplingEnabled: Boolean = false
 
     @Volatile
     var peakingThreshold: Float = 0.12f
@@ -180,6 +190,15 @@ class GlLutPreviewView @JvmOverloads constructor(
 
     fun setZebraEnabled(enabled: Boolean) {
         zebraEnabled = enabled
+        requestRender()
+    }
+
+    /**
+     * 开关场景采样。只在相机端侧 AI 滤镜开启时启用；读回频率约 2.5 秒一次，
+     * 失败 3 次后自动停用，避免异常驱动上持续同步等待。
+     */
+    fun setSceneSamplingEnabled(enabled: Boolean) {
+        sceneSamplingEnabled = enabled
         requestRender()
     }
 
@@ -379,6 +398,16 @@ class GlLutPreviewView @JvmOverloads constructor(
                 .order(ByteOrder.nativeOrder())
         private val histogramBytes = ByteArray(HISTOGRAM_SIZE * HISTOGRAM_SIZE * 4)
 
+        // 场景采样：32×32 RGBA 读回，代价远低于 128×128 直方图，约 2.5 秒一次。
+        private val sceneBuffer: ByteBuffer =
+            ByteBuffer.allocateDirect(SCENE_SAMPLE_SIZE * SCENE_SAMPLE_SIZE * 4)
+                .order(ByteOrder.nativeOrder())
+        private val sceneBytes = ByteArray(SCENE_SAMPLE_SIZE * SCENE_SAMPLE_SIZE * 4)
+        private val scenePixels = IntArray(SCENE_SAMPLE_SIZE * SCENE_SAMPLE_SIZE)
+        private var lastSceneSampleMs = 0L
+        private var sceneSampleFailures = 0
+        private var sceneSampleDisabled = false
+
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
             if (released) return
             val major = IntArray(1)
@@ -517,6 +546,18 @@ class GlLutPreviewView @JvmOverloads constructor(
                     sampleHistogram()
                 }
             }
+            // AI 滤镜场景采样：低频、低分辨率，只在开关打开时读回。
+            if (sceneSamplingEnabled && !sceneSampleDisabled) {
+                val now = SystemClock.elapsedRealtime()
+                val intervalOk = now - lastSceneSampleMs >= SCENE_SAMPLE_INTERVAL_MS
+                val frameHealthy = frameIntervalNs in 1L..HISTOGRAM_MAX_FRAME_NS
+                if (frameIndex % 4L == 0L && intervalOk &&
+                    (frameHealthy || lastSceneSampleMs == 0L)
+                ) {
+                    lastSceneSampleMs = now
+                    sampleScene(viewportX, viewportY, viewportWidth, viewportHeight)
+                }
+            }
             // 恢复全屏视口，避免下一帧清屏/直方图读回受裁剪视口影响。
             GLES30.glViewport(0, 0, viewWidth, viewHeight)
         }
@@ -573,6 +614,9 @@ class GlLutPreviewView @JvmOverloads constructor(
             flattenLutUploadOk = false
             histogramDisabled = false
             lastHistogramMs = 0L
+            sceneSampleDisabled = false
+            sceneSampleFailures = 0
+            lastSceneSampleMs = 0L
         }
 
         private fun discardReferences() {
@@ -685,6 +729,64 @@ class GlLutPreviewView @JvmOverloads constructor(
                 Log.w(TAG, "直方图读回连续失败，已停用至下次 GL 上下文重建")
             }
         }
+
+        /**
+         * 读回视口中央的 32×32 画面，转换为 ARGB 后交给主线程做场景分类。
+         * 在视口内采样可避开拍摄比例的黑色留边。
+         */
+        private fun sampleScene(
+            viewportX: Int,
+            viewportY: Int,
+            viewportWidth: Int,
+            viewportHeight: Int
+        ) {
+            val rw = min(SCENE_SAMPLE_SIZE, viewportWidth)
+            val rh = min(SCENE_SAMPLE_SIZE, viewportHeight)
+            if (rw <= 0 || rh <= 0) return
+            val x = viewportX + (viewportWidth - rw) / 2
+            val y = viewportY + (viewportHeight - rh) / 2
+            sceneBuffer.clear()
+            try {
+                GLES30.glReadPixels(
+                    x, y, rw, rh,
+                    GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE,
+                    sceneBuffer
+                )
+            } catch (t: Throwable) {
+                onSceneSampleFailure(t.message ?: t.javaClass.simpleName)
+                return
+            }
+            val error = GLES30.glGetError()
+            if (error != GLES30.GL_NO_ERROR) {
+                onSceneSampleFailure("glReadPixels 0x${Integer.toHexString(error)}")
+                return
+            }
+            val count = rw * rh * 4
+            if (count > sceneBytes.size) return
+            sceneBuffer.position(0)
+            sceneBuffer.get(sceneBytes, 0, count)
+            val pixelCount = rw * rh
+            for (i in 0 until pixelCount) {
+                val index = i * 4
+                val r = sceneBytes[index].toInt() and 0xFF
+                val g = sceneBytes[index + 1].toInt() and 0xFF
+                val b = sceneBytes[index + 2].toInt() and 0xFF
+                scenePixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+            val pixels = scenePixels.copyOf(pixelCount)
+            post { listener?.onSceneSample(pixels, rw, rh) }
+        }
+
+        private fun onSceneSampleFailure(reason: String) {
+            sceneSampleFailures++
+            if (sceneSampleFailures == 1) {
+                Log.w(TAG, "场景采样读回失败：$reason")
+            }
+            if (sceneSampleFailures >= SCENE_SAMPLE_MAX_FAILURES) {
+                sceneSampleDisabled = true
+                Log.w(TAG, "场景采样连续失败，已停用至下次 GL 上下文重建")
+            }
+        }
     }
 
     companion object {
@@ -693,5 +795,8 @@ class GlLutPreviewView @JvmOverloads constructor(
         private const val HISTOGRAM_INTERVAL_MS = 300L
         private const val HISTOGRAM_MAX_FRAME_NS = 40_000_000L
         private const val HISTOGRAM_MAX_FAILURES = 3
+        private const val SCENE_SAMPLE_SIZE = 32
+        private const val SCENE_SAMPLE_INTERVAL_MS = 2_500L
+        private const val SCENE_SAMPLE_MAX_FAILURES = 3
     }
 }

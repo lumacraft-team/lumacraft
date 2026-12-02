@@ -16,6 +16,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.lumacraft.gallery.GalleryActivity
@@ -101,18 +102,14 @@ class OrganizerFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         val binding = binding ?: return
         setupRecycler(binding)
-        binding.quickScanButton.setOnClickListener {
-            viewModel.scan(OrganizerScanMode.QUICK_INCREMENTAL)
-        }
-        binding.scanButton.setOnClickListener {
-            viewModel.scan(OrganizerScanMode.INCREMENTAL)
-        }
-        binding.fullScanButton.setOnClickListener { confirmFullScan() }
+        binding.quickScanButton.setOnClickListener { onQuickScan() }
+        binding.scanButton.setOnClickListener { onDeepScan() }
         binding.btnOrganizerToggle.setOnClickListener { toggleOrganizerBody() }
         binding.cancelScanButton.setOnClickListener { viewModel.cancelScan() }
         binding.deleteSelectedButton.setOnClickListener { confirmDeleteSelected() }
         observeState()
         observeRefreshEvents()
+        binding.recycler.post { updateStickyHeader() }
     }
 
     override fun onDestroyView() {
@@ -143,6 +140,11 @@ class OrganizerFragment : Fragment() {
         binding.recycler.layoutManager = LinearLayoutManager(requireContext())
         binding.recycler.adapter = adapter
         binding.recycler.setHasFixedSize(false)
+        binding.recycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                updateStickyHeader()
+            }
+        })
     }
 
     private fun observeState() {
@@ -186,7 +188,7 @@ class OrganizerFragment : Fragment() {
             collapsedSections.hashCode()
         if (rowsSignature != lastRowsSignature) {
             lastRowsSignature = rowsSignature
-            adapter.submitList(buildRows(state))
+            adapter.submitList(buildRows(state)) { updateStickyHeader() }
         }
         renderProgress(state)
         renderSelection(state)
@@ -220,11 +222,17 @@ class OrganizerFragment : Fragment() {
     private fun renderProgress(state: OrganizerUiState) {
         val binding = binding ?: return
         val progress = state.progress
+        binding.scanButton.text = getString(
+            if (state.deepScanBaseline) {
+                R.string.organize_scan_deep_continue
+            } else {
+                R.string.organize_scan_deep
+            }
+        )
         if (state.scanning) {
             binding.scanProgress.isVisible = organizerExpanded
             binding.scanButton.isEnabled = false
             binding.quickScanButton.isEnabled = false
-            binding.fullScanButton.isEnabled = false
             binding.cancelScanButton.isVisible = true
             val total = progress?.total ?: -1
             if (progress != null && total > 0) {
@@ -240,10 +248,10 @@ class OrganizerFragment : Fragment() {
             binding.scanProgress.isVisible = false
             binding.scanButton.isEnabled = true
             binding.quickScanButton.isEnabled = true
-            binding.fullScanButton.isEnabled = true
             binding.cancelScanButton.isVisible = false
             binding.scanStatus.text = when {
                 state.cancelled -> getString(R.string.organize_cancelled)
+                state.deepScanBaseline -> getString(R.string.organize_scan_hint_continue)
                 state.result != null -> getString(R.string.organize_done)
                 else -> getString(R.string.organize_scan_hint)
             }
@@ -253,7 +261,7 @@ class OrganizerFragment : Fragment() {
                 result.scanMode == OrganizerScanMode.QUICK_INCREMENTAL.name
             ) {
                 getString(
-                    R.string.organize_last_scan_incremental,
+                    R.string.organize_last_scan_continued,
                     Formatters.dateTime(result.scannedAt),
                     result.totalScanned
                 )
@@ -358,7 +366,7 @@ class OrganizerFragment : Fragment() {
         val expanded = DEFAULT_SECTIONS.filterNot(collapsedSections::contains).toSet()
         uiPrefs.edit().putStringSet(KEY_EXPANDED_SECTIONS, expanded).apply()
         lastRowsSignature = 0
-        adapter.submitList(buildRows(currentState))
+        adapter.submitList(buildRows(currentState)) { updateStickyHeader() }
     }
 
     private fun addCleanupSection(
@@ -392,15 +400,63 @@ class OrganizerFragment : Fragment() {
     // 操作
     // ---------------------------------------------------------------------
 
-    private fun confirmFullScan() {
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.organize_scan_full_confirm_title)
-            .setMessage(R.string.organize_scan_full_confirm_message)
-            .setPositiveButton(R.string.organize_scan_full_confirm_action) { _, _ ->
-                viewModel.scan(OrganizerScanMode.DEEP)
+    /**
+     * 快速扫描：首次使用轻量全量分析，之后只处理新增/变化照片。
+     * 是否有历史结果由当前缓存判断，底层在缺少基线时会自动回退。
+     */
+    private fun onQuickScan() {
+        val mode = if (currentState.result == null && !currentState.deepScanBaseline) {
+            OrganizerScanMode.QUICK
+        } else {
+            OrganizerScanMode.QUICK_INCREMENTAL
+        }
+        viewModel.scan(mode)
+    }
+
+    /** 深度扫描：未建立人脸基线时完整分析，完成后自动变为只处理新增/变化照片的续扫。 */
+    private fun onDeepScan() {
+        val mode = if (currentState.deepScanBaseline) {
+            OrganizerScanMode.INCREMENTAL
+        } else {
+            OrganizerScanMode.DEEP
+        }
+        viewModel.scan(mode)
+    }
+
+    /**
+     * 顶部吸顶标题：滚动后显示当前分区标题，完全回到顶部时隐藏。
+     * 覆盖层不拦截触摸，列表本身仍可正常点按。
+     */
+    private fun updateStickyHeader() {
+        val binding = binding ?: return
+        val layoutManager = binding.recycler.layoutManager as? LinearLayoutManager
+        if (layoutManager == null) {
+            binding.stickyHeader.isVisible = false
+            return
+        }
+        val first = layoutManager.findFirstVisibleItemPosition()
+        if (first == RecyclerView.NO_POSITION ||
+            binding.recycler.computeVerticalScrollOffset() <= 0
+        ) {
+            binding.stickyHeader.isVisible = false
+            return
+        }
+        var header: OrganizerRow.Header? = null
+        var index = first
+        while (index >= 0) {
+            val row = adapter.currentList.getOrNull(index)
+            if (row is OrganizerRow.Header) {
+                header = row
+                break
             }
-            .setNegativeButton(R.string.action_cancel, null)
-            .show()
+            index--
+        }
+        if (header == null) {
+            binding.stickyHeader.isVisible = false
+            return
+        }
+        binding.stickyHeader.text = header.title
+        binding.stickyHeader.isVisible = true
     }
 
     private fun openPersonDetail(row: OrganizerRow.Person) {

@@ -3,6 +3,7 @@ package com.lumacraft.gallery.sync
 import android.net.Uri
 import android.os.Bundle
 import android.text.format.DateUtils
+import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,7 +17,10 @@ import com.google.android.material.snackbar.Snackbar
 import com.lumacraft.gallery.R
 import com.lumacraft.gallery.databinding.ActivitySyncBinding
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * 手机 ↔ 电脑配对同步页。
@@ -44,10 +48,36 @@ class SyncActivity : AppCompatActivity() {
     private var syncing = false
     private var suppressAutoSwitchCallback = false
 
+    private val bleDiscovery = BleDiscovery()
+    private var p2pClient: SecureP2pClient? = null
+    private var p2pConnecting = false
+    private var p2pProcessing = false
+    private var p2pJob: Job? = null
+    private var workflows: List<WorkflowInfo> = emptyList()
+    private var selectedWorkflow: WorkflowInfo? = null
+
     private val pickPhotosLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_SYNC_PHOTOS)
     ) { uris ->
         onPhotosPicked(uris)
+    }
+
+    private val pickProcessPhotosLauncher = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(SyncProtocol.P2P_MAX_BATCH_PHOTOS)
+    ) { uris ->
+        onProcessPhotosPicked(uris)
+    }
+
+    /** 蓝牙权限请求完成后继续扫描（无论是否授予，都回退 UDP）。 */
+    private val blePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val supported = BleDiscovery.isSupported(this)
+        val granted = BleDiscovery.hasScanPermission(this)
+        if (supported && !granted) {
+            snackbar(getString(R.string.sync_p2p_bluetooth_denied))
+        }
+        startScan(allowBluetooth = granted)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,9 +91,11 @@ class SyncActivity : AppCompatActivity() {
         setupButtons()
 
         renderSavedState()
+        renderRelayInputs()
         updateActions()
         if (manager.isPaired()) {
             autoConnect()
+            refreshP2p(loadWorkflows = true)
         }
     }
 
@@ -72,6 +104,17 @@ class SyncActivity : AppCompatActivity() {
         // 自动同步期间 token 失效会关闭开关，回到页面时同步 UI 状态。
         syncSwitchFromStore()
         updateActions()
+        if (manager.isPaired() && p2pClient == null && !p2pConnecting && !p2pProcessing) {
+            refreshP2p(loadWorkflows = workflows.isEmpty())
+        }
+    }
+
+    override fun onDestroy() {
+        p2pJob?.cancel()
+        p2pJob = null
+        p2pClient?.close()
+        p2pClient = null
+        super.onDestroy()
     }
 
     // ---------------------------------------------------------------------
@@ -100,6 +143,19 @@ class SyncActivity : AppCompatActivity() {
         binding.autoSyncSwitch.setOnCheckedChangeListener { _, checked ->
             onAutoSyncToggled(checked)
         }
+        binding.p2pWorkflowDropdown.setOnItemClickListener { _, _, position, _ ->
+            selectedWorkflow = workflows.getOrNull(position)
+        }
+        binding.relayRoomInput.doAfterTextChanged { editable ->
+            val current = editable?.toString().orEmpty()
+            val hex = current.filter { Character.digit(it, 16) >= 0 }
+                .take(RELAY_ROOM_LENGTH)
+                .lowercase(Locale.US)
+            if (hex != current) {
+                binding.relayRoomInput.setText(hex)
+                binding.relayRoomInput.setSelection(hex.length)
+            }
+        }
     }
 
     private fun setupButtons() {
@@ -109,6 +165,24 @@ class SyncActivity : AppCompatActivity() {
         binding.pairButton.setOnClickListener { pairWithCode() }
         binding.pickPhotosButton.setOnClickListener { launchPhotoPicker() }
         binding.unpairButton.setOnClickListener { confirmUnpair() }
+
+        binding.p2pRefreshButton.setOnClickListener {
+            if (!manager.isPaired()) {
+                snackbar(getString(R.string.sync_p2p_need_pair))
+            } else {
+                refreshP2p(loadWorkflows = true, announce = true)
+            }
+        }
+        binding.p2pPickButton.setOnClickListener { launchProcessPicker() }
+        binding.p2pBatchButton.setOnClickListener { startBatchProcessing() }
+        binding.p2pCancelButton.setOnClickListener { cancelP2pProcessing() }
+        binding.saveRelayButton.setOnClickListener { saveRelaySettings() }
+    }
+
+    private fun renderRelayInputs() {
+        binding.relayHostInput.setText(store.relayHost.orEmpty())
+        binding.relayPortInput.setText(store.relayPort.toString())
+        binding.relayRoomInput.setText(store.relayRoom.orEmpty())
     }
 
     // ---------------------------------------------------------------------
@@ -137,6 +211,7 @@ class SyncActivity : AppCompatActivity() {
         binding.connectionDetail.text = getString(R.string.sync_status_unpaired_detail)
         binding.connectionExtra.isVisible = false
         syncSwitchFromStore()
+        clearP2pState()
     }
 
     private fun renderConnection(result: SyncConnectionResult) {
@@ -162,6 +237,8 @@ class SyncActivity : AppCompatActivity() {
             }
 
             is SyncConnectionResult.TokenInvalid -> {
+                // 电脑端已重置配对：P2P 会话与旧 p2pKey 一并失效。
+                clearP2pState()
                 result.endpoint?.let { endpoint ->
                     selectedEndpoint = endpoint
                     if (endpoints.none { it.ip == endpoint.ip && it.port == endpoint.port }) {
@@ -208,18 +285,39 @@ class SyncActivity : AppCompatActivity() {
     private fun updateActions() {
         val paired = manager.isPaired()
         val code = binding.pairCodeInput.text?.toString().orEmpty()
-        binding.scanButton.isEnabled = !scanning && !syncing
-        binding.reconnectButton.isEnabled = paired && !connecting && !syncing
-        binding.manualConnectButton.isEnabled = !connecting && !scanning && !syncing
+        val ticketReady = selectedEndpoint?.let {
+            SyncProtocol.isValidBleTicket(it.ticket)
+        } == true
+        binding.scanButton.isEnabled = !scanning && !syncing && !p2pProcessing
+        binding.reconnectButton.isEnabled = paired && !connecting && !syncing && !p2pProcessing
+        binding.manualConnectButton.isEnabled =
+            !connecting && !scanning && !syncing && !p2pProcessing
         binding.pairButton.isEnabled = selectedEndpoint != null &&
-            SyncProtocol.isValidPairingCode(code) &&
-            !pairing && !syncing
-        binding.pickPhotosButton.isEnabled = paired && !syncing
-        binding.autoSyncSwitch.isEnabled = paired
+            (SyncProtocol.isValidPairingCode(code) || ticketReady) &&
+            !pairing && !syncing && !p2pProcessing
+        binding.pickPhotosButton.isEnabled = paired && !syncing && !p2pProcessing
+        binding.autoSyncSwitch.isEnabled = paired && !p2pProcessing
         binding.unpairButton.isVisible = paired
         binding.scanProgress.isVisible = scanning
         binding.connectionProgress.isVisible = connecting
         binding.pairProgress.isVisible = pairing
+        binding.p2pRefreshButton.isEnabled = paired && !p2pConnecting && !p2pProcessing
+        binding.p2pPickButton.isEnabled = paired && !p2pProcessing && !syncing &&
+            !p2pConnecting
+        binding.p2pBatchButton.isEnabled = paired && !p2pProcessing && !syncing &&
+            !p2pConnecting
+        binding.p2pCancelButton.isVisible = p2pProcessing
+        binding.p2pConnectProgress.isVisible = p2pConnecting
+        binding.p2pWorkflowDropdown.isEnabled = !p2pProcessing
+        binding.relayHostInput.isEnabled = !p2pProcessing
+        binding.relayPortInput.isEnabled = !p2pProcessing
+        binding.relayRoomInput.isEnabled = !p2pProcessing
+        binding.saveRelayButton.isEnabled = !p2pProcessing
+        binding.pairCodeLayout.helperText = if (ticketReady) {
+            getString(R.string.sync_p2p_bluetooth_pair_hint)
+        } else {
+            null
+        }
     }
 
     private fun lastSyncText(): String {
@@ -238,27 +336,79 @@ class SyncActivity : AppCompatActivity() {
     // ---------------------------------------------------------------------
 
     private fun scanComputers() {
-        if (scanning || syncing) return
+        if (scanning || syncing || p2pProcessing) return
+        // 蓝牙只用于发现/配对：有权限时与 UDP 并行扫描，否则静默回退 UDP。
+        if (BleDiscovery.isSupported(this) && !BleDiscovery.hasScanPermission(this)) {
+            try {
+                blePermissionLauncher.launch(BleDiscovery.requiredPermissions())
+            } catch (e: Exception) {
+                snackbar(getString(R.string.sync_p2p_bluetooth_denied))
+                startScan(allowBluetooth = false)
+            }
+            return
+        }
+        startScan(allowBluetooth = BleDiscovery.hasScanPermission(this))
+    }
+
+    private fun startScan(allowBluetooth: Boolean) {
+        if (scanning || syncing || p2pProcessing) return
         scanning = true
         updateActions()
         lifecycleScope.launch {
+            var lastError: String? = null
             try {
-                val found = manager.discoverComputers()
-                endpoints = found
-                if (selectedEndpoint != null &&
-                    found.none { it.ip == selectedEndpoint?.ip && it.port == selectedEndpoint?.port }
-                ) {
-                    selectedEndpoint = null
+                val udpDeferred = async {
+                    try {
+                        manager.discoverComputers()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = e.message
+                        emptyList()
+                    }
+                }
+                val bleDeferred = async {
+                    if (!allowBluetooth) {
+                        emptyList()
+                    } else {
+                        try {
+                            bleDiscovery.discover(this@SyncActivity)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            emptyList()
+                        }
+                    }
+                }
+                val udp = udpDeferred.await()
+                val bluetooth = bleDeferred.await()
+
+                val merged = LinkedHashMap<String, SyncEndpoint>()
+                for (endpoint in udp) merged[endpoint.ip] = endpoint
+                for (endpoint in bluetooth) {
+                    val existing = merged[endpoint.ip]
+                    merged[endpoint.ip] = if (existing != null) {
+                        existing.copy(ticket = endpoint.ticket)
+                    } else {
+                        endpoint
+                    }
+                }
+                endpoints = SyncProtocol.dedupeByIp(merged.values)
+                val current = selectedEndpoint
+                selectedEndpoint = current?.let { old ->
+                    endpoints.firstOrNull { it.ip == old.ip && it.port == old.port }
+                }
+                if (selectedEndpoint == null && endpoints.size == 1) {
+                    selectedEndpoint = endpoints.first()
                 }
                 deviceAdapter.submit(endpoints, selectedEndpoint?.ip)
-                binding.deviceEmpty.isVisible = found.isEmpty()
-                if (found.isEmpty()) {
-                    snackbar(getString(R.string.sync_scan_empty))
+                binding.deviceEmpty.isVisible = endpoints.isEmpty()
+                if (endpoints.isEmpty()) {
+                    snackbar(
+                        lastError ?: getString(R.string.sync_scan_empty)
+                    )
                 } else {
-                    snackbar(getString(R.string.sync_scan_found, found.size))
-                    if (selectedEndpoint == null && found.size == 1) {
-                        selectEndpoint(found.first())
-                    }
+                    snackbar(getString(R.string.sync_scan_found, endpoints.size))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -318,8 +468,10 @@ class SyncActivity : AppCompatActivity() {
             connecting = false
             renderConnection(result)
             when (result) {
-                is SyncConnectionResult.Connected ->
+                is SyncConnectionResult.Connected -> {
                     snackbar(getString(R.string.sync_reconnected, result.endpoint.displayName))
+                    refreshP2p(loadWorkflows = workflows.isEmpty())
+                }
                 is SyncConnectionResult.TokenInvalid ->
                     snackbar(getString(R.string.sync_result_token_invalid))
                 SyncConnectionResult.NotPaired ->
@@ -387,11 +539,15 @@ class SyncActivity : AppCompatActivity() {
             return
         }
         val code = binding.pairCodeInput.text?.toString().orEmpty()
-        if (!SyncProtocol.isValidPairingCode(code)) {
+        val ticket = endpoint.ticket?.takeIf { SyncProtocol.isValidBleTicket(it) }
+        if (ticket == null && !SyncProtocol.isValidPairingCode(code)) {
             snackbar(getString(R.string.sync_pair_invalid_code))
             return
         }
-        if (pairing || syncing) return
+        if (pairing || syncing || p2pProcessing) return
+        // 重新配对可能更换电脑/密钥，旧 P2P 会话立即作废。
+        p2pClient?.close()
+        p2pClient = null
         pairing = true
         updateActions()
         lifecycleScope.launch {
@@ -399,6 +555,8 @@ class SyncActivity : AppCompatActivity() {
                 val result = manager.pair(endpoint, code)
                 binding.pairCodeInput.setText("")
                 renderConnection(result)
+                renderRelayInputs()
+                refreshP2p(loadWorkflows = true)
                 val name = (result as? SyncConnectionResult.Connected)
                     ?.endpoint?.displayName ?: endpoint.displayName
                 snackbar(getString(R.string.sync_pair_success, name))
@@ -588,6 +746,550 @@ class SyncActivity : AppCompatActivity() {
     }
 
     // ---------------------------------------------------------------------
+    // 电脑处理（P2P v2）
+    // ---------------------------------------------------------------------
+
+    private fun clearP2pState() {
+        p2pClient?.close()
+        p2pClient = null
+        workflows = emptyList()
+        selectedWorkflow = null
+        binding.p2pWorkflowDropdown.setAdapter(null)
+        binding.p2pWorkflowDropdown.setText("", false)
+        binding.p2pWorkflowLayout.error = null
+        binding.p2pStatusText.text = getString(R.string.sync_p2p_status_disconnected)
+        binding.p2pConnectProgress.isVisible = false
+        binding.p2pProgress.isVisible = false
+        binding.p2pProgressText.isVisible = false
+        binding.p2pResultText.text = ""
+        binding.p2pResultText.isVisible = false
+    }
+
+    /** 连接 P2P 并（可选）拉取工作流；已有连接直接复用。 */
+    private fun refreshP2p(loadWorkflows: Boolean, announce: Boolean = false) {
+        if (!manager.isPaired()) {
+            binding.p2pStatusText.text = getString(R.string.sync_p2p_status_disconnected)
+            return
+        }
+        if (p2pConnecting || p2pProcessing) return
+        val existing = p2pClient
+        if (existing != null && existing.connected) {
+            binding.p2pStatusText.text = getString(
+                R.string.sync_p2p_status_connected,
+                existing.peerName.ifBlank { "PC" }
+            )
+            if (loadWorkflows) loadWorkflows(existing, announce)
+            return
+        }
+        if (manager.p2pKey().isNullOrBlank()) {
+            binding.p2pStatusText.text = getString(R.string.sync_p2p_status_no_key)
+            return
+        }
+        p2pConnecting = true
+        binding.p2pStatusText.text = getString(R.string.sync_p2p_status_connecting)
+        updateActions()
+        lifecycleScope.launch {
+            var client: SecureP2pClient? = null
+            try {
+                client = obtainP2pClient()
+                binding.p2pStatusText.text = getString(
+                    R.string.sync_p2p_status_connected,
+                    client.peerName.ifBlank { "PC" }
+                )
+                if (loadWorkflows) {
+                    val list = client.listWorkflows()
+                    populateWorkflows(list)
+                    if (announce) {
+                        snackbar(getString(R.string.sync_p2p_workflow_refreshed, list.size))
+                    }
+                }
+            } catch (e: CancellationException) {
+                client?.close()
+                if (p2pClient === client) p2pClient = null
+                throw e
+            } catch (e: SyncException) {
+                client?.close()
+                if (p2pClient === client) p2pClient = null
+                binding.p2pStatusText.text = getString(
+                    R.string.sync_p2p_status_failed,
+                    e.message ?: "网络错误"
+                )
+            } catch (e: Exception) {
+                client?.close()
+                if (p2pClient === client) p2pClient = null
+                binding.p2pStatusText.text = getString(
+                    R.string.sync_p2p_status_failed,
+                    e.message ?: "未知错误"
+                )
+            } finally {
+                p2pConnecting = false
+                updateActions()
+            }
+        }
+    }
+
+    private fun loadWorkflows(client: SecureP2pClient, announce: Boolean) {
+        if (p2pConnecting || p2pProcessing) return
+        p2pConnecting = true
+        updateActions()
+        lifecycleScope.launch {
+            try {
+                val list = client.listWorkflows()
+                populateWorkflows(list)
+                if (announce) {
+                    snackbar(getString(R.string.sync_p2p_workflow_refreshed, list.size))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                client.close()
+                if (p2pClient === client) p2pClient = null
+                binding.p2pStatusText.text = getString(
+                    R.string.sync_p2p_status_failed,
+                    e.message ?: "网络错误"
+                )
+            } finally {
+                p2pConnecting = false
+                updateActions()
+            }
+        }
+    }
+
+    private suspend fun obtainP2pClient(): SecureP2pClient {
+        val existing = p2pClient
+        if (existing != null && existing.connected) return existing
+        existing?.close()
+        p2pClient = null
+        val key = manager.p2pKey()
+            ?: throw P2pConnectionException(getString(R.string.sync_p2p_status_no_key))
+        val client = SecureP2pClient(this, key, manager.deviceName())
+        try {
+            val relay = manager.relayInfo()
+            if (relay != null) {
+                client.connectRelay(relay)
+            } else {
+                val savedIp = store.ip
+                if (savedIp.isNullOrBlank()) {
+                    throw P2pConnectionException(getString(R.string.sync_p2p_need_pair))
+                }
+                try {
+                    client.connectDirect(savedIp, manager.p2pPort())
+                } catch (e: P2pConnectionException) {
+                    // DHCP 变化：重新发现同一台电脑并更新地址后重试一次。
+                    val discovered = try {
+                        manager.discoverComputers()
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (other: Exception) {
+                        emptyList()
+                    }
+                    val savedName = store.computerName
+                    val candidate = discovered.firstOrNull {
+                        !savedName.isNullOrBlank() && it.name.equals(savedName, ignoreCase = true)
+                    } ?: discovered.firstOrNull()
+                        ?: throw e
+                    store.updateEndpoint(candidate.ip, candidate.port, candidate.name)
+                    client.connectDirect(candidate.ip, manager.p2pPort())
+                }
+            }
+        } catch (e: CancellationException) {
+            client.close()
+            throw e
+        } catch (e: Exception) {
+            client.close()
+            throw e
+        }
+        p2pClient = client
+        return client
+    }
+
+    private fun populateWorkflows(list: List<WorkflowInfo>) {
+        workflows = list
+        val adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_list_item_1,
+            list.map { it.displayName }
+        )
+        binding.p2pWorkflowDropdown.setAdapter(adapter)
+        if (list.isEmpty()) {
+            selectedWorkflow = null
+            binding.p2pWorkflowDropdown.setText("", false)
+            binding.p2pWorkflowLayout.error = getString(R.string.sync_p2p_workflow_empty)
+        } else {
+            binding.p2pWorkflowLayout.error = null
+            val keep = selectedWorkflow?.let { selected ->
+                list.firstOrNull { it.id == selected.id }
+            } ?: list.first()
+            selectedWorkflow = keep
+            binding.p2pWorkflowDropdown.setText(keep.displayName, false)
+        }
+        updateActions()
+    }
+
+    private fun launchProcessPicker() {
+        if (!manager.isPaired()) {
+            snackbar(getString(R.string.sync_p2p_need_pair))
+            return
+        }
+        if (p2pProcessing || p2pConnecting || syncing) {
+            snackbar(getString(R.string.sync_p2p_busy))
+            return
+        }
+        if (selectedWorkflow == null) {
+            snackbar(getString(R.string.sync_p2p_need_workflow))
+            refreshP2p(loadWorkflows = true)
+            return
+        }
+        try {
+            pickProcessPhotosLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        } catch (e: Exception) {
+            snackbar(getString(R.string.sync_generic_error, e.message ?: "无法打开照片选择器"))
+        }
+    }
+
+    private fun onProcessPhotosPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val workflow = selectedWorkflow
+        if (workflow == null) {
+            snackbar(getString(R.string.sync_p2p_need_workflow))
+            return
+        }
+        val unique = uris.distinct()
+        if (unique.size > SyncProtocol.P2P_MAX_BATCH_PHOTOS) {
+            snackbar(getString(R.string.sync_pick_limit))
+        }
+        val items = unique.take(SyncProtocol.P2P_MAX_BATCH_PHOTOS).map { P2pItem(uri = it) }
+        startP2pProcessing(items, workflow)
+    }
+
+    private fun startBatchProcessing() {
+        if (!manager.isPaired()) {
+            snackbar(getString(R.string.sync_p2p_need_pair))
+            return
+        }
+        if (p2pProcessing || p2pConnecting || syncing) {
+            snackbar(getString(R.string.sync_p2p_busy))
+            return
+        }
+        if (selectedWorkflow == null) {
+            snackbar(getString(R.string.sync_p2p_need_workflow))
+            refreshP2p(loadWorkflows = true)
+            return
+        }
+        val workflow = selectedWorkflow ?: return
+        lifecycleScope.launch {
+            val candidates = try {
+                manager.queryProcessCandidates(SyncProtocol.P2P_MAX_BATCH_PHOTOS)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                snackbar(getString(R.string.sync_generic_error, e.message ?: "查询失败"))
+                return@launch
+            }
+            if (candidates.isEmpty()) {
+                snackbar(getString(R.string.sync_p2p_batch_none))
+                return@launch
+            }
+            val message = buildString {
+                append(
+                    getString(
+                        R.string.sync_p2p_batch_count,
+                        candidates.size,
+                        workflow.displayName
+                    )
+                )
+                if (candidates.size >= SyncProtocol.P2P_MAX_BATCH_PHOTOS) {
+                    append('\n')
+                    append(
+                        getString(
+                            R.string.sync_p2p_batch_limit,
+                            SyncProtocol.P2P_MAX_BATCH_PHOTOS
+                        )
+                    )
+                }
+            }
+            MaterialAlertDialogBuilder(this@SyncActivity)
+                .setTitle(R.string.sync_p2p_batch_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.sync_p2p_batch_confirm) { _, _ ->
+                    val items = candidates.take(SyncProtocol.P2P_MAX_BATCH_PHOTOS).map {
+                        P2pItem(uri = it.uri, candidate = it, displayName = it.displayName)
+                    }
+                    startP2pProcessing(items, workflow)
+                }
+                .setNegativeButton(R.string.action_cancel, null)
+                .show()
+        }
+    }
+
+    private fun startP2pProcessing(items: List<P2pItem>, workflow: WorkflowInfo) {
+        if (items.isEmpty()) return
+        if (p2pProcessing || p2pConnecting || syncing) {
+            snackbar(getString(R.string.sync_p2p_busy))
+            return
+        }
+        if (!manager.isPaired()) {
+            snackbar(getString(R.string.sync_p2p_need_pair))
+            return
+        }
+        p2pProcessing = true
+        binding.p2pResultText.isVisible = false
+        binding.p2pProgress.max = 100
+        binding.p2pProgress.progress = 0
+        binding.p2pProgress.isVisible = true
+        binding.p2pProgressText.isVisible = true
+        binding.p2pProgressText.text = getString(R.string.sync_progress_preparing)
+        updateActions()
+
+        p2pJob = lifecycleScope.launch {
+            var saved = 0
+            var connectionFailure: String? = null
+            var cancelled = false
+            val failures = ArrayList<P2pFailure>()
+            try {
+                for ((index, item) in items.withIndex()) {
+                    val name = item.displayName ?: try {
+                        manager.displayNameFor(item.uri)
+                    } catch (e: Exception) {
+                        item.uri.lastPathSegment ?: "photo"
+                    }
+                    renderP2pProgress(
+                        current = index + 1,
+                        total = items.size,
+                        fileName = name,
+                        stage = P2pStage.CONNECTING,
+                        fraction = 0f
+                    )
+                    val client = try {
+                        obtainP2pClient()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: SyncException) {
+                        connectionFailure = e.message ?: "无法连接电脑"
+                        binding.p2pStatusText.text = getString(
+                            R.string.sync_p2p_status_failed,
+                            connectionFailure
+                        )
+                        break
+                    }
+                    binding.p2pStatusText.text = getString(
+                        R.string.sync_p2p_status_connected,
+                        client.peerName.ifBlank { "PC" }
+                    )
+                    try {
+                        client.processPhoto(
+                            uri = item.uri,
+                            fileName = name,
+                            workflowId = workflow.id
+                        ) { stage, fraction ->
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed && p2pProcessing) {
+                                    renderP2pProgress(
+                                        current = index + 1,
+                                        total = items.size,
+                                        fileName = name,
+                                        stage = stage,
+                                        fraction = fraction
+                                    )
+                                }
+                            }
+                        }
+                        saved++
+                        manager.recordProcessedJob(client.lastJob)
+                        item.candidate?.let {
+                            manager.markPhotoProcessed(client.lastJob, it)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: P2pRemoteException) {
+                        failures.add(P2pFailure(name, e.message ?: "电脑处理失败"))
+                        val fatal = e.code == "auth_failed" || e.code == "bad_frame" ||
+                            e.code == "bad_key"
+                        if (fatal) {
+                            client.close()
+                            if (p2pClient === client) p2pClient = null
+                        }
+                    } catch (e: SyncException) {
+                        failures.add(P2pFailure(name, e.message ?: "处理失败"))
+                        if (!client.connected) {
+                            client.close()
+                            if (p2pClient === client) p2pClient = null
+                        }
+                    } catch (e: Exception) {
+                        failures.add(P2pFailure(name, e.message ?: "处理失败"))
+                    }
+                }
+            } catch (e: CancellationException) {
+                cancelled = true
+                throw e
+            } catch (e: SyncException) {
+                connectionFailure = e.message ?: "无法连接电脑"
+            } catch (e: Exception) {
+                connectionFailure = e.message ?: "未知错误"
+            } finally {
+                p2pProcessing = false
+                p2pJob = null
+                if (cancelled) {
+                    // 取消时 socket 已关闭，旧会话不可复用。
+                    p2pClient?.close()
+                    p2pClient = null
+                }
+                if (!isFinishing && !isDestroyed) {
+                    binding.p2pProgress.isVisible = false
+                    binding.p2pProgressText.isVisible = false
+                    if (cancelled) {
+                        binding.p2pStatusText.text =
+                            getString(R.string.sync_p2p_status_disconnected)
+                        val message = if (saved > 0) {
+                            getString(R.string.sync_p2p_cancelled_saved, saved)
+                        } else {
+                            getString(R.string.sync_p2p_cancelled)
+                        }
+                        binding.p2pResultText.text = message
+                        binding.p2pResultText.isVisible = true
+                        snackbar(getString(R.string.sync_p2p_cancelled))
+                    } else {
+                        finishP2pRun(saved, failures, connectionFailure)
+                    }
+                    updateActions()
+                }
+            }
+        }
+    }
+
+    private fun renderP2pProgress(
+        current: Int,
+        total: Int,
+        fileName: String,
+        stage: P2pStage,
+        fraction: Float
+    ) {
+        if (!p2pProcessing) return
+        binding.p2pProgress.isVisible = true
+        binding.p2pProgressText.isVisible = true
+        val percent = (fraction.coerceIn(0f, 1f) * 100f).toInt()
+        binding.p2pProgress.progress = percent
+        binding.p2pProgressText.text = getString(
+            R.string.sync_p2p_progress,
+            current,
+            total,
+            fileName,
+            stageLabel(stage),
+            percent
+        )
+    }
+
+    private fun stageLabel(stage: P2pStage): String = getString(
+        when (stage) {
+            P2pStage.CONNECTING -> R.string.sync_p2p_stage_connecting
+            P2pStage.UPLOADING -> R.string.sync_p2p_stage_uploading
+            P2pStage.PROCESSING -> R.string.sync_p2p_stage_processing
+            P2pStage.DOWNLOADING -> R.string.sync_p2p_stage_downloading
+            P2pStage.SAVING -> R.string.sync_p2p_stage_saving
+            P2pStage.DONE -> R.string.sync_p2p_stage_done
+        }
+    )
+
+    private fun finishP2pRun(
+        saved: Int,
+        failures: List<P2pFailure>,
+        connectionFailure: String?
+    ) {
+        val message = when {
+            connectionFailure != null && saved == 0 && failures.isEmpty() ->
+                getString(R.string.sync_p2p_result_failed, connectionFailure)
+            failures.isEmpty() && saved > 0 ->
+                getString(R.string.sync_p2p_result_saved, saved)
+            else -> buildString {
+                append(getString(R.string.sync_p2p_result_partial, saved, failures.size))
+                if (connectionFailure != null) {
+                    append('\n')
+                    append(getString(R.string.sync_p2p_result_failed, connectionFailure))
+                }
+            }
+        }
+        binding.p2pResultText.text = message
+        binding.p2pResultText.isVisible = true
+        val snackbar = Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG)
+        if (failures.isNotEmpty()) {
+            snackbar.setAction(R.string.sync_p2p_failures_detail) {
+                showP2pFailures(failures)
+            }
+        }
+        snackbar.show()
+    }
+
+    private fun showP2pFailures(failures: List<P2pFailure>) {
+        val text = failures.take(MAX_FAILURE_LINES).joinToString("\n") { failure ->
+            "${failure.fileName}：${failure.reason}"
+        } + if (failures.size > MAX_FAILURE_LINES) {
+            "\n…共 ${failures.size} 张失败"
+        } else {
+            ""
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.sync_p2p_failures_detail)
+            .setMessage(text)
+            .setPositiveButton(R.string.action_confirm, null)
+            .show()
+    }
+
+    private fun cancelP2pProcessing() {
+        if (!p2pProcessing) return
+        p2pJob?.cancel()
+    }
+
+    /** 保存/清除远程中继配置；变更后关闭旧连接并重新连接。 */
+    private fun saveRelaySettings() {
+        binding.relayHostLayout.error = null
+        binding.relayPortLayout.error = null
+        binding.relayRoomLayout.error = null
+        val host = binding.relayHostInput.text?.toString()?.trim().orEmpty()
+        val room = binding.relayRoomInput.text?.toString()?.trim()
+            ?.lowercase(Locale.US).orEmpty()
+        val port = binding.relayPortInput.text?.toString()?.trim()?.toIntOrNull()
+            ?: SyncProtocol.RELAY_PORT
+
+        if (host.isEmpty() && room.isEmpty()) {
+            manager.saveRelaySettings(null, port, null)
+            snackbar(getString(R.string.sync_p2p_relay_cleared))
+            resetP2pAfterRelayChange()
+            return
+        }
+        if (!SyncProtocol.isValidRelayHost(host)) {
+            binding.relayHostLayout.error = getString(R.string.sync_p2p_relay_invalid)
+            return
+        }
+        if (!SyncProtocol.isValidPort(port)) {
+            binding.relayPortLayout.error = getString(R.string.sync_p2p_relay_invalid)
+            return
+        }
+        if (!SyncProtocol.isValidRelayRoom(room)) {
+            binding.relayRoomLayout.error = getString(R.string.sync_p2p_relay_invalid)
+            return
+        }
+        manager.saveRelaySettings(host, port, room)
+        snackbar(getString(R.string.sync_p2p_relay_saved))
+        resetP2pAfterRelayChange()
+    }
+
+    private fun resetP2pAfterRelayChange() {
+        p2pClient?.close()
+        p2pClient = null
+        if (manager.isPaired() && !p2pProcessing) {
+            refreshP2p(loadWorkflows = true)
+        }
+    }
+
+    private data class P2pItem(
+        val uri: Uri,
+        val candidate: PhotoSyncManager.ProcessCandidate? = null,
+        val displayName: String? = null
+    )
+
+    // ---------------------------------------------------------------------
     // 解除配对
     // ---------------------------------------------------------------------
 
@@ -596,6 +1298,11 @@ class SyncActivity : AppCompatActivity() {
             .setTitle(R.string.sync_unpair_title)
             .setMessage(R.string.sync_unpair_message)
             .setPositiveButton(R.string.sync_unpair_confirm) { _, _ ->
+                p2pJob?.cancel()
+                p2pJob = null
+                p2pProcessing = false
+                p2pClient?.close()
+                p2pClient = null
                 manager.unpair()
                 endpoints = emptyList()
                 selectedEndpoint = null
@@ -621,5 +1328,6 @@ class SyncActivity : AppCompatActivity() {
     private companion object {
         const val MAX_SYNC_PHOTOS = 50
         const val MAX_FAILURE_LINES = 20
+        const val RELAY_ROOM_LENGTH = 8
     }
 }

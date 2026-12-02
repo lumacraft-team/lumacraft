@@ -1,5 +1,7 @@
 package com.lumacraft.shared.organize
 
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -7,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.Base64
 
 class FacePersonStoreTest {
 
@@ -360,6 +363,234 @@ class FacePersonStoreTest {
         val reopened = FacePersonStore(file).snapshot()
         assertEquals(setOf(1L, 2L, 3L), reopened.analyzedMediaIds)
         assertEquals(3_000L, reopened.watermark.modifiedAfterMs)
+    }
+
+    @Test
+    fun `自动合并高置信重复人物并保留名称手动归属外部照片与移出集合`() {
+        val file = newFile()
+        // 模拟旧版本阈值或历史扫描遗留的两组同一人（特征距离在高置信范围内）。
+        val nearA = feature(hash = 0x2222L, fill = 40)
+        val nearB = feature(hash = 0x2222L, fill = 76)
+        val externalA = "content://com.example.provider/photo/merge-a.jpg"
+        val externalB = "content://com.example.provider/photo/merge-b.jpg"
+        writeLegacyStore(
+            file,
+            listOf(
+                LegacyPerson(
+                    id = 1L,
+                    name = "妈妈",
+                    mediaIds = listOf(1L, 2L),
+                    manualIds = listOf(2L),
+                    externalUris = listOf(externalA),
+                    feature = nearA
+                ),
+                LegacyPerson(
+                    id = 2L,
+                    mediaIds = listOf(3L),
+                    manualIds = listOf(3L),
+                    externalUris = listOf(externalB),
+                    feature = nearB
+                )
+            ),
+            detached = setOf(99L)
+        )
+        val store = FacePersonStore(file)
+        val result = store.mergeScan(
+            observations = emptyList(),
+            fullScan = false,
+            existingMediaIds = setOf(1L, 2L, 3L, 99L),
+            scanTimeMs = 9_000L
+        )
+
+        assertEquals(1, result.mergedPersons)
+        val snapshot = result.snapshot
+        assertEquals(1, snapshot.persons.size)
+        val merged = snapshot.persons.first()
+        assertEquals(1L, merged.id)
+        // 自定义名称优先保留，且较小 id 作为稳定人物 id。
+        assertEquals("妈妈", merged.name)
+        assertEquals(listOf(1L, 2L, 3L), merged.mediaIds)
+        assertEquals(setOf(2L, 3L), merged.manualMediaIds)
+        assertEquals(listOf(externalA, externalB), merged.externalMediaUris)
+        // 代表特征合并（距离大于重复代表阈值），便于后续继续匹配同一人。
+        assertEquals(2, merged.representatives.size)
+        // 用户移出/禁自动分组集合不受合并影响。
+        assertEquals(setOf(99L), snapshot.detachedMediaIds)
+
+        val reopened = FacePersonStore(file).snapshot()
+        assertEquals(1, reopened.persons.size)
+        assertEquals("妈妈", reopened.persons.first().name)
+        assertEquals(listOf(1L, 2L, 3L), reopened.persons.first().mediaIds)
+    }
+
+    @Test
+    fun `手动排除冲突时不会自动合并重复人物组`() {
+        val file = newFile()
+        val nearA = feature(hash = 0x3333L, fill = 50)
+        val nearB = feature(hash = 0x3333L, fill = 58)
+        writeLegacyStore(
+            file,
+            listOf(
+                LegacyPerson(
+                    id = 1L,
+                    mediaIds = listOf(1L),
+                    excludedIds = listOf(2L),
+                    feature = nearA
+                ),
+                LegacyPerson(
+                    id = 2L,
+                    mediaIds = listOf(2L),
+                    feature = nearB
+                )
+            )
+        )
+        val store = FacePersonStore(file)
+        val result = store.mergeScan(
+            observations = emptyList(),
+            fullScan = false,
+            existingMediaIds = setOf(1L, 2L),
+            scanTimeMs = 9_000L
+        )
+
+        assertEquals(0, result.mergedPersons)
+        assertEquals(2, result.snapshot.persons.size)
+        assertTrue(result.snapshot.persons.first { it.id == 1L }.excludedMediaIds.contains(2L))
+    }
+
+    @Test
+    fun `两个不同自定义名称的人物不会被自动合并`() {
+        val file = newFile()
+        writeLegacyStore(
+            file,
+            listOf(
+                LegacyPerson(
+                    id = 1L,
+                    name = "妈妈",
+                    mediaIds = listOf(1L),
+                    feature = feature(hash = 0x4444L, fill = 60)
+                ),
+                LegacyPerson(
+                    id = 2L,
+                    name = "爸爸",
+                    mediaIds = listOf(2L),
+                    feature = feature(hash = 0x4444L, fill = 66)
+                )
+            )
+        )
+        val store = FacePersonStore(file)
+        val result = store.mergeScan(
+            observations = emptyList(),
+            fullScan = false,
+            existingMediaIds = setOf(1L, 2L),
+            scanTimeMs = 9_000L
+        )
+
+        assertEquals(0, result.mergedPersons)
+        assertEquals(
+            setOf("妈妈", "爸爸"),
+            result.snapshot.persons.map { it.name }.toSet()
+        )
+    }
+
+    @Test
+    fun `低置信相似度不会自动合并不同人物`() {
+        val file = newFile()
+        writeLegacyStore(
+            file,
+            listOf(
+                LegacyPerson(
+                    id = 1L,
+                    mediaIds = listOf(1L),
+                    feature = feature(hash = 0x5555L, fill = 30)
+                ),
+                LegacyPerson(
+                    id = 2L,
+                    mediaIds = listOf(2L),
+                    feature = feature(hash = 0x5555L, fill = 140)
+                )
+            )
+        )
+        val store = FacePersonStore(file)
+        val result = store.mergeScan(
+            observations = emptyList(),
+            fullScan = false,
+            existingMediaIds = setOf(1L, 2L),
+            scanTimeMs = 9_000L
+        )
+
+        assertEquals(0, result.mergedPersons)
+        assertEquals(2, result.snapshot.persons.size)
+    }
+
+    private data class LegacyPerson(
+        val id: Long,
+        val mediaIds: List<Long>,
+        val name: String = "人物 $id",
+        val manualIds: List<Long> = emptyList(),
+        val excludedIds: List<Long> = emptyList(),
+        val externalUris: List<String> = emptyList(),
+        val feature: FaceFeature
+    )
+
+    /** 直接写入 v3 人物库 JSON，模拟旧版本阈值产生的重复人物组。 */
+    private fun writeLegacyStore(
+        file: File,
+        persons: List<LegacyPerson>,
+        detached: Set<Long> = emptySet()
+    ) {
+        fun jsonArrayOfLongs(values: Collection<Long>): JSONArray = JSONArray().apply {
+            values.forEach { put(it) }
+        }
+        fun jsonArrayOfStrings(values: Collection<String>): JSONArray = JSONArray().apply {
+            values.forEach { put(it) }
+        }
+        val personArray = JSONArray()
+        val allMediaIds = LinkedHashSet<Long>()
+        for (person in persons) {
+            allMediaIds.addAll(person.mediaIds)
+            personArray.put(
+                JSONObject().apply {
+                    put("id", person.id)
+                    put("name", person.name)
+                    put("mediaIds", jsonArrayOfLongs(person.mediaIds))
+                    put("manualMediaIds", jsonArrayOfLongs(person.manualIds))
+                    put("excludedMediaIds", jsonArrayOfLongs(person.excludedIds))
+                    put("externalUris", jsonArrayOfStrings(person.externalUris))
+                    put("representatives", JSONArray().apply {
+                        put(
+                            JSONObject().apply {
+                                put("hash", person.feature.hash)
+                                put(
+                                    "embedding",
+                                    Base64.getEncoder()
+                                        .encodeToString(person.feature.embedding)
+                                )
+                                put("quality", person.feature.quality.toDouble())
+                                put("sizePx", person.feature.sizePx)
+                            }
+                        )
+                    })
+                }
+            )
+        }
+        val json = JSONObject().apply {
+            put("version", FacePersonStore.VERSION)
+            put("nextPersonId", (persons.maxOfOrNull { it.id } ?: 0L) + 1L)
+            put("fullScanCompleted", true)
+            put(
+                "watermark",
+                JSONObject().apply {
+                    put("addedAfterMs", 1_000L)
+                    put("modifiedAfterMs", 0L)
+                    put("maxMediaId", 100L)
+                    put("completedAtMs", 2_000L)
+                }
+            )
+            put("analyzedMediaIds", jsonArrayOfLongs(allMediaIds))
+            put("detachedMediaIds", jsonArrayOfLongs(detached))
+            put("persons", personArray)
+        }
+        file.writeText(json.toString(), Charsets.UTF_8)
     }
 
     @Test

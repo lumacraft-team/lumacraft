@@ -23,7 +23,7 @@ public sealed class UpscaleNode : IWorkflowNode
         ArgumentNullException.ThrowIfNull(request);
 
         request.Parameters.EnsureNoUnknown(
-            "model", "scale", "tileSize", "tileOverlap", "preferCuda", "maxOutputPixels");
+            "model", "scale", "strength", "tileSize", "tileOverlap", "preferCuda", "maxOutputPixels");
 
         SKBitmap input = request.Input
             ?? throw new NodeExecutionException("upscale 节点需要上游图像输入，请从 load 或 resize 开始。");
@@ -35,6 +35,7 @@ public sealed class UpscaleNode : IWorkflowNode
         }
 
         int requestedScale = request.Parameters.GetInt("scale", 4, 1, 8);
+        double strength = request.Parameters.GetDouble("strength", 1, 0, 1);
         OnnxRunnerOptions baseOptions = request.Services.InferenceOptions ?? new OnnxRunnerOptions();
         int tileSize = request.Parameters.GetInt("tileSize", baseOptions.TileSize, 32, 4096);
         int tileOverlap = request.Parameters.GetInt("tileOverlap", baseOptions.TileOverlap, 0, 1024);
@@ -106,7 +107,7 @@ public sealed class UpscaleNode : IWorkflowNode
                     SKBitmap result = nativeOutput;
                     nativeOutput = null;
                     request.ReportProgress(1);
-                    return result;
+                    return ApplyStrength(input, result, strength, maxOutputPixels, cancellationToken);
                 }
 
                 long targetWidth = (long)input.Width * requestedScale;
@@ -125,7 +126,7 @@ public sealed class UpscaleNode : IWorkflowNode
 
                 request.ReportProgress(1);
                 request.LogInfo($"已降采样到 {targetWidth}×{targetHeight}（{requestedScale}x）。");
-                return downscaled;
+                return ApplyStrength(input, downscaled, strength, maxOutputPixels, cancellationToken);
             }
             finally
             {
@@ -144,6 +145,65 @@ public sealed class UpscaleNode : IWorkflowNode
         {
             throw new NodeExecutionException(ex.Message, ex);
         }
+    }
+
+    /// <summary>
+    /// 按强度把超分结果与“高质量缩放到同尺寸的原图”混合。
+    /// strength=0 返回输入（超分关闭）；strength=1 返回原超分结果。
+    /// </summary>
+    private static SKBitmap ApplyStrength(
+        SKBitmap input,
+        SKBitmap result,
+        double strength,
+        int maxOutputPixels,
+        CancellationToken cancellationToken)
+    {
+        if (strength >= 1)
+        {
+            return result;
+        }
+
+        if (ReferenceEquals(result, input))
+        {
+            return result;
+        }
+
+        if (strength <= 0)
+        {
+            result.Dispose();
+            return input;
+        }
+
+        using SKBitmap baseline = SkiaImageCodec.Resize(
+            input,
+            result.Width,
+            result.Height,
+            maxOutputPixels,
+            cancellationToken);
+        byte[] source = SkiaImageCodec.ToRgbaBytes(baseline);
+        byte[] target = SkiaImageCodec.ToRgbaBytes(result);
+        float blend = (float)Math.Clamp(strength, 0, 1);
+        var options = new ParallelOptions { CancellationToken = cancellationToken };
+        Parallel.For(0, result.Height, options, y =>
+        {
+            int row = y * result.Width * 4;
+            for (int x = 0; x < result.Width; x++)
+            {
+                int offset = row + x * 4;
+                for (int channel = 0; channel < 3; channel++)
+                {
+                    int index = offset + channel;
+                    target[index] = (byte)Math.Clamp(
+                        MathF.Round(source[index] + (target[index] - source[index]) * blend),
+                        0,
+                        255);
+                }
+            }
+        });
+
+        SKBitmap blended = SkiaImageCodec.FromRgbaBytes(target, result.Width, result.Height);
+        result.Dispose();
+        return blended;
     }
 
     private static string ResolveModelPath(NodeExecutionRequest request, string modelId)

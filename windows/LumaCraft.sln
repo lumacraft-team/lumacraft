@@ -9,6 +9,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LumaCraft.Tests", "LumaCraf
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LumaCraft.Studio", "LumaCraft.Studio\LumaCraft.Studio.csproj", "{17674E2B-DEEA-403A-9387-29DD0811DE2B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LumaCraft.Relay", "LumaCraft.Relay\LumaCraft.Relay.csproj", "{BACA89FC-A399-42A6-BFB3-71F418E95FDB}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -55,6 +57,18 @@ Global
 		{17674E2B-DEEA-403A-9387-29DD0811DE2B}.Release|x64.Build.0 = Release|x64
 		{17674E2B-DEEA-403A-9387-29DD0811DE2B}.Release|x86.ActiveCfg = Release|Any CPU
 		{17674E2B-DEEA-403A-9387-29DD0811DE2B}.Release|x86.Build.0 = Release|Any CPU
+		{BACA89FC-A399-42A6-BFB3-71F418E95FDB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BACA89FC-A399-42A6-BFB3-71F418E95FDB}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BACA89FC-A399-42A6-BFB3-71F418E95FDB}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{BACA89FC-A399-42A6-BFB3-71F418E95FDB}.Debug|x64.Build.0 = Debug|Any CPU
+		{BACA89FC-A399-42A6-BFB3-71F418E95FDB}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{BACA89FC-A399-42A6-BFB3-71F418E95FDB}.Debug|x86.Build.0 = Debug|Any CPU
+		{BACA89FC-A399-42A6-BFB3-71F418E95FDB}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BACA89FC-A399-42A6-BFB3-71F418E95FDB}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BACA89FC-A399-42A6-BFB3-71F418E95FDB}.Release|x64.ActiveCfg = Release|Any CPU
+		{BACA89FC-A399-42A6-BFB3-71F418E95FDB}.Release|x64.Build.0 = Release|Any CPU
+		{BACA89FC-A399-42A6-BFB3-71F418E95FDB}.Release|x86.ActiveCfg = Release|Any CPU
+		{BACA89FC-A399-42A6-BFB3-71F418E95FDB}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

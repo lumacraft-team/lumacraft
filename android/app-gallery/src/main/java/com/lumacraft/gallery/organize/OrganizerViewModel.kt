@@ -31,6 +31,8 @@ data class OrganizerUiState(
     val itemMap: Map<Long, MediaItem> = emptyMap(),
     /** 持久人物小类（稳定 personId + 可重命名）。 */
     val people: List<FacePerson> = emptyList(),
+    /** 是否已完成过一次完整深度扫描；完成后深度按钮自动变为「深度续扫」。 */
+    val deepScanBaseline: Boolean = false,
     val loading: Boolean = true,
     val scanning: Boolean = false,
     val progress: OrganizerProgress? = null,
@@ -71,8 +73,12 @@ class OrganizerViewModel(application: Application) : AndroidViewModel(applicatio
                 it.copy(loading = true, error = null, cancelled = false, scanNotice = null)
             }
             try {
-                val (cached, people) = withContext(Dispatchers.IO) {
-                    organizer.loadCached() to organizer.loadPeople()
+                val (cached, people, baseline) = withContext(Dispatchers.IO) {
+                    Triple(
+                        organizer.loadCached(),
+                        organizer.loadPeople(),
+                        organizer.hasDeepScanBaseline()
+                    )
                 }
                 val map = mapItems(cached, people)
                 _state.update {
@@ -80,6 +86,7 @@ class OrganizerViewModel(application: Application) : AndroidViewModel(applicatio
                         loading = false,
                         result = cached,
                         people = people,
+                        deepScanBaseline = baseline,
                         itemMap = map,
                         selectedCleanupIds = it.selectedCleanupIds.intersect(map.keys)
                     )
@@ -130,6 +137,7 @@ class OrganizerViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
                 val people = withContext(Dispatchers.IO) { organizer.loadPeople() }
+                val baseline = withContext(Dispatchers.IO) { organizer.hasDeepScanBaseline() }
                 val map = mapItems(result, people)
                 _state.update {
                     it.copy(
@@ -137,6 +145,7 @@ class OrganizerViewModel(application: Application) : AndroidViewModel(applicatio
                         progress = null,
                         result = result,
                         people = people,
+                        deepScanBaseline = baseline,
                         itemMap = map,
                         selectedCleanupIds = emptySet()
                     )

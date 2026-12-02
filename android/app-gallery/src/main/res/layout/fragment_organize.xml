@@ -91,7 +91,7 @@
                         android:id="@+id/scanButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="@string/organize_scan_incremental" />
+                        android:text="@string/organize_scan_deep" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/cancelScanButton"
@@ -103,16 +103,6 @@
                         android:textColor="@color/danger"
                         android:visibility="gone" />
                 </LinearLayout>
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/fullScanButton"
-                    style="@style/Widget.Material3.Button.TextButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:minHeight="36dp"
-                    android:text="@string/organize_scan_full"
-                    android:textColor="@color/accent_purple"
-                    android:textSize="12sp" />
             </LinearLayout>
 
             <TextView
@@ -139,6 +129,26 @@
             android:clipToPadding="false"
             android:paddingHorizontal="12dp"
             android:paddingBottom="96dp" />
+
+        <!-- 滚动时吸顶的当前分区标题；不拦截触摸，顶部时隐藏。 -->
+        <TextView
+            android:id="@+id/stickyHeader"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top"
+            android:background="@color/surface"
+            android:clickable="false"
+            android:elevation="4dp"
+            android:focusable="false"
+            android:importantForAccessibility="no"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="9dp"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <LinearLayout
             android:id="@+id/emptyView"

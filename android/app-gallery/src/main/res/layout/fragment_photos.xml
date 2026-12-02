@@ -169,6 +169,26 @@
                 android:scrollbars="vertical" />
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
+        <!-- 滚动时吸顶的当前日期标题；不拦截触摸，顶部时隐藏。 -->
+        <TextView
+            android:id="@+id/stickyHeader"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top"
+            android:background="@color/surface"
+            android:clickable="false"
+            android:elevation="4dp"
+            android:focusable="false"
+            android:importantForAccessibility="no"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="9dp"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <LinearLayout
             android:id="@+id/emptyView"
             android:layout_width="match_parent"

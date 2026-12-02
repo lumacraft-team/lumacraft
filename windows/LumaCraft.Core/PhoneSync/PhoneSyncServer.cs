@@ -26,6 +26,15 @@ public sealed class PhoneSyncServerOptions
 
     /// <summary>是否启动 UDP 发现（关闭后仍可手动输入 IP 连接）。</summary>
     public bool EnableDiscovery { get; init; } = true;
+
+    /// <summary>是否启动 P2P v2 监听（默认开启；端口冲突只记录诊断，不影响 HTTP）。</summary>
+    public bool EnableP2P { get; init; } = true;
+
+    /// <summary>P2P 端口；默认 47823。测试可设为 0 由系统分配。</summary>
+    public int P2PPort { get; init; } = P2PProtocol.DefaultPort;
+
+    /// <summary>P2P 监听地址；null 表示跟随 <see cref="BindAddress"/>。</summary>
+    public IPAddress? P2PBindAddress { get; init; }
 }
 
 /// <summary>供 UI 绑定的已配对设备信息（token 仅用于“取消配对”操作，不在界面展示）。</summary>
@@ -49,7 +58,24 @@ public sealed record PhoneSyncSnapshot(
     DateTimeOffset? LastConnection,
     IReadOnlyList<PhoneSyncDeviceInfo> Devices,
     string? Error,
-    string? DiscoveryError);
+    string? DiscoveryError,
+    PhoneSyncP2PInfo P2P);
+
+/// <summary>P2P v2 / BLE / 中继的状态快照（密钥不包含在内）。</summary>
+public sealed record PhoneSyncP2PInfo(
+    int Port,
+    bool Listening,
+    string? Error,
+    string BleTicket,
+    DateTimeOffset BleTicketExpiresAt,
+    string BleStatus,
+    string? BleError,
+    bool RelayEnabled,
+    string RelayHost,
+    int RelayPort,
+    string RelayRoom,
+    bool RelayActive,
+    string? RelayError);
 
 /// <summary>成功接收一个文件后的回执（文件名、字节数、目录、时间）。</summary>
 public sealed record PhoneSyncUploadReceipt(
@@ -67,7 +93,7 @@ public sealed record PhoneSyncUploadReceipt(
 /// - 上传按 Content-Length 流式落盘，文件名清理且重名追加 _1；
 /// - 启动/停止、端口占用、取消与异常均被捕获，不向调用方抛出导致崩溃。
 /// </summary>
-public sealed class PhoneSyncServer : IDisposable
+public sealed partial class PhoneSyncServer : IDisposable
 {
     private static readonly JsonSerializerOptions ResponseJsonOptions = new()
     {
@@ -113,6 +139,7 @@ public sealed class PhoneSyncServer : IDisposable
             ? null
             : _settings.PairingCodeIssuedAt;
         _codes = new PairingCodeManager(_clock, _settings.PairingCode, issuedAt);
+        _bleTickets = new BlePairingTicketManager(_clock);
 
         _boundHttpPort = _options.HttpPort;
         _boundDiscoveryPort = _options.DiscoveryPort;
@@ -199,6 +226,7 @@ public sealed class PhoneSyncServer : IDisposable
                     () => AcceptLoopAsync(listener, acceptToken),
                     CancellationToken.None);
                 StartDiscoveryLocked(_cts.Token);
+                StartP2PServicesLocked(_cts.Token);
 
                 // 同步目录尽量提前创建；失败不阻断服务，上传时会再次尝试并给出明确错误
                 try
@@ -217,6 +245,7 @@ public sealed class PhoneSyncServer : IDisposable
                 _lastError = $"手机同步服务启动失败：{ex.Message}";
                 _running = false;
                 _listener = null;
+                StopP2PServicesLocked(new List<Task>());
                 TryStopListener(listener);
                 // 先取消再释放，避免已启动的接受循环失去取消信号
                 try
@@ -283,6 +312,8 @@ public sealed class PhoneSyncServer : IDisposable
 
             tasks.AddRange(_clients);
             _clients.Clear();
+
+            StopP2PServicesLocked(tasks);
         }
 
         try
@@ -304,6 +335,8 @@ public sealed class PhoneSyncServer : IDisposable
         {
             // 已释放
         }
+
+        StopPairingBeacon();
 
         if (tasks.Count > 0)
         {
@@ -595,9 +628,11 @@ public sealed class PhoneSyncServer : IDisposable
                 }
 
                 string name;
+                int p2pPort;
                 lock (_sync)
                 {
                     name = _settings.ServerName;
+                    p2pPort = GetP2PPortForResponseLocked();
                 }
 
                 await WriteJsonAsync(
@@ -608,6 +643,7 @@ public sealed class PhoneSyncServer : IDisposable
                         service = PhoneSyncProtocol.ServiceName,
                         version = PhoneSyncProtocol.Version,
                         name,
+                        p2pPort,
                     },
                     cancellationToken).ConfigureAwait(false);
                 return;
@@ -690,7 +726,7 @@ public sealed class PhoneSyncServer : IDisposable
             return;
         }
 
-        (string code, string device)? request = ParsePairRequest(body);
+        PairRequest? request = ParsePairRequest(body);
         if (request is null)
         {
             await WriteJsonAsync(stream, 400, new { error = "invalid_request" }, cancellationToken)
@@ -698,7 +734,27 @@ public sealed class PhoneSyncServer : IDisposable
             return;
         }
 
-        if (!_codes.Validate(request.Value.code))
+        if (!string.IsNullOrEmpty(request.ClientKey) &&
+            !P2PKeyDerivation.IsValidKey(request.ClientKey))
+        {
+            await WriteJsonAsync(stream, 400, new { error = "invalid_client_key" }, cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        bool useTicket = !string.IsNullOrWhiteSpace(request.BleTicket);
+        if (useTicket)
+        {
+            if (!BlePairingTicketManager.IsWellFormed(request.BleTicket) ||
+                !_bleTickets.TryConsume(request.BleTicket))
+            {
+                _limiter.RecordFailure(remoteIp, now);
+                await WriteJsonAsync(stream, 401, new { error = "invalid_ticket" }, cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+        }
+        else if (!_codes.Validate(request.Code))
         {
             _limiter.RecordFailure(remoteIp, now);
             await WriteJsonAsync(stream, 401, new { error = "invalid_code" }, cancellationToken)
@@ -709,20 +765,44 @@ public sealed class PhoneSyncServer : IDisposable
         _limiter.Reset(remoteIp);
 
         string token = PairingToken.Create();
+        string p2pKey = DerivePairingP2PKey(token, request.ClientKey);
         string serverName;
+        int p2pPort;
+        string relayHost;
+        int relayPort;
+        string relayRoom;
         lock (_sync)
         {
             serverName = _settings.ServerName;
-            AddOrUpdateDeviceLocked(request.Value.device, token, now);
+            AddOrUpdateDeviceLocked(request.Device, token, now, p2pKey);
             _settings.LastConnection = now;
+            if (useTicket)
+            {
+                // 配对成功后票据立即作废，并生成下一张票据供 BLE 继续广播。
+                _bleTickets.EnsureFresh();
+            }
+
             ApplyCodeToSettingsLocked();
             SaveSettingsLocked();
+            p2pPort = GetP2PPortForResponseLocked();
+            (relayHost, relayPort, relayRoom) = GetRelayInfoLocked();
+            SyncPairingBeaconLocked();
         }
 
         PublishSnapshot();
 
-        await WriteJsonAsync(stream, 200, new { token, serverName }, cancellationToken)
-            .ConfigureAwait(false);
+        await WriteJsonAsync(
+            stream,
+            200,
+            new
+            {
+                token,
+                serverName,
+                p2pKey,
+                p2pPort,
+                relay = new { host = relayHost, port = relayPort, room = relayRoom },
+            },
+            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task HandleUploadAsync(
@@ -841,10 +921,12 @@ public sealed class PhoneSyncServer : IDisposable
 
         int received;
         string folder;
+        int p2pPort;
         lock (_sync)
         {
             received = _settings.Received;
             folder = _settings.SyncDirectory;
+            p2pPort = GetP2PPortForResponseLocked();
         }
 
         await WriteJsonAsync(
@@ -855,6 +937,7 @@ public sealed class PhoneSyncServer : IDisposable
                 paired = true,
                 received,
                 folder,
+                p2pPort,
             },
             cancellationToken).ConfigureAwait(false);
     }
@@ -975,11 +1058,13 @@ public sealed class PhoneSyncServer : IDisposable
                 string name;
                 string ip;
                 int port;
+                int p2pPort;
                 lock (_sync)
                 {
                     name = _settings.ServerName;
                     ip = _localAddress.ToString();
                     port = _boundHttpPort;
+                    p2pPort = GetP2PPortForResponseLocked();
                 }
 
                 byte[] reply = JsonSerializer.SerializeToUtf8Bytes(
@@ -990,6 +1075,7 @@ public sealed class PhoneSyncServer : IDisposable
                         name,
                         ip,
                         port,
+                        p2pPort,
                     },
                     ResponseJsonOptions);
 
@@ -1039,7 +1125,7 @@ public sealed class PhoneSyncServer : IDisposable
         _settings.PairingCodeIssuedAt = issuedAt;
     }
 
-    private void AddOrUpdateDeviceLocked(string deviceName, string token, DateTimeOffset now)
+    private void AddOrUpdateDeviceLocked(string deviceName, string token, DateTimeOffset now, string p2pKey)
     {
         string name = string.IsNullOrWhiteSpace(deviceName) ? "未知设备" : deviceName.Trim();
         if (name.Length > 80)
@@ -1055,6 +1141,7 @@ public sealed class PhoneSyncServer : IDisposable
             existing.Token = token;
             existing.PairedAt = now;
             existing.LastSeen = now;
+            existing.P2PKey = p2pKey;
             return;
         }
 
@@ -1064,6 +1151,7 @@ public sealed class PhoneSyncServer : IDisposable
             Name = name,
             PairedAt = now,
             LastSeen = now,
+            P2PKey = p2pKey,
         });
 
         if (_settings.Devices.Count > PhoneSyncProtocol.MaxPairedDevices)
@@ -1112,7 +1200,8 @@ public sealed class PhoneSyncServer : IDisposable
             _settings.LastConnection,
             devices,
             _lastError,
-            _discoveryError);
+            _discoveryError,
+            BuildP2PInfoLocked());
     }
 
     private void PublishSnapshot()
@@ -1191,7 +1280,7 @@ public sealed class PhoneSyncServer : IDisposable
         return string.Equals(head.Method, expected, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static (string code, string device)? ParsePairRequest(byte[] body)
+    private static PairRequest? ParsePairRequest(byte[] body)
     {
         try
         {
@@ -1201,13 +1290,14 @@ public sealed class PhoneSyncServer : IDisposable
                 return null;
             }
 
-            if (!document.RootElement.TryGetProperty("code", out JsonElement codeElement) ||
-                codeElement.ValueKind != JsonValueKind.String)
+            string? code = null;
+            if (document.RootElement.TryGetProperty("code", out JsonElement codeElement) &&
+                codeElement.ValueKind == JsonValueKind.String)
             {
-                return null;
+                string value = (codeElement.GetString() ?? string.Empty).Trim();
+                code = value.Length == 0 ? null : value;
             }
 
-            string code = (codeElement.GetString() ?? string.Empty).Trim();
             string device = string.Empty;
             if (document.RootElement.TryGetProperty("device", out JsonElement deviceElement) &&
                 deviceElement.ValueKind == JsonValueKind.String)
@@ -1215,7 +1305,28 @@ public sealed class PhoneSyncServer : IDisposable
                 device = (deviceElement.GetString() ?? string.Empty).Trim();
             }
 
-            return (code, device);
+            string? clientKey = null;
+            if (document.RootElement.TryGetProperty("clientKey", out JsonElement clientElement) &&
+                clientElement.ValueKind == JsonValueKind.String)
+            {
+                string value = (clientElement.GetString() ?? string.Empty).Trim().ToLowerInvariant();
+                clientKey = value.Length == 0 ? null : value;
+            }
+
+            string? bleTicket = null;
+            if (document.RootElement.TryGetProperty("bleTicket", out JsonElement ticketElement) &&
+                ticketElement.ValueKind == JsonValueKind.String)
+            {
+                string value = (ticketElement.GetString() ?? string.Empty).Trim().ToLowerInvariant();
+                bleTicket = value.Length == 0 ? null : value;
+            }
+
+            if (code is null && bleTicket is null)
+            {
+                return null;
+            }
+
+            return new PairRequest(code, device, clientKey, bleTicket);
         }
         catch (JsonException)
         {

@@ -9,6 +9,7 @@ using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Threading;
 using LumaCraft.Core.Models;
+using LumaCraft.Core.Grading;
 using LumaCraft.Core.Workflow;
 using LumaCraft.Studio.MVVM;
 using LumaCraft.Studio.Services;
@@ -72,6 +73,17 @@ public sealed class MainViewModel : ObservableObject
     private CancellationTokenSource? _thumbnailCts;
     private CancellationTokenSource? _runCts;
 
+    /// <summary>最近一次解码的 1800px 预览帧（BGRA），供调色页后台渲染复用。</summary>
+    private PreviewFrame? _beforePreviewFrame;
+
+    private readonly DispatcherTimer _gradeSyncTimer;
+    private bool _gradeSyncInProgress;
+    private bool _gradeApplyInProgress;
+    private bool _gradeNameCustomized;
+    private bool _gradeUserWorkflowNoticeShown;
+    private string _autoGradeName = string.Empty;
+    private DateTime _lastGradeAutoSaveUtc = DateTime.MinValue;
+
     public MainViewModel(StudioContext context, Func<string, bool> confirm)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
@@ -85,6 +97,29 @@ public sealed class MainViewModel : ObservableObject
         Images = new ObservableCollection<ImageItemViewModel>();
         Presets = new ObservableCollection<PresetWorkflow>();
         Logs = new ObservableCollection<UiLogEntry>();
+
+        Grade = new GradeViewModel(
+            context,
+            () => _beforePreviewFrame,
+            message =>
+            {
+                StatusText = message;
+                UiLog.Warn(message, "调色");
+            });
+        Grade.PreviewReady += (frame, info) => ApplyGradePreview(frame, info);
+        Grade.StateChanged += OnGradeStateChanged;
+        Grade.ImmediateSyncRequested += OnGradeImmediateSyncRequested;
+        Grade.PropertyChanged += OnGradePropertyChanged;
+
+        _gradeSyncTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(600)
+        };
+        _gradeSyncTimer.Tick += (_, _) =>
+        {
+            _gradeSyncTimer.Stop();
+            TrySyncGradeWorkflow();
+        };
 
         // 日志过滤只影响视图，不复制/裁剪原始日志；最多 2000 条的截断仍在 Add 时执行。
         _logsView = CollectionViewSource.GetDefaultView(Logs);
@@ -107,6 +142,15 @@ public sealed class MainViewModel : ObservableObject
         OpenExportDirectoryCommand = new RelayCommand(OpenExportDirectory, () => HasExportDirectory);
         CopyExportPathCommand = new RelayCommand(CopyExportPath, () => HasExportDirectory);
         RevealLastSavedCommand = new RelayCommand(RevealLastSaved, () => HasLastSaved);
+
+        ResetGradeCommand = new RelayCommand(ResetGrade, () => !IsRunning);
+        GenerateGradeWorkflowCommand = new RelayCommand(
+            () => GenerateGradeWorkflow(force: true),
+            () => SelectedImage is not null && !IsRunning);
+        ApplyGradeCommand = new AsyncRelayCommand(
+            ApplyGradeAsync,
+            () => SelectedImage is not null && !IsRunning,
+            ex => ShowBanner("应用调色失败", ex.Message, ex.ToString(), true));
 
         Images.CollectionChanged += OnImagesChanged;
         Canvas.PropertyChanged += OnCanvasPropertyChanged;
@@ -133,6 +177,9 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>手机同步窗口共用的 ViewModel；服务随 Studio 启动，窗口关闭不停止。</summary>
     public PhoneSyncViewModel PhoneSync { get; }
 
+    /// <summary>调色页 ViewModel：手动调色状态、历史、预览与自动工作流映射。</summary>
+    public GradeViewModel Grade { get; }
+
     public ObservableCollection<ImageItemViewModel> Images { get; }
 
     public ObservableCollection<PresetWorkflow> Presets { get; }
@@ -156,6 +203,9 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand LoadPresetCommand { get; }
     public RelayCommand AddNodeCommand { get; }
     public RelayCommand DeleteNodeCommand { get; }
+    public RelayCommand ResetGradeCommand { get; }
+    public RelayCommand GenerateGradeWorkflowCommand { get; }
+    public AsyncRelayCommand ApplyGradeCommand { get; }
 
     public ImageItemViewModel? SelectedImage
     {
@@ -777,6 +827,9 @@ public sealed class MainViewModel : ObservableObject
             // 令牌已释放
         }
 
+        _gradeSyncTimer.Stop();
+        Grade.Dispose();
+
         try
         {
             _context.SettingsStore.Save(_context.Settings);
@@ -802,6 +855,9 @@ public sealed class MainViewModel : ObservableObject
         (LoadPresetCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (AddNodeCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (DeleteNodeCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        (ResetGradeCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        (GenerateGradeWorkflowCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        ApplyGradeCommand.RaiseCanExecuteChanged();
     }
 
     /// <summary>
@@ -857,6 +913,8 @@ public sealed class MainViewModel : ObservableObject
         AfterInfoText = string.Empty;
         AfterSourceWidth = 0;
         AfterSourceHeight = 0;
+        _beforePreviewFrame = null;
+        Grade.NotifyImageChanged(null);
 
         if (image is null)
         {
@@ -885,6 +943,16 @@ public sealed class MainViewModel : ObservableObject
             BeforeSourceWidth = decoded.SourceWidth;
             BeforeSourceHeight = decoded.SourceHeight;
             BeforeInfoText = $"原图 · {decoded.SourceWidth}×{decoded.SourceHeight}";
+
+            // 保存 1800px 预览帧（BGRA），调色页渲染时复用，避免重复解码。
+            _beforePreviewFrame = decoded.Frame;
+            Grade.NotifyImageChanged(image.FileName);
+            if (Canvas.IsGradeGenerated || (Canvas.Nodes.Count == 0 && Grade.HasEdits))
+            {
+                // 图片切换后更新自动工作流名称/参数；用户工作流不在此处打扰。
+                ScheduleGradeWorkflowSync(immediate: false);
+            }
+
             StatusText = $"{image.FileName} 已就绪";
         }
         catch (OperationCanceledException)
@@ -899,6 +967,8 @@ public sealed class MainViewModel : ObservableObject
                 BeforeInfoText = string.Empty;
                 BeforeSourceWidth = 0;
                 BeforeSourceHeight = 0;
+                _beforePreviewFrame = null;
+                Grade.NotifyImageChanged(null);
                 ShowBanner("图片预览失败", $"{image.FileName}：{ex.Message}", ex.ToString(), true);
                 StatusText = "图片预览失败";
                 AppLog.Warn($"图片预览失败（{image.FilePath}）：{ex.Message}");
@@ -1116,6 +1186,13 @@ public sealed class MainViewModel : ObservableObject
             RefreshCommands();
             _runCts?.Dispose();
             _runCts = null;
+
+            // 运行期间若调整过调色参数，运行结束后补一次自动同步（应用流程自身已重建，跳过）。
+            if (Grade.AutoSyncWorkflow && !_gradeApplyInProgress &&
+                (Canvas.IsGradeGenerated || Canvas.Nodes.Count == 0))
+            {
+                ScheduleGradeWorkflowSync(immediate: false);
+            }
         }
     }
 
@@ -1469,6 +1546,279 @@ public sealed class MainViewModel : ObservableObject
         else if (e.PropertyName == nameof(WorkflowCanvasViewModel.IsDirty))
         {
             (SaveWorkflowCommand as RelayCommand)?.RefreshIfChanged();
+        }
+        else if (e.PropertyName == nameof(WorkflowCanvasViewModel.Name))
+        {
+            // 用户在画布上改名后，后续自动同步必须保留该名称；改回自动名称则恢复默认跟随图片名。
+            if (!_gradeSyncInProgress && !string.IsNullOrWhiteSpace(Canvas.Name))
+            {
+                _gradeNameCustomized = !string.Equals(Canvas.Name, _autoGradeName, StringComparison.Ordinal);
+            }
+        }
+        else if (e.PropertyName == nameof(WorkflowCanvasViewModel.IsGradeGenerated) &&
+                 Canvas.IsGradeGenerated)
+        {
+            _gradeUserWorkflowNoticeShown = false;
+        }
+    }
+
+    private void OnGradeStateChanged()
+    {
+        ScheduleGradeWorkflowSync(immediate: false);
+    }
+
+    private void OnGradeImmediateSyncRequested()
+    {
+        ScheduleGradeWorkflowSync(immediate: true);
+    }
+
+    private void OnGradePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(GradeViewModel.AutoSyncWorkflow))
+        {
+            return;
+        }
+
+        if (Grade.AutoSyncWorkflow)
+        {
+            ScheduleGradeWorkflowSync(immediate: true);
+        }
+        else
+        {
+            _gradeSyncTimer.Stop();
+        }
+    }
+
+    /// <summary>调色参数变化 → 600 ms 去抖后重建自动工作流；撤销/重做/历史跳转立即重建。</summary>
+    private void ScheduleGradeWorkflowSync(bool immediate)
+    {
+        if (!Grade.AutoSyncWorkflow)
+        {
+            return;
+        }
+
+        _gradeSyncTimer.Stop();
+        if (immediate)
+        {
+            TrySyncGradeWorkflow();
+        }
+        else
+        {
+            _gradeSyncTimer.Start();
+        }
+    }
+
+    private void TrySyncGradeWorkflow()
+    {
+        if (!Grade.AutoSyncWorkflow || SelectedImage is null || IsRunning || _gradeApplyInProgress)
+        {
+            return;
+        }
+
+        // 用户已有工作流：不静默覆盖，只提示。
+        if (Canvas.Nodes.Count > 0 && !Canvas.IsGradeGenerated)
+        {
+            Grade.WorkflowStatusText = "当前工作流非自动生成，点击“生成工作流”覆盖";
+            if (!_gradeUserWorkflowNoticeShown)
+            {
+                _gradeUserWorkflowNoticeShown = true;
+                ShowBanner(
+                    "工作流未自动覆盖",
+                    "当前画布是用户工作流；调色参数已就绪，点击“生成工作流”可替换为自动生成的调色工作流。",
+                    null,
+                    false);
+            }
+
+            return;
+        }
+
+        _gradeUserWorkflowNoticeShown = false;
+        GenerateGradeWorkflow(force: false, quiet: true);
+    }
+
+    /// <summary>
+    /// 生成/更新自动调色工作流：load → 调色阶段 → save。
+    /// <paramref name="force"/> 为 false 时仅允许覆盖空画布或已自动生成的画布；
+    /// 用户显式点击“生成工作流”时传入 true。
+    /// </summary>
+    public bool GenerateGradeWorkflow(bool force, bool quiet = false)
+    {
+        ImageItemViewModel? image = SelectedImage;
+        if (image is null)
+        {
+            if (!quiet)
+            {
+                ShowBanner("尚未选择图片", "请从左侧图片库选择图片，或按 Ctrl+O 打开。", null, false);
+            }
+
+            return false;
+        }
+
+        if (!force && Canvas.Nodes.Count > 0 && !Canvas.IsGradeGenerated)
+        {
+            Grade.WorkflowStatusText = "当前工作流非自动生成，点击“生成工作流”覆盖";
+            return false;
+        }
+
+        GradeWorkflowPlan plan;
+        try
+        {
+            plan = Grade.BuildWorkflowPlan(image.FileName);
+        }
+        catch (Exception ex)
+        {
+            Grade.WorkflowStatusText = $"调色参数无法映射到工作流：{ex.Message}";
+            AppLog.Warn($"生成调色工作流参数失败：{ex.Message}");
+            if (!quiet)
+            {
+                ShowBanner("生成工作流失败", ex.Message, ex.ToString(), true);
+            }
+
+            return false;
+        }
+
+        bool wasGenerated = Canvas.IsGradeGenerated;
+        if (force && !wasGenerated)
+        {
+            // 显式覆盖用户工作流时回到默认命名规则，避免沿用旧工作流名称。
+            _gradeNameCustomized = false;
+        }
+
+        string name = ResolveGradeWorkflowName(plan.Name);
+        _gradeSyncInProgress = true;
+        try
+        {
+            Canvas.ReplaceWithGradeWorkflow(name, plan.Description, plan.Stages);
+            _autoGradeName = name;
+            Grade.WorkflowStatusText = $"工作流已同步：{name} · {Canvas.Nodes.Count} 个节点";
+            if (!quiet)
+            {
+                UiLog.Info($"已生成调色工作流“{name}”（{Canvas.Nodes.Count} 个节点）。", "工作流");
+            }
+
+            AutoSaveGradeWorkflow();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Grade.WorkflowStatusText = $"工作流同步失败：{ex.Message}";
+            AppLog.Error("生成调色工作流失败", ex);
+            if (!quiet)
+            {
+                ShowBanner("生成工作流失败", ex.Message, ex.ToString(), true);
+            }
+
+            return false;
+        }
+        finally
+        {
+            _gradeSyncInProgress = false;
+            RefreshCommands();
+        }
+    }
+
+    private string ResolveGradeWorkflowName(string defaultName)
+    {
+        if (_gradeNameCustomized && !string.IsNullOrWhiteSpace(Canvas.Name))
+        {
+            return Canvas.Name.Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(defaultName) ? "手动调色" : defaultName;
+    }
+
+    /// <summary>自动生成的工作流可选自动保存；失败只记录日志，不影响调色。</summary>
+    private void AutoSaveGradeWorkflow()
+    {
+        if (!Canvas.IsGradeGenerated || !Canvas.IsDirty)
+        {
+            return;
+        }
+
+        DateTime now = DateTime.UtcNow;
+        if (now - _lastGradeAutoSaveUtc < TimeSpan.FromSeconds(2))
+        {
+            return;
+        }
+
+        _lastGradeAutoSaveUtc = now;
+        try
+        {
+            string path = Canvas.Save();
+            _context.Settings.LastWorkflowFile = path;
+            SettingsQuiet();
+            UiLog.Info($"调色工作流已自动保存：{path}", "工作流");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"自动保存调色工作流失败：{ex.Message}");
+            Grade.WorkflowStatusText = "工作流自动保存失败（调色不受影响）";
+        }
+    }
+
+    private void ResetGrade()
+    {
+        Grade.Reset();
+        StatusText = "调色参数已重置";
+    }
+
+    /// <summary>
+    /// 应用：先强制按当前参数重建工作流（保证与预览一致），再以全分辨率执行并保存。
+    /// 预览渲染在运行期间暂停，避免覆盖全分辨率结果图。
+    /// </summary>
+    private async Task ApplyGradeAsync()
+    {
+        if (SelectedImage is null)
+        {
+            ShowBanner("尚未选择图片", "请从左侧图片库选择图片，或按 Ctrl+O 打开。", null, false);
+            return;
+        }
+
+        if (!GenerateGradeWorkflow(force: true, quiet: true))
+        {
+            ShowBanner("无法应用调色", Grade.WorkflowStatusText, null, true);
+            return;
+        }
+
+        _gradeApplyInProgress = true;
+        Grade.CancelPreview();
+        try
+        {
+            await RunWorkflowAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            _gradeApplyInProgress = false;
+        }
+    }
+
+    /// <summary>
+    /// 调色预览结果写入前后对比视图（内部方法：AfterImage 等设置器保持私有）。
+    /// 由 <see cref="GradeViewModel.PreviewReady"/> 在 UI 线程回调。
+    /// </summary>
+    internal void ApplyGradePreview(PreviewFrame frame, string infoText)
+    {
+        if (_gradeApplyInProgress || IsRunning)
+        {
+            return;
+        }
+
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(new Action(() => ApplyGradePreview(frame, infoText)));
+            return;
+        }
+
+        try
+        {
+            AfterImage = BitmapFactory.ToWriteableBitmap(frame);
+            AfterSourceWidth = frame.Width;
+            AfterSourceHeight = frame.Height;
+            AfterInfoText = string.IsNullOrWhiteSpace(infoText) ? "调色预览" : infoText;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"写入调色预览失败：{ex.Message}");
         }
     }
 

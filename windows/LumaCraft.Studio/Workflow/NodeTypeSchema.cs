@@ -233,6 +233,16 @@ public static class NodeTypeSchema
                     },
                     new ParameterDescriptor
                     {
+                        Key = "strength",
+                        Label = "强度",
+                        Kind = ParameterKind.Decimal,
+                        DefaultText = "1.0",
+                        Min = 0,
+                        Max = 1,
+                        Hint = "与高质量缩放的输入混合，0 = 不超分"
+                    },
+                    new ParameterDescriptor
+                    {
                         Key = "tileSize",
                         Label = "分块尺寸",
                         Kind = ParameterKind.Integer,
@@ -298,6 +308,54 @@ public static class NodeTypeSchema
                         DefaultText = "1.0",
                         Min = 0,
                         Max = 1
+                    }
+                ]
+            },
+            new NodeTypeDescriptor
+            {
+                Type = "curves",
+                DisplayName = "曲线",
+                Glyph = "",
+                AccentColor = "#A78BFA",
+                Category = "调色",
+                Description = "Luma/R/G/B 单调曲线；格式 x,y;x,y（0..1），留空或恒等不改变画面。",
+                Parameters =
+                [
+                    new ParameterDescriptor
+                    {
+                        Key = "luma",
+                        Label = "亮度曲线",
+                        Kind = ParameterKind.Text,
+                        DefaultText = string.Empty,
+                        Optional = true,
+                        Hint = "x,y;x,y（0..1，x 严格递增）"
+                    },
+                    new ParameterDescriptor
+                    {
+                        Key = "red",
+                        Label = "红色曲线",
+                        Kind = ParameterKind.Text,
+                        DefaultText = string.Empty,
+                        Optional = true,
+                        Hint = "留空表示恒等"
+                    },
+                    new ParameterDescriptor
+                    {
+                        Key = "green",
+                        Label = "绿色曲线",
+                        Kind = ParameterKind.Text,
+                        DefaultText = string.Empty,
+                        Optional = true,
+                        Hint = "留空表示恒等"
+                    },
+                    new ParameterDescriptor
+                    {
+                        Key = "blue",
+                        Label = "蓝色曲线",
+                        Kind = ParameterKind.Text,
+                        DefaultText = string.Empty,
+                        Optional = true,
+                        Hint = "留空表示恒等"
                     }
                 ]
             },
@@ -414,6 +472,9 @@ public static class NodeTypeSchema
         AddCoreNode(
             descriptors, "colorWheels", "四向色轮", "", "#A78BFA", "调色",
             "Lift / Gamma / Gain / Offset 四向色轮与主调色参数。");
+        AddCoreNode(
+            descriptors, "colorAdjust", "全局调整", "", "#F59E0B", "调色",
+            "高光 / 阴影 / 自然饱和度 / 清晰度 / 暗角 / 颗粒；强度与输入混合。");
         AddCoreNode(
             descriptors, "qualifier", "颜色限定器", "", "#38BDF8", "调色",
             "按色相 / 饱和度 / 亮度限定颜色范围，并只对匹配区域调色。");

@@ -3,14 +3,15 @@
     解决方案级统一编译设置。
     为什么集中在这里：Core / Tests（以及后续 Studio）必须保持同一语言版本与可空注解行为，
     避免各项目各自修改导致行为漂移。注意：不在本文件固定 TargetFramework，
-    各项目按 implementation-plan 自行声明（Core/Tests 为 net11.0，Studio 后续为 net11.0-windows）。
+    各项目按 implementation-plan 自行声明（Core/Tests 为 net11.0，Studio 为
+    net11.0-windows10.0.19041.0 以便使用 BLE 广播 API）。
   -->
   <PropertyGroup>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Deterministic>true</Deterministic>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Authors>LumaCraft</Authors>
     <Product>LumaCraft</Product>
     <Copyright>Copyright (c) 2026 LumaCraft</Copyright>

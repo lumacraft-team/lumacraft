@@ -25,7 +25,28 @@ public sealed class StudioContext : IDisposable
         // 手机同步与 Studio 同生命周期：窗口关闭不停止，只有用户点“停止服务”或退出应用才停止
         PhoneSync = new PhoneSyncServer(new PhoneSyncSettingsStore(AppPaths.PhoneSyncSettingsPath));
         PhoneSync.Diagnostic += message => AppLog.Info($"手机同步：{message}");
+
+        // “手机选片 → 电脑工作流处理 → 结果回传”的电脑端执行器。
+        ProcessingHost = new StudioPhoneProcessingHost(this);
+        PhoneSync.ProcessingHost = ProcessingHost;
+
+        // BLE 发现与配对只是可选加速路径；API/适配器不可用时降级为 UDP/手动 IP + 6 位码。
+        try
+        {
+            PairingBeacon = new WindowsBlePairingBeacon();
+            PhoneSync.PairingBeacon = PairingBeacon;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Info($"蓝牙广播不可用（非致命）：{ex.Message}");
+        }
     }
+
+    /// <summary>手机处理宿主（工作流列表与执行）。</summary>
+    public StudioPhoneProcessingHost ProcessingHost { get; }
+
+    /// <summary>BLE 配对广播实现；系统不支持时为 null。</summary>
+    public WindowsBlePairingBeacon? PairingBeacon { get; }
 
     public StudioSettings Settings { get; }
 

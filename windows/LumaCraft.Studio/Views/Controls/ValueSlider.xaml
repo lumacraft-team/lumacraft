@@ -1,0 +1,37 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Controls.ValueSlider"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="Root"
+             Focusable="False"
+             UseLayoutRounding="True">
+    <StackPanel Margin="0,0,0,7">
+        <Grid>
+            <TextBlock Text="{Binding Label, ElementName=Root}"
+                       Style="{StaticResource LabelText}"
+                       VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"
+                       Margin="0,0,72,0" />
+            <TextBox x:Name="ValueBox"
+                     Width="66"
+                     Height="22"
+                     HorizontalAlignment="Right"
+                     VerticalAlignment="Center"
+                     Style="{StaticResource LumaTextBox}"
+                     Padding="6,1"
+                     FontSize="11"
+                     TextAlignment="Right"
+                     ToolTip="可直接输入数值，回车或失焦生效"
+                     LostKeyboardFocus="ValueBox_LostKeyboardFocus"
+                     KeyDown="ValueBox_KeyDown" />
+        </Grid>
+        <Slider x:Name="ValueSliderControl"
+                Style="{StaticResource LumaSlider}"
+                Margin="0,2,0,0"
+                IsMoveToPointEnabled="True"
+                Minimum="{Binding Minimum, ElementName=Root}"
+                Maximum="{Binding Maximum, ElementName=Root}"
+                SmallChange="{Binding Step, ElementName=Root}"
+                LargeChange="{Binding Step, ElementName=Root}"
+                Value="{Binding Value, ElementName=Root, Mode=TwoWay}" />
+    </StackPanel>
+</UserControl>

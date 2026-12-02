@@ -108,6 +108,23 @@
     <string name="lut_bake_busy">上一张 LUT 副本仍在生成，本次仅保存原图</string>
     <string name="lut_copy_requires_lut">请先选择一个非「原始」的 LUT</string>
 
+    <!-- AI 自动滤镜 -->
+    <string name="ai_filter_chip">AI 滤镜：%1$s · %2$s</string>
+    <string name="ai_filter_manual_override">已暂停 AI 滤镜（本次拍摄）</string>
+    <string name="ai_filter_off">已关闭 AI 滤镜</string>
+    <string name="ai_scene_portrait">人像</string>
+    <string name="ai_scene_food">美食</string>
+    <string name="ai_scene_landscape">风光</string>
+    <string name="ai_scene_sunset">日落</string>
+    <string name="ai_scene_night">夜景</string>
+    <string name="ai_scene_document">文档</string>
+    <string name="ai_scene_other">自动</string>
+    <string name="settings_ai_filter">AI 自动滤镜</string>
+    <string name="settings_ai_filter_hint">端侧分析取景画面并自动选择合适 LUT；手动选择滤镜会暂停本次拍摄的 AI 滤镜</string>
+    <string name="settings_ai_lut_copy">AI 滤镜写入照片</string>
+    <string name="settings_ai_lut_copy_hint">为成片额外保存一份套用 AI LUT 的副本，原图保持不变</string>
+    <string name="settings_ai_requires_gl">AI 滤镜需要实时 GL 预览</string>
+
     <!-- 设置 -->
     <string name="settings_title">设置</string>
     <string name="settings_section_display">显示与辅助</string>

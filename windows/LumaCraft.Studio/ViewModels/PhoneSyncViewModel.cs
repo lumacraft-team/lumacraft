@@ -22,6 +22,12 @@ public sealed class PhoneSyncViewModel : ObservableObject
     private PhoneSyncSnapshot _snapshot;
     private string _countdownText = "服务已停止";
     private string _lastUploadText = "尚无文件接收";
+    private bool _relayEnabled;
+    private string _relayHost = string.Empty;
+    private string _relayPortText = P2PProtocol.DefaultRelayPort.ToString(CultureInfo.InvariantCulture);
+    private string _relayRoom = string.Empty;
+    private bool _relayDirty;
+    private string _workflowCountText = "正在读取工作流…";
 
     public PhoneSyncViewModel(PhoneSyncServer server)
     {
@@ -37,6 +43,8 @@ public sealed class PhoneSyncViewModel : ObservableObject
         RefreshCodeCommand = new RelayCommand(RefreshPairingCode);
         OpenFolderCommand = new RelayCommand(OpenSyncFolder);
         CopyAddressCommand = new RelayCommand(CopyAddress);
+        CopyBleTicketCommand = new RelayCommand(CopyBleTicket);
+        SaveRelayCommand = new RelayCommand(SaveRelaySettings);
 
         _countdownTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
@@ -57,6 +65,8 @@ public sealed class PhoneSyncViewModel : ObservableObject
     public RelayCommand RefreshCodeCommand { get; }
     public RelayCommand OpenFolderCommand { get; }
     public RelayCommand CopyAddressCommand { get; }
+    public RelayCommand CopyBleTicketCommand { get; }
+    public RelayCommand SaveRelayCommand { get; }
 
     public ObservableCollection<PhoneSyncDeviceItem> Devices { get; }
 
@@ -113,6 +123,150 @@ public sealed class PhoneSyncViewModel : ObservableObject
         ? "UDP 47822 发现已开启"
         : _snapshot.DiscoveryError!;
 
+    // ============================ P2P / BLE / 中继 ============================
+
+    public bool P2PListening => _snapshot.P2P.Listening;
+
+    public string P2PStateText
+    {
+        get
+        {
+            if (!IsRunning)
+            {
+                return "P2P 通道未启动";
+            }
+
+            return P2PListening
+                ? $"P2P 端口 {_snapshot.P2P.Port} 监听中"
+                : "P2P 通道不可用";
+        }
+    }
+
+    public string P2PPortText => _snapshot.P2P.Port.ToString(CultureInfo.InvariantCulture);
+
+    public string P2PDetailText
+    {
+        get
+        {
+            if (!IsRunning)
+            {
+                return "启动服务后，手机可在同一局域网通过 P2P 直连；跨网络需配置中继。";
+            }
+
+            if (!string.IsNullOrWhiteSpace(_snapshot.P2P.Error))
+            {
+                return _snapshot.P2P.Error!;
+            }
+
+            return P2PListening
+                ? "AES-256-GCM 加密 · 64 KiB 分片 · 断点续传"
+                : "手机仍可通过 HTTP 47821 上传；P2P 需要端口 47823 可用。";
+        }
+    }
+
+    public bool HasBleTicket =>
+        _snapshot.P2P.BleTicket.Length == P2PProtocol.TicketHexLength;
+
+    /// <summary>票据按 4 位分组展示，完整值可通过“复制”按钮获取。</summary>
+    public string BleTicketDisplay
+    {
+        get
+        {
+            string ticket = _snapshot.P2P.BleTicket;
+            return ticket.Length == P2PProtocol.TicketHexLength
+                ? $"{ticket[..4]} {ticket[4..8]} {ticket[8..12]} {ticket[12..]}"
+                : "------ ---- ---- ----";
+        }
+    }
+
+    public string BleStatusText => _snapshot.P2P.BleStatus;
+
+    public string BleHintText => string.IsNullOrWhiteSpace(_snapshot.P2P.BleError)
+        ? "手机蓝牙扫描到本机后免输入配对码；不可用时仍使用 6 位配对码。"
+        : _snapshot.P2P.BleError!;
+
+    public bool RelayEnabled
+    {
+        get => _relayEnabled;
+        set
+        {
+            if (SetProperty(ref _relayEnabled, value))
+            {
+                _relayDirty = true;
+                OnPropertyChanged(nameof(RelayStatusText));
+            }
+        }
+    }
+
+    public string RelayHost
+    {
+        get => _relayHost;
+        set
+        {
+            if (SetProperty(ref _relayHost, value))
+            {
+                _relayDirty = true;
+            }
+        }
+    }
+
+    public string RelayPortText
+    {
+        get => _relayPortText;
+        set
+        {
+            if (SetProperty(ref _relayPortText, value))
+            {
+                _relayDirty = true;
+            }
+        }
+    }
+
+    public string RelayRoom
+    {
+        get => _relayRoom;
+        set
+        {
+            if (SetProperty(ref _relayRoom, value))
+            {
+                _relayDirty = true;
+                OnPropertyChanged(nameof(RelayStatusText));
+            }
+        }
+    }
+
+    public string RelayStatusText
+    {
+        get
+        {
+            PhoneSyncP2PInfo p2p = _snapshot.P2P;
+            if (!p2p.RelayEnabled)
+            {
+                return "未启用远程中继；手机与电脑需在同一局域网。";
+            }
+
+            if (!IsRunning)
+            {
+                return "服务未启动；启动后电脑会主动连接中继。";
+            }
+
+            if (!string.IsNullOrWhiteSpace(p2p.RelayError) && !p2p.RelayActive)
+            {
+                return p2p.RelayError!;
+            }
+
+            return p2p.RelayActive
+                ? $"已连接中继 {p2p.RelayHost}:{p2p.RelayPort}，房间 {p2p.RelayRoom}。"
+                : $"等待连接中继 {p2p.RelayHost}:{p2p.RelayPort}，房间 {p2p.RelayRoom}。";
+        }
+    }
+
+    public string WorkflowCountText
+    {
+        get => _workflowCountText;
+        private set => SetProperty(ref _workflowCountText, value);
+    }
+
     public string LastUploadText
     {
         get => _lastUploadText;
@@ -129,6 +283,7 @@ public sealed class PhoneSyncViewModel : ObservableObject
     public void Activate()
     {
         ApplySnapshot(_server.GetSnapshot());
+        RefreshWorkflowCount();
         if (!_countdownTimer.IsEnabled)
         {
             _countdownTimer.Start();
@@ -212,6 +367,7 @@ public sealed class PhoneSyncViewModel : ObservableObject
             }
 
             UiLog.Info($"手机同步服务已启动（{AddressText}）。", "手机同步");
+            RefreshWorkflowCount();
         }
         catch (Exception ex)
         {
@@ -283,6 +439,98 @@ public sealed class PhoneSyncViewModel : ObservableObject
         }
     }
 
+    private void CopyBleTicket()
+    {
+        try
+        {
+            if (!IsRunning)
+            {
+                Banner.Show("蓝牙票据不可用", "请先启动手机同步服务。", null, true);
+                return;
+            }
+
+            string ticket = _server.GetSnapshot().P2P.BleTicket;
+            if (ticket.Length != P2PProtocol.TicketHexLength)
+            {
+                Banner.Show("蓝牙票据不可用", "服务未运行或票据尚未生成。", null, true);
+                return;
+            }
+
+            Clipboard.SetText(ticket);
+            Banner.Show("蓝牙票据已复制", ticket, null, false);
+        }
+        catch (Exception ex)
+        {
+            Banner.Show("复制蓝牙票据失败", ex.Message, null, true);
+        }
+    }
+
+    private void SaveRelaySettings()
+    {
+        try
+        {
+            int port = 0;
+            bool portValid = int.TryParse(
+                                 (_relayPortText ?? string.Empty).Trim(),
+                                 NumberStyles.Integer,
+                                 CultureInfo.InvariantCulture,
+                                 out port) &&
+                             port is >= 1 and <= 65535;
+            if (!portValid)
+            {
+                if (_relayEnabled)
+                {
+                    Banner.Show("中继设置无效", "端口必须是 1..65535 的整数。", null, true);
+                    return;
+                }
+
+                port = P2PProtocol.DefaultRelayPort;
+            }
+
+            if (!_server.TrySetRelaySettings(
+                    _relayEnabled, _relayHost, port, _relayRoom, out string? error))
+            {
+                Banner.Show("中继设置无效", error ?? "请检查地址、端口与房间号。", null, true);
+                return;
+            }
+
+            _relayDirty = false;
+            ApplySnapshot(_server.GetSnapshot());
+            Banner.Show(
+                "中继设置已保存",
+                _relayEnabled
+                    ? "电脑会主动连接中继；把中继地址、端口与房间号填到手机端。"
+                    : "已切换为局域网直连模式。",
+                null,
+                false);
+        }
+        catch (Exception ex)
+        {
+            Banner.Show("保存中继设置失败", ex.Message, ex.ToString(), true);
+            AppLog.Error("保存手机同步中继设置失败", ex);
+        }
+    }
+
+    /// <summary>刷新电脑端可执行工作流数量（手机 LIST_WORKFLOWS 的同一来源）。</summary>
+    public void RefreshWorkflowCount()
+    {
+        try
+        {
+            int count = _server.GetAvailableWorkflows().Count;
+            WorkflowCountText = count switch
+            {
+                0 => "尚无可用工作流",
+                1 => "1 个可用工作流",
+                _ => $"{count} 个可用工作流",
+            };
+        }
+        catch (Exception ex)
+        {
+            WorkflowCountText = "工作流列表不可用";
+            AppLog.Warn($"读取工作流数量失败：{ex.Message}");
+        }
+    }
+
     private void OnServerSnapshotChanged(PhoneSyncSnapshot snapshot)
     {
         if (_dispatcher.CheckAccess())
@@ -325,7 +573,32 @@ public sealed class PhoneSyncViewModel : ObservableObject
             nameof(SyncDirectory),
             nameof(LastConnectionText),
             nameof(DiscoveryText),
-            nameof(DeviceSummary));
+            nameof(DeviceSummary),
+            nameof(P2PListening),
+            nameof(P2PStateText),
+            nameof(P2PPortText),
+            nameof(P2PDetailText),
+            nameof(HasBleTicket),
+            nameof(BleTicketDisplay),
+            nameof(BleStatusText),
+            nameof(BleHintText),
+            nameof(RelayStatusText));
+
+        if (!_relayDirty)
+        {
+            PhoneSyncP2PInfo p2p = snapshot.P2P;
+            _relayEnabled = p2p.RelayEnabled;
+            _relayHost = p2p.RelayHost;
+            _relayPortText = (p2p.RelayPort is >= 1 and <= 65535
+                    ? p2p.RelayPort
+                    : P2PProtocol.DefaultRelayPort)
+                .ToString(CultureInfo.InvariantCulture);
+            _relayRoom = p2p.RelayRoom;
+            OnPropertyChanged(nameof(RelayEnabled));
+            OnPropertyChanged(nameof(RelayHost));
+            OnPropertyChanged(nameof(RelayPortText));
+            OnPropertyChanged(nameof(RelayRoom));
+        }
 
         SyncDevices(snapshot.Devices);
         UpdateCountdownText();

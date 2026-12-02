@@ -22,16 +22,21 @@ import {
 const MAX_FACES: number = 5;
 const HASH_WIDTH: number = 9;
 const HASH_HEIGHT: number = 8;
-const MIN_FACE_CROP: number = 48;
-const MIN_FACE_RELATIVE_AREA: number = 0.008;
-const MIN_SKIN_RATIO: number = 0.16;
-const MIN_COLOR_BUCKETS: number = 10;
-const MIN_SKIN_ASPECT: number = 0.45;
-const MAX_SKIN_ASPECT: number = 2.2;
-const MAX_HIGH_SATURATION_RATIO: number = 0.68;
-const MAX_MEAN_SATURATION: number = 0.82;
-const MIN_FACE_CONFIDENCE: number = 0.10;
-const MIN_EMBEDDING_STD: number = 3.0;
+/**
+ * 与 Android FaceAnalyzer 对齐（适度放宽以降低同一人被拆组，但仍严格拒绝截图/贴纸）：
+ * 人脸框 40px/0.6%、肤色 12%、色桶 9、肤色宽高比 0.40–2.4、
+ * 高饱和 72%、平均饱和 85%、置信度 0.08、embedding std 2.5。
+ */
+const MIN_FACE_CROP: number = 40;
+const MIN_FACE_RELATIVE_AREA: number = 0.006;
+const MIN_SKIN_RATIO: number = 0.12;
+const MIN_COLOR_BUCKETS: number = 9;
+const MIN_SKIN_ASPECT: number = 0.40;
+const MAX_SKIN_ASPECT: number = 2.4;
+const MAX_HIGH_SATURATION_RATIO: number = 0.72;
+const MAX_MEAN_SATURATION: number = 0.85;
+const MIN_FACE_CONFIDENCE: number = 0.08;
+const MIN_EMBEDDING_STD: number = 2.5;
 const STATS_SIDE: number = 32;
 
 interface CropStats {
@@ -260,31 +265,31 @@ export class FaceAnalyzer {
       return false;
     }
     if (stats.highSaturationRatio > MAX_HIGH_SATURATION_RATIO &&
-      stats.skinRatio < 0.30) {
+      stats.skinRatio < 0.26) {
       return false;
     }
     if (stats.skinAspect < MIN_SKIN_ASPECT || stats.skinAspect > MAX_SKIN_ASPECT) {
       return false;
     }
     // 近乎纯白/纯黑且缺少肤色的区域通常是聊天气泡、白纸或误检。
-    if (stats.meanLuma > 0.94 && stats.skinRatio < 0.25) {
+    if (stats.meanLuma > 0.95 && stats.skinRatio < 0.20) {
       return false;
     }
-    if (stats.meanLuma < 0.06) {
+    if (stats.meanLuma < 0.05) {
       return false;
     }
     return true;
   }
 
-  /** YCbCr + RGB 双规则肤色判定，兼容不同肤色与光照。 */
+  /** YCbCr + RGB 双规则肤色判定，兼容不同肤色与光照（阈值与 Android FaceAnalyzer 一致）。 */
   private static isSkinPixel(r: number, g: number, b: number, saturation: number): boolean {
     const y = 0.299 * r + 0.587 * g + 0.114 * b;
     const cb = -0.168736 * r - 0.331264 * g + 0.5 * b + 0.5;
     const cr = 0.5 * r - 0.418688 * g - 0.081312 * b + 0.5;
-    const ycbcrRule = y >= 0.15 && y <= 0.95 && cb >= 0.30 && cb <= 0.52 &&
-      cr >= 0.52 && cr <= 0.72;
-    const rgbRule = r > 0.20 && r > g && g >= b && (r - b) > 0.05 &&
-      saturation >= 0.08 && saturation <= 0.75;
+    const ycbcrRule = y >= 0.14 && y <= 0.96 && cb >= 0.28 && cb <= 0.54 &&
+      cr >= 0.50 && cr <= 0.74;
+    const rgbRule = r > 0.18 && r > g && g >= b && (r - b) > 0.04 &&
+      saturation >= 0.06 && saturation <= 0.78;
     return ycbcrRule || rgbRule;
   }
 

@@ -1,16 +1,39 @@
-# 手机 ↔ 电脑配对与同步协议（v1）
+# 手机 ↔ 电脑配对与同步协议
 
 > 局域网直连，不经过云端；配对码只用于首次绑定，绑定后使用长期 token 自动重连。
-> 不做 TLS（局域网内使用），生产环境建议仅在可信 Wi-Fi 下开启；电脑端需允许防火墙入站。
+> HTTP v1 仍保留；新增加密 P2P v2、BLE 免码配对、远程中继与“电脑处理并回传”。
+> P2P 帧格式、密钥派生、分片与中继的完整定义见 [p2p-v2.md](p2p-v2.md)。
 
 ## 端口
 
 | 用途 | 协议 | 端口 |
 | --- | --- | --- |
 | 发现 | UDP 广播 | 47822 |
-| HTTP API | TCP | 47821 |
+| HTTP API（配对/上传/状态） | TCP | 47821 |
+| 加密 P2P（传输/电脑处理） | TCP | 47823 |
+| 远程中继（可选） | TCP | 47824 |
 
-## 发现
+## P2P v2 摘要
+
+- 配对响应新增 `p2pKey`、`p2pPort`、`relay`；手机保存 `p2pKey`，电脑写入已配对设备记录。
+- 传输使用 LCP2 帧：12 字节帧头 + AES-256-GCM（4 字节 nonce 前缀 + 8 字节计数器），
+  HMAC-SHA256 双向认证，64 KiB 分片、CRC32、SHA-256 整文件校验、`.part` 断点续传。
+- 手机可通过 BLE 广播中的一次性票据免 6 位码配对；蓝牙只用于发现/配对，不传照片。
+- 远程异地：电脑或手机连接同一中继房间，中继只转发密文。
+- 电脑处理：手机选择电脑工作流并上传原图，电脑执行后通过同一 P2P 连接回传结果；
+  结果保存到手机相册，原图保留。工作流 id 只允许电脑白名单目录中的文件名。
+- 无公网直连时需自建/配置中继；不承诺无服务器 NAT 穿透。
+
+### 远程中继启动
+
+```powershell
+dotnet run --project windows/LumaCraft.Relay -- 47824
+```
+
+公网服务器需放行 TCP 47824，并在 Studio「手机同步」窗口启用远程中继、填写中继地址/端口；
+手机在「电脑处理 → 远程中继」填写相同地址与房间号。中继只转发 LCP2 密文。
+
+## 发现（v1 兼容）
 
 手机向 `255.255.255.255:47822`（以及当前子网广播地址）发送 UTF-8：
 
@@ -26,7 +49,7 @@ LUMACRAFT_DISCOVER_V1
 
 手机等待 1.5 秒收集回复，按 IP 去重；也可手动输入 IP。
 
-## HTTP
+## HTTP（v1 兼容）
 
 所有响应为 UTF-8 JSON，`Content-Type: application/json; charset=utf-8`。
 
@@ -41,13 +64,16 @@ LUMACRAFT_DISCOVER_V1
 ### POST /api/pair
 
 ```json
-{"code":"123456","device":"Xiaomi 24069RA21C"}
+{"code":"123456","device":"Xiaomi 24069RA21C","clientKey":"<64 hex，可选>"}
 ```
+
+`bleTicket` 也可替代 `code`（BLE 免码配对，16 位十六进制，10 分钟一次性）。
 
 成功：
 
 ```json
-{"token":"<64 hex>","serverName":"DESKTOP-XXX"}
+{"token":"<64 hex>","serverName":"DESKTOP-XXX","p2pKey":"<64 hex>","p2pPort":47823,
+ "relay":{"host":"","port":0,"room":""}}
 ```
 
 失败：HTTP 401 `{"error":"invalid_code"}`。配对码 6 位数字，5 分钟轮换；同一 IP 连续失败 5 次后 1 分钟内拒绝。

@@ -1,17 +1,42 @@
 import { common } from '@kit.AbilityKit';
 import { dataSharePredicates } from '@kit.ArkData';
 import { BusinessError, Callback, deviceInfo } from '@kit.BasicServicesKit';
+import { fileIo } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { connection } from '@kit.NetworkKit';
+import { CancelToken, OperationCancelledError } from './Async';
+import { BleDiscovery, BleScanOutcome } from './BleDiscovery';
 import { Logger } from './Logger';
+import { PcGallerySaver, PcSaveItem, PcSaveStatus } from './PcGallerySaver';
+import {
+  P2pClient,
+  P2pConnectConfig,
+  P2pProcessedPhoto,
+  P2pProgress,
+  P2pSession,
+  P2pUploadInput
+} from './P2pClient';
+import { deriveLegacyP2pKey, randomBytesHex } from './P2pCrypto';
+import {
+  isValidBleTicket,
+  P2pAuthError,
+  P2pException,
+  P2pNetworkError,
+  P2pProtocolError,
+  P2pStage,
+  P2pWorkflow,
+  P2P_MAX_BATCH_PHOTOS
+} from './P2pProtocol';
 import { SyncDiscovery } from './SyncDiscovery';
 import { SyncHttpClient } from './SyncHttpClient';
 import { SyncStore } from './SyncStore';
 import {
+  dedupeEndpoints,
   filenameFromUri,
   isValidIpv4,
   isValidPairingCode,
   isValidPort,
+  isValidToken,
   sanitizeUploadFilename,
   SyncAuthError,
   SyncConnectionOutcome,
@@ -19,10 +44,12 @@ import {
   SyncEndpoint,
   SyncException,
   SyncFailure,
+  SyncFileError,
   SyncNetworkError,
   SyncPingInfo,
   SyncProgress,
   SyncProtocolError,
+  SyncRelayConfig,
   SyncRunOutcome
 } from './SyncProtocol';
 
@@ -31,6 +58,43 @@ const AUTO_DEBOUNCE_MS: number = 3000;
 const AUTO_MIN_INTERVAL_MS: number = 30000;
 const AUTO_INITIAL_DELAY_MS: number = 1500;
 const MAX_MANUAL_BATCH: number = 50;
+const PC_FIRST_BATCH_WINDOW_SECONDS: number = 7 * 24 * 3600;
+const PC_SCAN_ROW_LIMIT: number = 500;
+
+/** 局域网/BLE 发现结果；bleMessage 用于 UI 说明降级原因。 */
+export class DiscoveryOutcome {
+  endpoints: SyncEndpoint[] = [];
+  bleAvailable: boolean = false;
+  bleMessage: string = '';
+}
+
+/** 可送到电脑处理的照片。 */
+export class PcPhotoInput {
+  uri: string = '';
+  displayName: string = '';
+  dateAddedSeconds: number = 0;
+}
+
+/** 电脑处理进度（current/total 为批次内第几张）。 */
+export class PcProcessProgress {
+  stage: P2pStage = P2pStage.CONNECTING;
+  current: number = 0;
+  total: number = 0;
+  fileName: string = '';
+  fraction: number = 0;
+  jobPercent: number = 0;
+}
+
+/** 批量电脑处理结果。 */
+export class PcProcessOutcome {
+  total: number = 0;
+  processed: number = 0;
+  savedCount: number = 0;
+  failures: SyncFailure[] = [];
+  cancelled: boolean = false;
+  connectionFailure: string = '';
+  message: string = '';
+}
 
 /**
  * 手机 ↔ 电脑同步编排器。
@@ -52,9 +116,16 @@ export class PhotoSyncManager {
   private readonly store: SyncStore = new SyncStore();
   private readonly client: SyncHttpClient = new SyncHttpClient();
   private readonly discovery: SyncDiscovery = new SyncDiscovery();
+  private readonly bleDiscovery: BleDiscovery;
+  private readonly gallerySaver: PcGallerySaver;
   private initialized: boolean = false;
   private initPromise: Promise<void> | null = null;
   private syncing: boolean = false;
+
+  private pcSession: P2pSession | null = null;
+  private pcToken: CancelToken | null = null;
+  private pcRunning: boolean = false;
+  private pcLastJobIdValue: string = '';
 
   private started: boolean = false;
   private observerRegistered: boolean = false;
@@ -67,6 +138,8 @@ export class PhotoSyncManager {
 
   private constructor(context: common.UIAbilityContext) {
     this.context = context;
+    this.bleDiscovery = new BleDiscovery(context);
+    this.gallerySaver = new PcGallerySaver(context);
   }
 
   static get(context: common.UIAbilityContext): PhotoSyncManager {
@@ -127,6 +200,40 @@ export class PhotoSyncManager {
     return this.store.lastSyncAtMs;
   }
 
+  /** P2P 密钥可用（已保存或可由 token 兼容派生）。 */
+  hasP2pKey(): boolean {
+    return this.store.p2pKey.length > 0 || this.store.token.length > 0;
+  }
+
+  p2pPort(): number {
+    return this.store.p2pPort;
+  }
+
+  relayConfig(): SyncRelayConfig | null {
+    return this.store.relayConfig();
+  }
+
+  relayHost(): string {
+    return this.store.relayHost;
+  }
+
+  relayPort(): number {
+    return this.store.relayPort;
+  }
+
+  relayRoom(): string {
+    return this.store.relayRoom;
+  }
+
+  pcLastJobId(): string {
+    return this.pcLastJobIdValue.length > 0
+      ? this.pcLastJobIdValue : this.store.pcLastJobId;
+  }
+
+  isPcRunning(): boolean {
+    return this.pcRunning;
+  }
+
   /** 最近一次自动同步状态文案；页面可通过 setStatusListener 订阅更新。 */
   autoStatusText(): string {
     return this.autoStatus;
@@ -140,11 +247,37 @@ export class PhotoSyncManager {
   // 发现 / 连接 / 配对
   // ---------------------------------------------------------------------
 
-  /** 扫描局域网中的电脑；无 Wi-Fi/以太网时给出明确提示。 */
-  async discover(): Promise<SyncEndpoint[]> {
+  /**
+   * 扫描局域网中的电脑：UDP 与 BLE 并行；BLE 票据优先合并到同一 IP 的端点。
+   * 无 Wi-Fi/以太网时给出明确提示；BLE 不可用不影响 UDP 结果。
+   */
+  async discover(requestBlePermission: boolean = true): Promise<DiscoveryOutcome> {
     await this.init();
     await this.ensureLocalNetwork();
-    return this.discovery.discover();
+    let udpError = '';
+    const udpTask: Promise<SyncEndpoint[]> = this.discovery.discover()
+      .catch((err: Error): SyncEndpoint[] => {
+        udpError = failureReason(err);
+        return [];
+      });
+    const bleTask: Promise<BleScanOutcome> = this.bleDiscovery.discover(requestBlePermission)
+      .catch((err: Error): BleScanOutcome => {
+        const outcome = new BleScanOutcome();
+        outcome.message = '蓝牙扫描失败，已改用局域网扫描';
+        return outcome;
+      });
+    const bleOutcome = await bleTask;
+    const udpList = await udpTask;
+    if (udpList.length === 0 && bleOutcome.devices.length === 0 &&
+      udpError.length > 0) {
+      throw new SyncNetworkError(udpError);
+    }
+    const merged = dedupeEndpoints(udpList.concat(bleOutcome.devices));
+    const outcome = new DiscoveryOutcome();
+    outcome.endpoints = merged;
+    outcome.bleAvailable = bleOutcome.available;
+    outcome.bleMessage = bleOutcome.message;
+    return outcome;
   }
 
   /** 手动输入 IP 时先 ping 一次，拿到电脑名后再进入配对流程。 */
@@ -291,15 +424,19 @@ export class PhotoSyncManager {
   }
 
   /**
-   * 使用 6 位配对码绑定电脑并保存 token。
+   * 使用 6 位配对码或 BLE 一次性票据绑定电脑并保存 token 与 P2P v2 密钥。
+   *
+   * 蓝牙票据优先：端点带有效 ticket 时不再要求输入 6 位码。
    *
    * @throws SyncAuthError 配对码错误/过频。
    * @throws SyncNetworkError 电脑不可达。
    */
   async pair(endpoint: SyncEndpoint, code: string): Promise<SyncConnectionOutcome> {
     await this.init();
-    if (!isValidPairingCode(code)) {
-      throw new SyncProtocolError('配对码应为 6 位数字');
+    const ticket = endpoint.ticket.trim().toLowerCase();
+    const hasTicket = isValidBleTicket(ticket);
+    if (!hasTicket && !isValidPairingCode(code)) {
+      throw new SyncProtocolError('请输入 6 位数字配对码或靠近电脑使用蓝牙配对');
     }
     if (!isValidIpv4(endpoint.ip)) {
       throw new SyncProtocolError(`电脑 IP 无效：${endpoint.ip}`);
@@ -307,18 +444,30 @@ export class PhotoSyncManager {
     if (!isValidPort(endpoint.port)) {
       throw new SyncProtocolError(`电脑端口无效：${endpoint.port}`);
     }
+    const clientKey = await randomBytesHex(32);
     const credentials = await this.client.pair(
       endpoint.ip,
       endpoint.port,
-      code,
-      this.deviceName()
+      hasTicket ? '' : code,
+      this.deviceName(),
+      clientKey,
+      hasTicket ? ticket : ''
     );
+    let p2pKey = credentials.p2pKey;
+    if (p2pKey.length === 0) {
+      // 旧电脑未返回 p2pKey：按协议兼容公式从 token 派生。
+      p2pKey = await deriveLegacyP2pKey(credentials.token);
+    }
     this.store.savePairing(
       endpoint.ip,
       endpoint.port,
       credentials.token,
-      credentials.serverName
+      credentials.serverName,
+      p2pKey,
+      credentials.p2pPort,
+      credentials.relay
     );
+    await this.closePcSession();
     const saved = new SyncEndpoint(credentials.serverName, endpoint.ip, endpoint.port);
     // 配对已成功；状态查询失败不影响绑定结果。
     try {
@@ -341,11 +490,19 @@ export class PhotoSyncManager {
     }
   }
 
-  /** 解除配对：停止自动同步并清空 token 与同步标记。 */
+  /** 解除配对：停止自动同步、关闭 P2P 会话并清空 token/密钥与同步标记。 */
   async unpair(): Promise<void> {
     await this.init();
     this.cancelAutoTimer();
     this.stopAutoObserver();
+    const token = this.pcToken;
+    if (token !== null) {
+      token.cancel();
+    }
+    await this.closePcSession();
+    this.pcRunning = false;
+    this.pcToken = null;
+    this.pcLastJobIdValue = '';
     this.store.clearPairing();
     this.autoStatus = '已解除配对，自动同步已关闭';
     this.notifyStatus();
@@ -758,6 +915,440 @@ export class PhotoSyncManager {
   }
 
   // ---------------------------------------------------------------------
+  // 电脑处理（P2P v2）
+  // ---------------------------------------------------------------------
+
+  /** 保存/清除远程中继配置；有变化时关闭旧 P2P 连接。 */
+  async saveRelaySettings(host: string, port: number, room: string): Promise<void> {
+    await this.init();
+    const trimmedHost = host.trim();
+    const trimmedRoom = room.trim().toLowerCase();
+    if (trimmedHost.length === 0 && trimmedRoom.length === 0) {
+      this.store.clearRelay();
+      await this.closePcSession();
+      return;
+    }
+    const relay = new SyncRelayConfig(trimmedHost, port, trimmedRoom);
+    if (!relay.isValid()) {
+      throw new SyncProtocolError('中继地址、端口或房间号无效');
+    }
+    this.store.saveRelay(relay.host, relay.port, relay.room);
+    await this.closePcSession();
+  }
+
+  /** 获取 p2pKey：优先用配对时保存的值；旧配对按 token 兼容派生并写回。 */
+  private async ensureP2pKey(): Promise<string> {
+    const stored = this.store.p2pKey;
+    if (stored.length > 0) {
+      return stored;
+    }
+    const token = this.store.token;
+    if (!isValidToken(token)) {
+      throw new SyncProtocolError('尚未配对电脑');
+    }
+    const derived = await deriveLegacyP2pKey(token);
+    this.store.saveP2pKey(derived);
+    return derived;
+  }
+
+  private async buildP2pConfig(): Promise<P2pConnectConfig> {
+    const config = new P2pConnectConfig();
+    config.p2pKeyHex = await this.ensureP2pKey();
+    config.deviceName = this.deviceName();
+    config.tempDir = `${this.context.cacheDir}/pc_results`;
+    const relay = this.store.relayConfig();
+    if (relay !== null) {
+      config.useRelay = true;
+      config.relayHost = relay.host;
+      config.relayPort = relay.port;
+      config.relayRoom = relay.room;
+    } else {
+      config.useRelay = false;
+      config.host = this.store.ip;
+      config.port = this.store.p2pPort;
+      if (!isValidIpv4(config.host) || !isValidPort(config.port)) {
+        throw new SyncProtocolError('电脑 P2P 地址无效，请重新配对或重新发现电脑');
+      }
+    }
+    return config;
+  }
+
+  private async openPcSession(token: CancelToken): Promise<P2pSession> {
+    const existing = this.pcSession;
+    if (existing !== null) {
+      if (existing.isOpen()) {
+        return existing;
+      }
+      try {
+        await existing.close();
+      } catch (err) {
+        // 旧连接已断开
+      }
+      this.pcSession = null;
+    }
+    let config = await this.buildP2pConfig();
+    try {
+      const session = await P2pClient.open(config, token);
+      this.pcSession = session;
+      return session;
+    } catch (err) {
+      // 保存的 IP 可能因 DHCP 变化失效：UDP 发现同一台电脑后更新地址重试一次。
+      if (!(err instanceof P2pNetworkError) || config.useRelay ||
+        token.isCancelled()) {
+        throw err as Error;
+      }
+      let discovered: SyncEndpoint[] = [];
+      try {
+        discovered = await this.discovery.discover();
+      } catch (discoverErr) {
+        discovered = [];
+      }
+      token.throwIfCancelled();
+      let candidate: SyncEndpoint | null = null;
+      const savedName = this.store.computerName;
+      for (let i = 0; i < discovered.length; i++) {
+        if (savedName.length > 0 &&
+          discovered[i].name.toLowerCase() === savedName.toLowerCase()) {
+          candidate = discovered[i];
+          break;
+        }
+      }
+      if (candidate === null && discovered.length > 0) {
+        candidate = discovered[0];
+      }
+      if (candidate === null) {
+        throw err as Error;
+      }
+      this.store.updateEndpoint(candidate.ip, candidate.port, candidate.name);
+      config = await this.buildP2pConfig();
+      const retry = await P2pClient.open(config, token);
+      this.pcSession = retry;
+      return retry;
+    }
+  }
+
+  private async closePcSession(): Promise<void> {
+    const session = this.pcSession;
+    this.pcSession = null;
+    if (session !== null) {
+      try {
+        await session.close();
+      } catch (err) {
+        // 已断开
+      }
+    }
+  }
+
+  /** 连接电脑并拉取工作流列表；每次调用使用独立短连接。 */
+  async listWorkflows(): Promise<P2pWorkflow[]> {
+    await this.init();
+    if (!this.store.isPaired()) {
+      throw new SyncProtocolError('尚未配对电脑');
+    }
+    if (this.syncing) {
+      throw new SyncProtocolError('另一个同步任务正在进行，请稍候');
+    }
+    const token = new CancelToken();
+    try {
+      const session = await this.openPcSession(token);
+      return await session.listWorkflows(token);
+    } finally {
+      await this.closePcSession();
+    }
+  }
+
+  /**
+   * 查询可自动批量处理的“新照片”（不标记自动同步、不影响自动同步水位）。
+   *
+   * 水位取最近一次电脑处理成功照片的最大 DATE_ADDED；首次使用回看 7 天。
+   * 结果图（文件名以 `_pc` 结尾）不计入候选，避免循环处理。
+   */
+  async queryProcessCandidates(limit: number = P2P_MAX_BATCH_PHOTOS):
+    Promise<PcPhotoInput[]> {
+    await this.init();
+    const safeLimit = Math.max(1, Math.min(P2P_MAX_BATCH_PHOTOS,
+      Math.floor(Number.isFinite(limit) ? limit : P2P_MAX_BATCH_PHOTOS)));
+    const watermark = this.store.pcWatermarkSeconds;
+    const base = watermark > 0
+      ? watermark : Math.max(0, currentSeconds() - PC_FIRST_BATCH_WINDOW_SECONDS);
+    let helper: photoAccessHelper.PhotoAccessHelper;
+    try {
+      helper = photoAccessHelper.getPhotoAccessHelper(this.context);
+    } catch (err) {
+      throw new Error('无法访问系统相册');
+    }
+    const predicates = new dataSharePredicates.DataSharePredicates();
+    predicates.equalTo(photoAccessHelper.PhotoKeys.PHOTO_TYPE,
+      photoAccessHelper.PhotoType.IMAGE);
+    predicates.orderByDesc(photoAccessHelper.PhotoKeys.DATE_ADDED);
+    predicates.limit(PC_SCAN_ROW_LIMIT, 0);
+    const options: photoAccessHelper.FetchOptions = {
+      fetchColumns: [
+        photoAccessHelper.PhotoKeys.URI,
+        photoAccessHelper.PhotoKeys.DISPLAY_NAME,
+        photoAccessHelper.PhotoKeys.SIZE,
+        photoAccessHelper.PhotoKeys.DATE_ADDED
+      ],
+      predicates: predicates
+    };
+    const result = await helper.getAssets(options);
+    const collected: PcPhotoInput[] = [];
+    try {
+      const count = result.getCount();
+      for (let i = 0; i < count && collected.length < safeLimit; i++) {
+        try {
+          const asset = await result.getObjectByPosition(i);
+          const uri = typeof asset.uri === 'string' ? asset.uri : '';
+          if (uri.length === 0) {
+            continue;
+          }
+          if (this.store.isPcProcessed(uri)) {
+            continue;
+          }
+          const dateSeconds = normalizeDateSeconds(
+            readAssetNumber(asset, photoAccessHelper.PhotoKeys.DATE_ADDED));
+          if (dateSeconds <= 0) {
+            continue;
+          }
+          // 倒序查询：早于水位即可停止。
+          if (dateSeconds < base) {
+            break;
+          }
+          const displayName = sanitizeUploadFilename(
+            readAssetString(asset, photoAccessHelper.PhotoKeys.DISPLAY_NAME));
+          if (isPcResultFilename(displayName)) {
+            continue;
+          }
+          const input = new PcPhotoInput();
+          input.uri = uri;
+          input.displayName = displayName;
+          input.dateAddedSeconds = dateSeconds;
+          collected.push(input);
+        } catch (err) {
+          // 单条读取失败不影响其他照片
+        }
+      }
+    } finally {
+      try {
+        result.close();
+      } catch (err) {
+        // 已关闭
+      }
+    }
+    // 按时间升序处理，保证批次内从旧到新推进水位。
+    const ordered: PcPhotoInput[] = [];
+    for (let i = collected.length - 1; i >= 0; i--) {
+      ordered.push(collected[i]);
+    }
+    return ordered;
+  }
+
+  /**
+   * 批量电脑处理：连接一次，逐张上传/处理/接收结果并保存到系统相册。
+   * 原图只读不删除；失败项保留原图并返回可读原因。
+   *
+   * @param advanceWatermark 自动批量处理传 true（按成功照片推进处理水位）；
+   *   手动选片传 false，避免把用户尚未处理的照片跳过。
+   */
+  async processPhotosWithPc(items: PcPhotoInput[], workflow: P2pWorkflow,
+    advanceWatermark: boolean,
+    onProgress: ((progress: PcProcessProgress) => void) | null): Promise<PcProcessOutcome> {
+    await this.init();
+    const outcome = new PcProcessOutcome();
+    outcome.total = items.length;
+    if (items.length === 0) {
+      outcome.message = '没有选择照片';
+      return outcome;
+    }
+    if (items.length > P2P_MAX_BATCH_PHOTOS) {
+      outcome.message = `一次最多处理 ${P2P_MAX_BATCH_PHOTOS} 张，请分批选择`;
+      return outcome;
+    }
+    if (!this.store.isPaired()) {
+      outcome.message = '尚未配对电脑';
+      return outcome;
+    }
+    if (this.syncing) {
+      outcome.message = '另一个同步任务正在进行，请稍候';
+      return outcome;
+    }
+    if (workflow === null || workflow === undefined || workflow.id.length === 0) {
+      outcome.message = '请先选择电脑工作流';
+      return outcome;
+    }
+    const token = new CancelToken();
+    this.pcToken = token;
+    this.pcRunning = true;
+    this.syncing = true;
+    let saved = 0;
+    let cancelled = false;
+    let connectionFailure = '';
+    const failures: SyncFailure[] = [];
+    const pendingSaves: PcSaveItem[] = [];
+    let useDialogForRest = false;
+    try {
+      for (let index = 0; index < items.length; index++) {
+        if (token.isCancelled()) {
+          cancelled = true;
+          break;
+        }
+        const item = items[index];
+        this.emitPcProgress(onProgress, P2pStage.CONNECTING, index + 1,
+          items.length, item.displayName, 0, 0);
+        let session: P2pSession;
+        try {
+          session = await this.openPcSession(token);
+        } catch (err) {
+          if (token.isCancelled()) {
+            cancelled = true;
+            break;
+          }
+          connectionFailure = failureReason(err as Error);
+          if (err instanceof P2pAuthError) {
+            this.markRepairRequired();
+          }
+          break;
+        }
+        const input = new P2pUploadInput();
+        input.uri = item.uri;
+        input.fileName = sanitizeUploadFilename(item.displayName);
+        input.workflowId = workflow.id;
+        try {
+          const result: P2pProcessedPhoto = await session.processPhoto(input,
+            (progress: P2pProgress): void => {
+              this.emitPcProgress(onProgress, progress.stage, index + 1,
+                items.length, item.displayName, progress.fraction,
+                progress.jobPercent);
+            }, token);
+          outcome.processed++;
+          this.pcLastJobIdValue = result.jobId;
+          this.emitPcProgress(onProgress, P2pStage.SAVING, index + 1,
+            items.length, item.displayName, 1, 100);
+          let saveHandled = false;
+          if (useDialogForRest) {
+            pendingSaves.push(new PcSaveItem(result.resultPath, result.savedName));
+            saveHandled = true;
+          } else {
+            const attempt = await this.gallerySaver.saveOne(result.resultPath,
+              result.savedName);
+            if (attempt.status === PcSaveStatus.OK) {
+              saved++;
+              saveHandled = true;
+              await removeFileQuietly(result.resultPath);
+            } else if (attempt.status === PcSaveStatus.NEED_DIALOG) {
+              // 受限写权限不可用时，后续结果直接积累，最后统一弹一次系统确认。
+              useDialogForRest = true;
+              saveHandled = true;
+              pendingSaves.push(new PcSaveItem(result.resultPath, result.savedName));
+            } else {
+              failures.push(new SyncFailure(item.displayName, attempt.reason));
+              await removeFileQuietly(result.resultPath);
+            }
+          }
+          if (advanceWatermark && saveHandled) {
+            this.store.markPcProcessed(result.jobId, item.dateAddedSeconds, Date.now(),
+              item.uri);
+          }
+        } catch (err) {
+          if (token.isCancelled() || err instanceof OperationCancelledError) {
+            cancelled = true;
+            break;
+          }
+          if (err instanceof P2pAuthError) {
+            failures.push(new SyncFailure(item.displayName, err.message));
+            this.markRepairRequired();
+            connectionFailure = err.message;
+            await this.closePcSession();
+            break;
+          }
+          failures.push(new SyncFailure(item.displayName, failureReason(err as Error)));
+          const current = this.pcSession;
+          if (current !== null && !current.isOpen()) {
+            await this.closePcSession();
+          }
+          if (err instanceof P2pProtocolError || err instanceof P2pNetworkError ||
+            err instanceof SyncFileError) {
+            await this.closePcSession();
+          }
+        }
+      }
+    } finally {
+      // 权限不足的结果统一走一次系统“创建媒体资产”确认弹窗。
+      if (pendingSaves.length > 0 && !cancelled && !token.isCancelled()) {
+        try {
+          const batch = await this.gallerySaver.saveBatch(pendingSaves);
+          saved += batch.saved;
+          for (let i = 0; i < batch.failedItems.length; i++) {
+            failures.push(new SyncFailure(batch.failedItems[i].name,
+              batch.cancelled ? '保存已取消' : '保存到相册失败'));
+          }
+        } catch (err) {
+          for (let i = 0; i < pendingSaves.length; i++) {
+            failures.push(new SyncFailure(pendingSaves[i].name, '保存到相册失败'));
+          }
+        }
+      }
+      for (let i = 0; i < pendingSaves.length; i++) {
+        await removeFileQuietly(pendingSaves[i].path);
+      }
+      await this.closePcSession();
+      this.syncing = false;
+      this.pcRunning = false;
+      this.pcToken = null;
+    }
+    outcome.savedCount = saved;
+    outcome.cancelled = cancelled;
+    outcome.failures = failures;
+    outcome.connectionFailure = connectionFailure;
+    if (cancelled) {
+      outcome.message = saved > 0
+        ? `已取消处理 · 已保存 ${saved} 张` : '已取消处理';
+    } else if (connectionFailure.length > 0 && saved === 0 && failures.length === 0) {
+      outcome.message = `处理失败：${connectionFailure}`;
+    } else if (failures.length === 0 && saved > 0) {
+      outcome.message = `已处理 ${outcome.processed} 张，保存 ${saved} 张到系统相册`;
+    } else {
+      outcome.message = `处理完成：已保存 ${saved} 张，失败 ${failures.length} 张`;
+      if (connectionFailure.length > 0) {
+        outcome.message += `\n${connectionFailure}`;
+      }
+    }
+    return outcome;
+  }
+
+  /** UI 取消按钮：取消令牌并关闭当前 P2P 连接（尽力发送 CANCEL）。 */
+  cancelPcProcessing(): void {
+    const token = this.pcToken;
+    if (token !== null) {
+      token.cancel();
+    }
+    const session = this.pcSession;
+    if (session !== null) {
+      session.abort();
+    }
+  }
+
+  private emitPcProgress(callback: ((progress: PcProcessProgress) => void) | null,
+    stage: P2pStage, current: number, total: number, fileName: string,
+    fraction: number, jobPercent: number): void {
+    if (callback === null) {
+      return;
+    }
+    try {
+      const progress = new PcProcessProgress();
+      progress.stage = stage;
+      progress.current = current;
+      progress.total = total;
+      progress.fileName = fileName;
+      progress.fraction = Math.max(0, Math.min(1, fraction));
+      progress.jobPercent = Math.max(0, Math.min(100, jobPercent));
+      callback(progress);
+    } catch (err) {
+      // 进度回调异常不影响处理
+    }
+  }
+
+  // ---------------------------------------------------------------------
   // 内部实现
   // ---------------------------------------------------------------------
 
@@ -882,6 +1473,25 @@ function currentSeconds(): number {
   return Math.floor(Date.now() / 1000);
 }
 
+/** 电脑处理结果文件名以 `_pc` 结尾（扩展名前），避免自动批量反复处理结果图。 */
+function isPcResultFilename(name: string): boolean {
+  const lower = name.trim().toLowerCase();
+  const dot = lower.lastIndexOf('.');
+  const base = dot > 0 ? lower.substring(0, dot) : lower;
+  return base.endsWith('_pc');
+}
+
+async function removeFileQuietly(path: string): Promise<void> {
+  if (path.length === 0) {
+    return;
+  }
+  try {
+    await fileIo.unlink(path);
+  } catch (err) {
+    // 文件不存在或已被清理
+  }
+}
+
 function isPhotoPermissionDenied(err: Error): boolean {
   const be = err as BusinessError;
   return be !== undefined && be !== null && (be.code === 13900012 || be.code === 201);
@@ -890,6 +1500,12 @@ function isPhotoPermissionDenied(err: Error): boolean {
 function failureReason(err: Error): string {
   if (err instanceof SyncException) {
     return err.message;
+  }
+  if (err instanceof P2pException) {
+    return err.message;
+  }
+  if (err instanceof OperationCancelledError) {
+    return '操作已取消';
   }
   const be = err as BusinessError;
   if (be !== undefined && be !== null && typeof be.message === 'string' &&

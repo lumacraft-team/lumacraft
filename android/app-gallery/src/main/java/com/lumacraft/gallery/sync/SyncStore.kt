@@ -32,6 +32,62 @@ class SyncStore(context: Context) {
     val computerName: String?
         get() = prefs.getString(KEY_NAME, null)?.trim()?.ifBlank { null }
 
+    /**
+     * P2P v2 长期密钥（64 位十六进制）。
+     *
+     * 优先使用配对响应保存的 p2pKey；旧配对（v1）没有该字段时按协议兼容公式
+     * `SHA256(tokenBytes || "LumaCraft-P2P-Key-v1")` 从 token 派生，无需重新配对。
+     */
+    val p2pKey: String?
+        get() {
+            val stored = prefs.getString(KEY_P2P_KEY, null)?.trim()?.lowercase()
+            if (stored != null && SyncProtocol.isValidHex64(stored)) return stored
+            val tokenValue = token ?: return null
+            return SyncProtocol.deriveLegacyP2pKey(tokenValue)
+        }
+
+    val hasP2pKey: Boolean get() = !p2pKey.isNullOrBlank()
+
+    /** 电脑 P2P 端口；缺失或非法时回退默认 47823。 */
+    val p2pPort: Int
+        get() = prefs.getInt(KEY_P2P_PORT, SyncProtocol.P2P_PORT)
+            .takeIf { SyncProtocol.isValidPort(it) }
+            ?: SyncProtocol.P2P_PORT
+
+    /** 已配置的中继；host/port/room 任一无效时返回 null（走局域网直连）。 */
+    val relay: RelayInfo?
+        get() {
+            val host = prefs.getString(KEY_RELAY_HOST, null)?.trim().orEmpty()
+            val room = prefs.getString(KEY_RELAY_ROOM, null)?.trim().orEmpty()
+            val relayPort = prefs.getInt(KEY_RELAY_PORT, SyncProtocol.RELAY_PORT)
+            val info = RelayInfo(host = host, port = relayPort, room = room)
+            return info.takeIf { it.isValid }
+        }
+
+    val relayHost: String?
+        get() = prefs.getString(KEY_RELAY_HOST, null)?.trim()?.ifBlank { null }
+
+    val relayPort: Int
+        get() = prefs.getInt(KEY_RELAY_PORT, SyncProtocol.RELAY_PORT)
+            .takeIf { SyncProtocol.isValidPort(it) }
+            ?: SyncProtocol.RELAY_PORT
+
+    val relayRoom: String?
+        get() = prefs.getString(KEY_RELAY_ROOM, null)?.trim()?.ifBlank { null }
+
+    /** 最近一次电脑处理任务的 jobId / 时间 / 媒体水位（仅展示与去重）。 */
+    val lastProcessedJobId: String?
+        get() = prefs.getString(KEY_LAST_PROCESSED_JOB_ID, null)?.trim()?.ifBlank { null }
+
+    val lastProcessedAtMs: Long
+        get() = prefs.getLong(KEY_LAST_PROCESSED_AT, 0L)
+
+    val lastProcessedDateAddedSeconds: Long
+        get() = prefs.getLong(KEY_LAST_PROCESSED_DATE_ADDED, 0L)
+
+    val lastProcessedMediaId: Long
+        get() = prefs.getLong(KEY_LAST_PROCESSED_MEDIA_ID, 0L)
+
     /** 已配对 = 同时具备电脑地址与 token。 */
     val isPaired: Boolean
         get() = !ip.isNullOrBlank() && !token.isNullOrBlank()
@@ -74,15 +130,74 @@ class SyncStore(context: Context) {
         )
     }
 
-    /** 配对成功：保存电脑地址、token 与电脑名，并清除"需要重新配对"标记。 */
+    /**
+     * 配对成功：保存电脑地址、token、电脑名与 P2P v2 凭证。
+     *
+     * [p2pKey] 缺失（旧电脑未返回）时移除旧值，读取时按 token 兼容派生；
+     * [relay] 缺失表示直连模式，同时清除旧中继配置。
+     */
     @Synchronized
-    fun savePairing(ip: String, port: Int, token: String, computerName: String) {
-        prefs.edit()
+    fun savePairing(
+        ip: String,
+        port: Int,
+        token: String,
+        computerName: String,
+        p2pKey: String? = null,
+        p2pPort: Int = SyncProtocol.P2P_PORT,
+        relay: RelayInfo? = null
+    ) {
+        val editor = prefs.edit()
             .putString(KEY_IP, ip.trim())
             .putInt(KEY_PORT, port)
             .putString(KEY_TOKEN, token.trim())
             .putString(KEY_NAME, computerName.trim())
             .putBoolean(KEY_NEEDS_REPAIR, false)
+        if (!p2pKey.isNullOrBlank() && SyncProtocol.isValidHex64(p2pKey)) {
+            editor.putString(KEY_P2P_KEY, p2pKey.lowercase())
+        } else {
+            editor.remove(KEY_P2P_KEY)
+        }
+        editor.putInt(KEY_P2P_PORT, p2pPort.takeIf { SyncProtocol.isValidPort(it) }
+            ?: SyncProtocol.P2P_PORT)
+        if (relay != null && relay.isValid) {
+            editor.putString(KEY_RELAY_HOST, relay.host)
+            editor.putInt(KEY_RELAY_PORT, relay.port)
+            editor.putString(KEY_RELAY_ROOM, relay.room.lowercase())
+        } else {
+            editor.remove(KEY_RELAY_HOST)
+            editor.remove(KEY_RELAY_PORT)
+            editor.remove(KEY_RELAY_ROOM)
+        }
+        editor.apply()
+    }
+
+    /** 保存/清除用户手动配置的中继。 */
+    @Synchronized
+    fun saveRelay(host: String?, port: Int, room: String?) {
+        val value = RelayInfo(
+            host = host?.trim().orEmpty(),
+            port = port,
+            room = room?.trim().orEmpty()
+        )
+        val editor = prefs.edit()
+        if (value.isValid) {
+            editor.putString(KEY_RELAY_HOST, value.host)
+            editor.putInt(KEY_RELAY_PORT, value.port)
+            editor.putString(KEY_RELAY_ROOM, value.room.lowercase())
+        } else {
+            editor.remove(KEY_RELAY_HOST)
+            editor.remove(KEY_RELAY_PORT)
+            editor.remove(KEY_RELAY_ROOM)
+        }
+        editor.apply()
+    }
+
+    @Synchronized
+    fun clearRelay() {
+        prefs.edit()
+            .remove(KEY_RELAY_HOST)
+            .remove(KEY_RELAY_PORT)
+            .remove(KEY_RELAY_ROOM)
             .apply()
     }
 
@@ -148,6 +263,31 @@ class SyncStore(context: Context) {
         editor.apply()
     }
 
+    /**
+     * 记录一次电脑处理任务（仅用于展示与“新照片”批次去重，不影响自动同步水位）。
+     */
+    @Synchronized
+    fun markProcessed(
+        jobId: String?,
+        mediaId: Long,
+        dateAddedSeconds: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val editor = prefs.edit().putLong(KEY_LAST_PROCESSED_AT, nowMs)
+        if (!jobId.isNullOrBlank()) {
+            editor.putString(KEY_LAST_PROCESSED_JOB_ID, jobId)
+        }
+        if (mediaId > 0L && mediaId > prefs.getLong(KEY_LAST_PROCESSED_MEDIA_ID, 0L)) {
+            editor.putLong(KEY_LAST_PROCESSED_MEDIA_ID, mediaId)
+        }
+        if (dateAddedSeconds > 0L &&
+            dateAddedSeconds > prefs.getLong(KEY_LAST_PROCESSED_DATE_ADDED, 0L)
+        ) {
+            editor.putLong(KEY_LAST_PROCESSED_DATE_ADDED, dateAddedSeconds)
+        }
+        editor.apply()
+    }
+
     /** 自动同步处理完一批照片后强制推进水位（即使个别失败也不再反复重试）。 */
     @Synchronized
     fun advanceWatermark(seconds: Long) {
@@ -183,6 +323,15 @@ class SyncStore(context: Context) {
         const val KEY_PORT = "pc_port"
         const val KEY_TOKEN = "pair_token"
         const val KEY_NAME = "pc_name"
+        const val KEY_P2P_KEY = "p2p_key"
+        const val KEY_P2P_PORT = "p2p_port"
+        const val KEY_RELAY_HOST = "relay_host"
+        const val KEY_RELAY_PORT = "relay_port"
+        const val KEY_RELAY_ROOM = "relay_room"
+        const val KEY_LAST_PROCESSED_JOB_ID = "last_processed_job_id"
+        const val KEY_LAST_PROCESSED_AT = "last_processed_at"
+        const val KEY_LAST_PROCESSED_DATE_ADDED = "last_processed_date_added"
+        const val KEY_LAST_PROCESSED_MEDIA_ID = "last_processed_media_id"
         const val KEY_AUTO_SYNC = "auto_sync"
         const val KEY_LAST_SYNC_AT = "last_sync_at"
         const val KEY_LAST_DATE_ADDED = "last_sync_date_added"

@@ -6,7 +6,7 @@
         xmlns:conv="clr-namespace:LumaCraft.Studio.Converters"
         Title="手机同步"
         Width="720"
-        Height="760"
+        Height="920"
         MinWidth="620"
         MinHeight="560"
         WindowStyle="None"
@@ -222,6 +222,164 @@
                     </StackPanel>
                 </Border>
 
+                <!-- ============================ P2P 通道与蓝牙 ============================ -->
+                <Border Style="{StaticResource CardBorder}" Padding="16,14" Margin="0,0,0,12">
+                    <StackPanel>
+                        <Grid>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="9" Height="9" VerticalAlignment="Center">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="{DynamicResource Token.TextTertiaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding P2PListening}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource Token.SuccessBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock Text="{Binding P2PStateText}"
+                                           Style="{StaticResource H2Text}"
+                                           Margin="8,0,0,0"
+                                           VerticalAlignment="Center" />
+                                <Border Background="{DynamicResource Token.BgInsetBrush}"
+                                        BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="5"
+                                        Padding="7,2"
+                                        Margin="10,0,0,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding P2PPortText}"
+                                               FontFamily="{StaticResource MonoFont}"
+                                               FontSize="9.5"
+                                               Foreground="{DynamicResource Token.TextTertiaryBrush}" />
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="{Binding P2PDetailText}"
+                                   Style="{StaticResource CaptionText}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,8,0,0" />
+
+                        <Border Background="{DynamicResource Token.BgInsetBrush}"
+                                BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12,10"
+                                Margin="0,12,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="蓝牙配对票据"
+                                               Style="{StaticResource LabelText}" />
+                                    <TextBlock Text="{Binding BleTicketDisplay}"
+                                               FontFamily="{StaticResource MonoFont}"
+                                               FontSize="19"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource Token.AccentBrush}"
+                                               Margin="0,3,0,3" />
+                                    <TextBlock Text="{Binding BleStatusText}"
+                                               Style="{StaticResource CaptionText}" />
+                                    <TextBlock Text="{Binding BleHintText}"
+                                               Style="{StaticResource CaptionText}"
+                                               TextWrapping="Wrap"
+                                               MaxWidth="430"
+                                               Margin="0,5,0,0" />
+                                </StackPanel>
+                                <Button Grid.Column="1"
+                                        Style="{StaticResource GhostButton}"
+                                        Content="复制票据"
+                                        Height="30"
+                                        VerticalAlignment="Center"
+                                        Command="{Binding CopyBleTicketCommand}"
+                                        AutomationProperties.Name="复制蓝牙配对票据" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- ============================ 远程中继 ============================ -->
+                <Border Style="{StaticResource CardBorder}" Padding="16,14" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="远程中继（跨网络传输）" Style="{StaticResource H2Text}" />
+
+                        <CheckBox Style="{StaticResource LumaCheckBox}"
+                                  Content="启用远程中继"
+                                  IsChecked="{Binding RelayEnabled, Mode=TwoWay}"
+                                  Margin="0,9,0,0"
+                                  AutomationProperties.Name="启用远程中继" />
+
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="86" />
+                                <ColumnDefinition Width="118" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="中继地址" Style="{StaticResource LabelText}" />
+                                <TextBox Style="{StaticResource LumaTextBox}"
+                                         Text="{Binding RelayHost, UpdateSourceTrigger=PropertyChanged}"
+                                         Margin="0,4,0,0"
+                                         AutomationProperties.Name="中继地址" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                <TextBlock Text="端口" Style="{StaticResource LabelText}" />
+                                <TextBox Style="{StaticResource LumaTextBox}"
+                                         Text="{Binding RelayPortText, UpdateSourceTrigger=PropertyChanged}"
+                                         Margin="0,4,0,0"
+                                         AutomationProperties.Name="中继端口" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="8,0,0,0">
+                                <TextBlock Text="房间号" Style="{StaticResource LabelText}" />
+                                <TextBox Style="{StaticResource LumaTextBox}"
+                                         Text="{Binding RelayRoom, UpdateSourceTrigger=PropertyChanged}"
+                                         Margin="0,4,0,0"
+                                         AutomationProperties.Name="中继房间号" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid Margin="0,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding RelayStatusText}"
+                                       Style="{StaticResource CaptionText}"
+                                       TextWrapping="Wrap"
+                                       VerticalAlignment="Center" />
+                            <Button Grid.Column="1"
+                                    Style="{StaticResource SecondaryButton}"
+                                    Content="保存中继设置"
+                                    Height="32"
+                                    Margin="10,0,0,0"
+                                    Command="{Binding SaveRelayCommand}"
+                                    AutomationProperties.Name="保存中继设置" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- ============================ 电脑处理 ============================ -->
+                <Border Style="{StaticResource CardBorder}" Padding="16,14" Margin="0,0,0,12">
+                    <StackPanel>
+                        <Grid>
+                            <TextBlock Text="手机照片电脑处理" Style="{StaticResource H2Text}" />
+                            <TextBlock Text="{Binding WorkflowCountText}"
+                                       Style="{StaticResource CaptionText}"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                        <TextBlock Text="手机通过 P2P 选择电脑工作流并发送原图；电脑执行后把结果（文件名后缀 _pc）回传手机相册。工作流来自内置预设与用户工作流目录，同一时间只执行一个 GPU 任务。"
+                                   Style="{StaticResource SecondaryText}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,7,0,0" />
+                    </StackPanel>
+                </Border>
+
                 <!-- ============================ 接收与目录 ============================ -->
                 <Border Style="{StaticResource CardBorder}" Padding="16,14" Margin="0,0,0,12">
                     <StackPanel>
@@ -382,7 +540,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="关闭本窗口不会停止服务；服务随 Studio 启动，可在上方手动停止。Windows 防火墙需允许 TCP 47821 与 UDP 47822 入站。"
+                <TextBlock Text="关闭本窗口不会停止服务；服务随 Studio 启动，可在上方手动停止。Windows 防火墙需允许 TCP 47821（HTTP）、UDP 47822（发现）与 TCP 47823（P2P）入站；远程中继端口由服务器配置。"
                            Style="{StaticResource CaptionText}"
                            TextWrapping="Wrap"
                            MaxWidth="500" />

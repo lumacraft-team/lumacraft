@@ -326,6 +326,20 @@ export class Lut3D {
   }
 }
 
+/** 与 Android CameraLutCatalog.LutStyle 对齐的通用风格参数（AI 常用预设）。 */
+interface CameraStyle {
+  contrast?: number;
+  gamma?: number;
+  saturation?: number;
+  temperature?: number;
+  tint?: number;
+  lift?: number;
+  fade?: number;
+  shadowTint?: number[];
+  highlightTint?: number[];
+  blackAndWhite?: boolean;
+}
+
 /** 预设展示信息（UI 卡片使用），与 LutPresets 的索引一一对应。 */
 export class LutPresetInfo {
   readonly id: string;
@@ -356,8 +370,45 @@ export class LutPresets {
     new LutPresetInfo('teal-orange', '青橙', '电影感', '#0E7490', '#F97316'),
     new LutPresetInfo('bw', '黑白', '高反差', '#1F2937', '#E5E7EB'),
     new LutPresetInfo('sunset', '日落', '暖金高光', '#F59E0B', '#BE123C'),
-    new LutPresetInfo('cool', '冷调', '清冷蓝调', '#38BDF8', '#1E3A8A')
+    new LutPresetInfo('cool', '冷调', '清冷蓝调', '#38BDF8', '#1E3A8A'),
+    // 与 Android 相机 CameraLutCatalog 对齐的 AI 常用预设。
+    new LutPresetInfo('clear', '清透', '干净通透', '#BFDBFE', '#E0F2FE'),
+    new LutPresetInfo('cream', '奶油', '低对比柔光', '#FDE68A', '#FEF3C7'),
+    new LutPresetInfo('warm-food', '暖食', '暖色诱人', '#FDBA74', '#B45309'),
+    new LutPresetInfo('forest', '森林', '绿色层次', '#4ADE80', '#14532D'),
+    new LutPresetInfo('coast', '海岸', '青蓝水面', '#67E8F9', '#0E7490'),
+    new LutPresetInfo('neon', '霓虹', '洋红青蓝', '#F472B6', '#22D3EE'),
+    new LutPresetInfo('nightfall', '夜幕', '深蓝夜色', '#1E3A8A', '#0F172A')
   ];
+
+  /**
+   * AI 常用预设的通用风格参数，逐项对齐 Android CameraLutCatalog 的 LutStyle。
+   * 仅覆盖 AI 映射会用到的 id；其余预设继续使用下面的专用公式。
+   */
+  private static readonly CAMERA_STYLES: Map<string, CameraStyle> = new Map<string, CameraStyle>([
+    ['clear', { contrast: 1.07, gamma: 0.98, saturation: 1.05, temperature: 0.05 }],
+    ['cream', { contrast: 0.95, gamma: 1.0, saturation: 0.90, temperature: 0.18, fade: 0.12, lift: 0.05 }],
+    ['warm-food', {
+      contrast: 1.05, gamma: 1.0, saturation: 1.18, temperature: 0.32,
+      highlightTint: [0.9, 0.55, 0.2]
+    }],
+    ['forest', {
+      contrast: 1.10, gamma: 1.0, saturation: 1.12, temperature: 0.02, tint: 0.08,
+      shadowTint: [0.05, 0.55, 0.2]
+    }],
+    ['coast', {
+      contrast: 1.12, gamma: 1.0, saturation: 1.06, temperature: -0.15,
+      shadowTint: [0.0, 0.35, 0.75], highlightTint: [0.5, 0.45, 0.2]
+    }],
+    ['neon', {
+      contrast: 1.18, gamma: 1.0, saturation: 1.35, temperature: -0.10, tint: 0.12,
+      shadowTint: [0.7, 0.0, 0.6], highlightTint: [0.0, 0.6, 0.9]
+    }],
+    ['nightfall', {
+      contrast: 1.20, gamma: 0.92, saturation: 1.05, temperature: -0.22,
+      shadowTint: [0.05, 0.15, 0.6]
+    }]
+  ]);
 
   private static readonly cache: Map<string, Lut3D> = new Map<string, Lut3D>();
 
@@ -453,7 +504,93 @@ export class LutPresets {
       LutPresets.evalCool(r, g, b, out);
       return;
     }
+    const style: CameraStyle | undefined = LutPresets.CAMERA_STYLES.get(id);
+    if (style !== undefined) {
+      LutPresets.evalStyle(style, r, g, b, out);
+      return;
+    }
     throw new LumacraftError(`未知 LUT 预设：${id}`);
+  }
+
+  private static styleNumber(value: number | undefined, fallback: number): number {
+    return value === undefined ? fallback : value;
+  }
+
+  private static styleCurve(value: number, gamma: number, contrast: number): number {
+    const g: number = Math.min(2, Math.max(0.5, gamma));
+    const c: number = Math.min(2, Math.max(0.5, contrast));
+    const v: number = Math.pow(clamp01(value), g);
+    return (v - 0.5) * c + 0.5;
+  }
+
+  /**
+   * 通用风格公式，逐行对齐 Android CameraLutCatalog.applyStyle：
+   * 伽马/对比 → 饱和度 → 阴影/高光染色 → 色温/色调 → 褪色/提黑 → 黑白。
+   */
+  private static evalStyle(style: CameraStyle, sourceR: number, sourceG: number, sourceB: number,
+    out: Array<number>): void {
+    let r: number = clamp01(sourceR);
+    let g: number = clamp01(sourceG);
+    let b: number = clamp01(sourceB);
+    const gamma: number = LutPresets.styleNumber(style.gamma, 1.0);
+    const contrast: number = LutPresets.styleNumber(style.contrast, 1.0);
+    r = LutPresets.styleCurve(r, gamma, contrast);
+    g = LutPresets.styleCurve(g, gamma, contrast);
+    b = LutPresets.styleCurve(b, gamma, contrast);
+
+    const luma: number = luminance(r, g, b);
+    const saturation: number = LutPresets.styleNumber(style.saturation, 1.0);
+    r = luma + (r - luma) * saturation;
+    g = luma + (g - luma) * saturation;
+    b = luma + (b - luma) * saturation;
+
+    const shadow: number = clamp01(1 - luma);
+    const highlight: number = clamp01(luma);
+    const shadowTint: number[] | undefined = style.shadowTint;
+    if (shadowTint !== undefined) {
+      r += shadowTint[0] * shadow * 0.12;
+      g += shadowTint[1] * shadow * 0.12;
+      b += shadowTint[2] * shadow * 0.12;
+    }
+    const highlightTint: number[] | undefined = style.highlightTint;
+    if (highlightTint !== undefined) {
+      r += highlightTint[0] * highlight * 0.12;
+      g += highlightTint[1] * highlight * 0.12;
+      b += highlightTint[2] * highlight * 0.12;
+    }
+
+    const temperature: number = LutPresets.styleNumber(style.temperature, 0);
+    const tint: number = LutPresets.styleNumber(style.tint, 0);
+    const warm: number = temperature * (0.06 + 0.10 * shadow);
+    r += warm;
+    b -= warm;
+    g += tint * 0.06;
+    r -= tint * 0.03;
+    b -= tint * 0.03;
+
+    const fade: number = Math.min(0.5, Math.max(0, LutPresets.styleNumber(style.fade, 0)));
+    if (fade > 0) {
+      r = r * (1 - fade) + 0.5 * fade;
+      g = g * (1 - fade) + 0.5 * fade;
+      b = b * (1 - fade) + 0.5 * fade;
+    }
+    const lift: number = Math.min(0.2, Math.max(0, LutPresets.styleNumber(style.lift, 0)));
+    if (lift > 0) {
+      r = lift + r * (1 - lift);
+      g = lift + g * (1 - lift);
+      b = lift + b * (1 - lift);
+    }
+
+    if (style.blackAndWhite === true) {
+      const y: number = luminance(r, g, b);
+      r = y;
+      g = y;
+      b = y;
+    }
+
+    out[0] = clamp01(r);
+    out[1] = clamp01(g);
+    out[2] = clamp01(b);
   }
 
   private static evalFilm(r: number, g: number, b: number, out: Array<number>): void {

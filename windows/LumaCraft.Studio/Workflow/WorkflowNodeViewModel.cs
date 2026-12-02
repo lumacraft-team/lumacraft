@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using LumaCraft.Core.Grading;
 using LumaCraft.Studio.MVVM;
 
 namespace LumaCraft.Studio.Workflow;
@@ -228,6 +229,7 @@ public sealed class WorkflowNodeViewModel : ObservableObject
                 "resize" => SummarizeResize(),
                 "upscale" => SummarizeUpscale(),
                 "lut" => SummarizeLut(),
+                "curves" => SummarizeCurves(),
                 "sharpen" => SummarizeSharpen(),
                 "save" => SummarizeSave(),
                 _ => BuildGenericSummary()
@@ -291,6 +293,32 @@ public sealed class WorkflowNodeViewModel : ObservableObject
         }
 
         return lut;
+    }
+
+    private string SummarizeCurves()
+    {
+        int count = 0;
+        if (!CurveText.IsIdentity(GetParameterText("luma")))
+        {
+            count++;
+        }
+
+        if (!CurveText.IsIdentity(GetParameterText("red")))
+        {
+            count++;
+        }
+
+        if (!CurveText.IsIdentity(GetParameterText("green")))
+        {
+            count++;
+        }
+
+        if (!CurveText.IsIdentity(GetParameterText("blue")))
+        {
+            count++;
+        }
+
+        return count == 0 ? "恒等曲线" : $"{count} 条非恒等曲线";
     }
 
     private string SummarizeSharpen()

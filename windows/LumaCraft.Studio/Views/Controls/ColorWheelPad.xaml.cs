@@ -1,0 +1,234 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace LumaCraft.Studio.Views.Controls;
+
+/// <summary>
+/// 圆形 HSV 色轮：中心为中性（饱和度 0），外圈为全饱和色相环。
+///
+/// - 拖动的点映射为 <see cref="X"/>（-1..1，右=红）与 <see cref="Y"/>（-1..1，上=蓝）；
+/// - 色轮使用 WriteableBitmap 渲染，边框/标记/文字均使用 Token 画笔，明暗主题安全；
+/// - 双击色轮或点击“重置”归零。
+/// </summary>
+public partial class ColorWheelPad : UserControl
+{
+    private const int WheelPixelSize = 160;
+
+    public static readonly DependencyProperty XProperty = DependencyProperty.Register(
+        nameof(X),
+        typeof(double),
+        typeof(ColorWheelPad),
+        new FrameworkPropertyMetadata(
+            0.0,
+            FrameworkPropertyMetadataOptions.BindsTwoWayByDefault,
+            OnPositionChanged,
+            CoercePosition));
+
+    public static readonly DependencyProperty YProperty = DependencyProperty.Register(
+        nameof(Y),
+        typeof(double),
+        typeof(ColorWheelPad),
+        new FrameworkPropertyMetadata(
+            0.0,
+            FrameworkPropertyMetadataOptions.BindsTwoWayByDefault,
+            OnPositionChanged,
+            CoercePosition));
+
+    private bool _dragging;
+
+    public ColorWheelPad()
+    {
+        InitializeComponent();
+        WheelImage.Source = CreateWheelBitmap(WheelPixelSize);
+        Loaded += (_, _) => UpdateMarker();
+        SizeChanged += (_, _) => UpdateMarker();
+    }
+
+    /// <summary>水平偏移 -1..1（右为正，映射到 Red）。</summary>
+    public double X
+    {
+        get => (double)GetValue(XProperty);
+        set => SetValue(XProperty, value);
+    }
+
+    /// <summary>垂直偏移 -1..1（上为正，映射到 Blue）。</summary>
+    public double Y
+    {
+        get => (double)GetValue(YProperty);
+        set => SetValue(YProperty, value);
+    }
+
+    /// <summary>归零该色轮（X/Y 均为 0，即中心）。</summary>
+    public void Reset()
+    {
+        SetCurrentValue(XProperty, 0.0);
+        SetCurrentValue(YProperty, 0.0);
+    }
+
+    private static object CoercePosition(DependencyObject d, object baseValue)
+    {
+        double value = (double)baseValue;
+        return double.IsFinite(value) ? Math.Clamp(value, -1.0, 1.0) : 0.0;
+    }
+
+    private static void OnPositionChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        ((ColorWheelPad)d).UpdateMarker();
+    }
+
+    private (double CenterX, double CenterY, double Radius) GetGeometry()
+    {
+        double width = WheelImage.ActualWidth > 1 ? WheelImage.ActualWidth : WheelPixelSize;
+        double height = WheelImage.ActualHeight > 1 ? WheelImage.ActualHeight : WheelPixelSize;
+        double centerX = width / 2;
+        double centerY = height / 2;
+        double radius = Math.Max(1, Math.Min(width, height) / 2 - 2);
+        return (centerX, centerY, radius);
+    }
+
+    private void UpdateMarker()
+    {
+        if (PointMarker is null || Overlay is null)
+        {
+            return;
+        }
+
+        (double centerX, double centerY, double radius) = GetGeometry();
+        double left = centerX + X * radius - PointMarker.Width / 2;
+        double top = centerY - Y * radius - PointMarker.Height / 2;
+        Canvas.SetLeft(PointMarker, left);
+        Canvas.SetTop(PointMarker, top);
+    }
+
+    private void WheelBorder_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left)
+        {
+            return;
+        }
+
+        if (e.ClickCount == 2)
+        {
+            Reset();
+            e.Handled = true;
+            return;
+        }
+
+        _dragging = true;
+        WheelBorder.CaptureMouse();
+        UpdateFromPoint(e.GetPosition(WheelImage));
+        e.Handled = true;
+    }
+
+    private void WheelBorder_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_dragging || e.LeftButton != MouseButtonState.Pressed)
+        {
+            return;
+        }
+
+        UpdateFromPoint(e.GetPosition(WheelImage));
+        e.Handled = true;
+    }
+
+    private void WheelBorder_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_dragging)
+        {
+            return;
+        }
+
+        _dragging = false;
+        WheelBorder.ReleaseMouseCapture();
+        e.Handled = true;
+    }
+
+    private void ResetButton_Click(object sender, RoutedEventArgs e)
+    {
+        Reset();
+        e.Handled = true;
+    }
+
+    private void UpdateFromPoint(Point point)
+    {
+        (double centerX, double centerY, double radius) = GetGeometry();
+        double x = Math.Clamp((point.X - centerX) / radius, -1.0, 1.0);
+        double y = Math.Clamp(-(point.Y - centerY) / radius, -1.0, 1.0);
+
+        // SetCurrentValue 保留外部 TwoWay 绑定
+        SetCurrentValue(XProperty, x);
+        SetCurrentValue(YProperty, y);
+    }
+
+    private static BitmapSource CreateWheelBitmap(int size)
+    {
+        var pixels = new byte[size * size * 4];
+        double center = size / 2.0;
+        double radius = center - 1.0;
+
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                double dx = (x + 0.5 - center) / radius;
+                double dy = (y + 0.5 - center) / radius;
+                double distance = Math.Sqrt(dx * dx + dy * dy);
+                int offset = (y * size + x) * 4;
+
+                if (distance > 1.0)
+                {
+                    // 圆外透明
+                    pixels[offset + 3] = 0;
+                    continue;
+                }
+
+                double hue = Math.Atan2(dy, dx) * 180.0 / Math.PI;
+                if (hue < 0)
+                {
+                    hue += 360.0;
+                }
+
+                double saturation = Math.Clamp(distance, 0.0, 1.0);
+                (byte r, byte g, byte b) = HsvToRgb(hue, saturation, 1.0);
+
+                // 边缘 2px 做柔和抗锯齿
+                double alpha = distance > 0.97 ? (1.0 - distance) / 0.03 : 1.0;
+                pixels[offset] = b;
+                pixels[offset + 1] = g;
+                pixels[offset + 2] = r;
+                pixels[offset + 3] = (byte)Math.Round(Math.Clamp(alpha, 0, 1) * 255, MidpointRounding.AwayFromZero);
+            }
+        }
+
+        var bitmap = new WriteableBitmap(size, size, 96, 96, PixelFormats.Bgra32, null);
+        bitmap.WritePixels(new Int32Rect(0, 0, size, size), pixels, size * 4, 0);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    private static (byte R, byte G, byte B) HsvToRgb(double hue, double saturation, double value)
+    {
+        double c = value * saturation;
+        double h = hue / 60.0;
+        double x = c * (1 - Math.Abs(h % 2 - 1));
+        double m = value - c;
+
+        (double r, double g, double b) = h switch
+        {
+            >= 0 and < 1 => (c, x, 0d),
+            >= 1 and < 2 => (x, c, 0d),
+            >= 2 and < 3 => (0d, c, x),
+            >= 3 and < 4 => (0d, x, c),
+            >= 4 and < 5 => (x, 0d, c),
+            _ => (c, 0d, x)
+        };
+
+        return (
+            (byte)Math.Round(Math.Clamp(r + m, 0, 1) * 255, MidpointRounding.AwayFromZero),
+            (byte)Math.Round(Math.Clamp(g + m, 0, 1) * 255, MidpointRounding.AwayFromZero),
+            (byte)Math.Round(Math.Clamp(b + m, 0, 1) * 255, MidpointRounding.AwayFromZero));
+    }
+}

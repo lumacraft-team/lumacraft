@@ -52,6 +52,7 @@ class SyncDeviceAdapter(
             val context = binding.root.context
             binding.deviceName.text = endpoint.displayName
             binding.deviceAddress.text = endpoint.address
+            binding.deviceBluetooth.isVisible = endpoint.viaBluetooth
             binding.deviceSelected.isVisible = selected
             binding.deviceCard.setStrokeColor(
                 ContextCompat.getColor(
