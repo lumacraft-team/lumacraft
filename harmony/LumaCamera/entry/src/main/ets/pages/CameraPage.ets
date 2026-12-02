@@ -31,13 +31,14 @@ import { Interop } from '../common/Interop';
 import { Lut3D, LutPresetInfo, LutPresets, LutProcessor, MAX_LUT_PIXELS } from '../common/Lut';
 import { MediaLib } from '../common/MediaLib';
 import {
+  AiLutSelection,
   CaptureRollProbe,
   PhotoOptimizeOptions,
   PhotoOptimizeResult,
   PhotoOptimizer
 } from '../common/PhotoOptimizer';
 import { SafeArea } from '../common/SafeArea';
-import { SceneAnalyzer, SceneLutChoice, SceneLutMapper, sceneLabel } from '../common/SceneAnalyzer';
+import { SceneAnalyzer, SceneLutChoice, SceneLutMapper, SceneResult, sceneLabel } from '../common/SceneAnalyzer';
 import {
   CancelToken,
   ERR_CANCELLED,
@@ -1207,9 +1208,14 @@ struct CameraPage {
     this.lastPhotoUri = originalUri;
     Logger.info(TAG, `原图已保存：${originalUri}`);
 
-    // 原图保存成功后才运行高开销的本地自动优化；失败/取消只提示，不阻塞原图与后续副本。
+    // 原图保存成功后才运行高开销的拍后处理；失败/取消只提示，不阻塞原图。
+    // AI 增强已包含自动优化链与场景 LUT，开启时不再重复生成 `_AUTO`。
+    const aiRequested: boolean = this.effectiveAiEnabled() && !this.destroyed;
     let autoResult: PhotoOptimizeResult | undefined = undefined;
-    if (this.captureAutoOptimizeRequested && !this.destroyed) {
+    let aiResult: PhotoOptimizeResult | undefined = undefined;
+    if (aiRequested) {
+      aiResult = await this.runAiEnhance(jpeg, baseTitle, rollDegrees);
+    } else if (this.captureAutoOptimizeRequested && !this.destroyed) {
       autoResult = await this.runAutoOptimize(jpeg, baseTitle, rollDegrees);
     }
 
@@ -1255,6 +1261,12 @@ struct CameraPage {
         metadata.autoOptimizeNotes = autoResult.note;
         metadata.autoOptimizeParameters = autoResult.parameters;
       }
+      // AI 增强参数快照：场景、调参、LUT 与跳过原因。
+      if (aiResult !== undefined) {
+        metadata.aiEnhanceApplied = aiResult.ok;
+        metadata.aiEnhanceNotes = aiResult.note;
+        metadata.aiEnhanceParameters = aiResult.parameters;
+      }
       const sidecar: string = await CaptureMetadata.writeSidecar(this.context, baseTitle, metadata);
       if (sidecar.length > 0) {
         this.latestMetadataFile = sidecar;
@@ -1265,13 +1277,21 @@ struct CameraPage {
     }
 
     // 用户取消的是整段拍后处理：原图与旁车已保留，不再继续生成 AI/LUT 副本。
-    if (autoResult !== undefined && autoResult.cancelled) {
+    if ((autoResult !== undefined && autoResult.cancelled) ||
+      (aiResult !== undefined && aiResult.cancelled)) {
       return;
     }
-    if (this.effectiveAiEnabled() && !this.destroyed) {
-      // AI 自动滤镜优先：分析成片后生成自动调色副本，原图始终保留；
-      // 手动 LUT 选择与设置不被修改，关闭 AI 后继续按手动选择生成副本。
-      await this.bakeAiLutCopy(jpeg, baseTitle);
+    if (aiResult !== undefined) {
+      // AI 增强已优先执行：原图始终保留；手动 LUT 选择与设置不被修改，
+      // 关闭 AI 后继续按手动选择生成副本。
+      this.aiNote = aiResult.note;
+      if (aiResult.ok) {
+        let message: string = aiResult.note;
+        if (gyroFile.length > 0) {
+          message += ' · 陀螺仪 CSV 已记录';
+        }
+        this.toast(message);
+      }
     } else if (this.effectiveLutEnabled() && !this.destroyed) {
       await this.bakeLutCopy(jpeg, baseTitle);
     } else {
@@ -1411,111 +1431,70 @@ struct CameraPage {
   }
 
   /**
-   * AI 自动滤镜（拍摄后自动应用，非实时预览）：
-   * 1) 解码已拍摄的成片并做端侧场景分类；
-   * 2) 按场景选择一个内置 LUT 与建议强度；
-   * 3) 用现有 LutProcessor 生成调色副本并保存，原图始终保留。
+   * AI 自动滤镜（拍摄后应用，非实时预览）：
+   * 1) PhotoOptimizer 解码成片并做端侧场景分类；
+   * 2) 按全部相机参数/EXIF 做降噪、高光保护、白平衡、锐化、清晰度与输出 S 曲线；
+   * 3) 按成片场景选择 LUT 作为最后一步，另存 `_AI` 增强副本，原图始终保留。
    *
-   * 分析失败、取消或保存失败都只提示，不覆盖原图；未识别场景时保留原图不动。
+   * 与 Android `AutoOptimizer.AiOptions` 的处理顺序与场景调参一致；
+   * 未识别场景时不套 LUT，但仍执行完整自动修补。
    */
-  private async bakeAiLutCopy(jpeg: ArrayBuffer, baseTitle: string): Promise<void> {
+  private async runAiEnhance(jpeg: ArrayBuffer, baseTitle: string,
+    rollDegrees: number): Promise<PhotoOptimizeResult> {
     const token: CancelToken = new CancelToken();
     this.processingToken = token;
     this.processing = true;
     this.processingTitle = 'AI 正在分析场景';
     this.progress = 0;
-    let source: image.ImageSource | undefined = undefined;
-    let pixelMap: image.PixelMap | undefined = undefined;
-    let packer: image.ImagePacker | undefined = undefined;
     try {
-      source = image.createImageSource(jpeg);
-      if (source === undefined) {
-        throw new LumacraftError('无法解析照片数据');
-      }
-      const info: image.ImageInfo = await withTimeout(source.getImageInfo(), 5000, '读取照片信息');
-      const desired: image.Size = LutProcessor.fitToPixelBudget(
-        info.size.width, info.size.height, MAX_LUT_PIXELS);
-      const decodeOptions: image.DecodingOptions = {
-        desiredSize: desired,
-        desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
-        editable: true
+      const options: PhotoOptimizeOptions = new PhotoOptimizeOptions();
+      options.rollDegrees = rollDegrees;
+      options.rollSource = Number.isFinite(rollDegrees) ? '加速度计（拍摄时）' : '';
+      options.manualKelvin = 0;
+      options.outputSuffix = '_AI';
+      options.aiEnhance = true;
+      options.aiLutProvider = (scene: SceneResult): AiLutSelection | undefined => {
+        const choice: SceneLutChoice | undefined = SceneLutMapper.choiceFor(scene);
+        if (choice === undefined) {
+          return undefined;
+        }
+        const presetIndex: number = LutPresets.indexOfId(choice.presetId);
+        if (presetIndex <= 0) {
+          return undefined;
+        }
+        const preset: LutPresetInfo = LutPresets.getInfo(presetIndex);
+        return new AiLutSelection(
+          LutPresets.getLut(presetIndex), choice.strength, preset.id, preset.name);
       };
-      pixelMap = await withTimeout(source.createPixelMap(decodeOptions), 10000, '解码照片');
-      if (pixelMap === undefined) {
-        throw new LumacraftError('解码照片失败');
-      }
-      if (token.isCancelled()) {
-        throw new LumacraftError('已取消 AI 滤镜处理', ERR_CANCELLED);
-      }
-
-      // 只分析已解码的成片副本，不触碰实时预览（Camera Kit 预览为系统 Surface）。
-      const result = await SceneAnalyzer.analyzePixelMap(pixelMap);
-      if (token.isCancelled()) {
-        throw new LumacraftError('已取消 AI 滤镜处理', ERR_CANCELLED);
-      }
-      const choice: SceneLutChoice | undefined = SceneLutMapper.choiceFor(result);
-      if (choice === undefined) {
-        this.aiNote = 'AI 滤镜：未识别场景 · 原图保留';
-        this.toast('AI 自动滤镜未识别场景，原图已保留');
-        return;
-      }
-      const presetIndex: number = LutPresets.indexOfId(choice.presetId);
-      if (presetIndex <= 0) {
-        throw new LumacraftError(`没有可用的 AI 滤镜预设：${choice.presetId}`);
-      }
-      const preset: LutPresetInfo = LutPresets.getInfo(presetIndex);
-      this.processingTitle = `AI 滤镜：${sceneLabel(choice.scene)} · ${preset.name}`;
-
-      const lut: Lut3D = LutPresets.getLut(presetIndex);
-      await LutProcessor.applyToPixelMap(pixelMap, lut, choice.strength, token, (ratio: number) => {
-        this.progress = Math.round(ratio * 100);
-      });
-
-      packer = image.createImagePacker();
-      const packingOptions: image.PackingOption = {
-        format: 'image/jpeg',
-        quality: 92
-      };
-      const baked: ArrayBuffer = await withTimeout(
-        packer.packing(pixelMap, packingOptions), 15000, '编码 AI 滤镜照片');
-      const title: string = `${baseTitle}_ai_${preset.id}`;
-      const uri: string = await MediaLib.saveImageBuffer(this.context, baked, title);
-      this.lastPhotoUri = uri;
-      const note: string = `AI 滤镜：${sceneLabel(choice.scene)} · ${preset.name}`;
-      this.aiNote = note;
-      Logger.info(TAG, `${note} 副本已保存：${uri}`);
-      this.toast(`已保存${note}副本`);
-    } catch (error) {
-      if (hasErrorCode(error as Object, ERR_CANCELLED)) {
-        this.aiNote = 'AI 滤镜已取消 · 原图已保留';
-        this.toast('已取消 AI 滤镜处理，原图已保存');
-      } else if (formatError(error as Object).indexOf('用户取消') >= 0) {
-        this.aiNote = 'AI 滤镜已取消 · 原图已保留';
-        this.toast('已取消保存 AI 滤镜副本，原图已保留');
+      this.processingTitle = 'AI 正在生成增强副本';
+      const result: PhotoOptimizeResult = await PhotoOptimizer.optimize(
+        this.context, jpeg, baseTitle, options, token, (ratio: number): void => {
+          this.progress = Math.round(ratio * 100);
+        });
+      this.aiNote = result.note;
+      if (result.ok) {
+        this.lastPhotoUri = result.uri;
+        Logger.info(TAG, result.note);
       } else {
-        this.aiNote = 'AI 滤镜失败 · 原图已保留';
-        Logger.error(TAG, `AI 滤镜处理失败：${formatError(error as Object)}`);
-        this.toast(`AI 滤镜处理失败，原图已保留：${formatError(error as Object)}`);
+        // 失败/取消在这里提示；成功提示统一由 processCapturedJpeg 带上 CSV 信息。
+        this.toast(result.note);
       }
+      return result;
+    } catch (error) {
+      const message: string = formatError(error as Object);
+      const result: PhotoOptimizeResult = new PhotoOptimizeResult();
+      if (hasErrorCode(error as Object, ERR_CANCELLED) || message.indexOf('用户取消') >= 0) {
+        result.cancelled = true;
+        result.note = 'AI 增强已取消，原图已保留';
+      } else {
+        result.error = message;
+        result.note = `AI 增强失败，原图已保留：${message}`;
+        Logger.error(TAG, result.note);
+      }
+      this.aiNote = result.note;
+      this.toast(result.note);
+      return result;
     } finally {
-      if (packer !== undefined) {
-        try {
-          await packer.release();
-        } catch (error) {
-        }
-      }
-      if (pixelMap !== undefined) {
-        try {
-          await pixelMap.release();
-        } catch (error) {
-        }
-      }
-      if (source !== undefined) {
-        try {
-          await source.release();
-        } catch (error) {
-        }
-      }
       this.processing = false;
       this.progress = 0;
       this.processingToken = undefined;
@@ -3584,8 +3563,9 @@ struct CameraPage {
 
         this.SettingsSectionTitle('AI 滤镜')
         this.AiToggleRow()
-        Text('AI 自动滤镜只在拍摄完成后分析成片并保存调色副本，不参与实时预览；' +
-          '开启时 AI 副本优先于手动滤镜副本，但手动选择的滤镜、强度与开关不会被修改，原图始终保留。')
+        Text('AI 自动滤镜在拍摄完成后分析成片，并依据全部可用 EXIF/相机参数执行降噪、高光保护、' +
+          '白平衡、锐化、清晰度与输出色阶曲线，最后按场景选择 LUT，另存 _AI 增强副本；' +
+          '未识别场景时仍执行自动修补。AI 副本优先于 _AUTO/手动 LUT 副本，原图始终保留。')
           .fontSize(10)
           .fontColor('#8B96B2')
           .width('100%')
@@ -3619,8 +3599,8 @@ struct CameraPage {
         }
         .width('100%')
         .constraintSize({ minHeight: 56 })
-        Text('首版随拍照记录短 CSV（与照片同名）；录像版本上线后改为录像全程记录。' +
-          'CSV 位于应用沙箱，其他应用不能直接读取。')
+        Text('拍照/录像时按时间戳写入 CSV（照片 CSV 与成片同名）；CSV 位于应用沙箱，' +
+          '其他应用不能直接读取。')
           .fontSize(10)
           .fontColor('#8B96B2')
           .width('100%')
@@ -3803,7 +3783,7 @@ struct CameraPage {
           .fontColor('#E8ECF6')
         Text(this.simpleMode
           ? '简易模式下暂不应用 AI 滤镜，退出简易模式后恢复'
-          : '拍摄后自动应用：分析成片并选择合适 LUT 生成副本；开启时优先于手动滤镜副本，原图保留')
+          : '拍摄后自动应用：按相机参数修补并调色，生成 _AI 增强副本；开启时优先于手动滤镜副本')
           .fontSize(9)
           .fontColor('#8B96B2')
           .maxLines(1)
@@ -4561,9 +4541,12 @@ struct LevelOverlay {
     this.canvasContext.strokeStyle = level ? '#22D3EE'
       : (warning ? '#FBBF24' : 'rgba(255,255,255,0.72)');
     this.canvasContext.lineWidth = warning ? 2.2 : (level ? 2 : 1.4);
+    // 画一条足够长的横线，由画布边界裁剪：只画 width 在旋转后两端会缩进
+    // width/2*(1-cosθ)，导致线没有贯穿、左右留白随手机角度变化。
+    const reach: number = 0.5 * Math.sqrt(width * width + height * height);
     this.canvasContext.beginPath();
-    this.canvasContext.moveTo(-width / 2, 0);
-    this.canvasContext.lineTo(width / 2, 0);
+    this.canvasContext.moveTo(-reach, 0);
+    this.canvasContext.lineTo(reach, 0);
     this.canvasContext.stroke();
     this.canvasContext.restore();
   }

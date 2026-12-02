@@ -118,9 +118,9 @@
     <string name="auto_optimize_busy">上一张自动优化仍在进行，本次仅保存原图</string>
 
     <!-- AI 自动滤镜 -->
-    <string name="ai_filter_chip">AI 滤镜：%1$s · %2$s</string>
-    <string name="ai_filter_manual_override">已暂停 AI 滤镜（本次拍摄）</string>
-    <string name="ai_filter_off">已关闭 AI 滤镜</string>
+    <string name="ai_filter_chip">AI 增强：%1$s · %2$s</string>
+    <string name="ai_filter_manual_override">已暂停 AI 增强（本次拍摄）</string>
+    <string name="ai_filter_off">已关闭 AI 增强</string>
     <string name="ai_scene_portrait">人像</string>
     <string name="ai_scene_food">美食</string>
     <string name="ai_scene_landscape">风光</string>
@@ -129,10 +129,15 @@
     <string name="ai_scene_document">文档</string>
     <string name="ai_scene_other">自动</string>
     <string name="settings_ai_filter">AI 自动滤镜</string>
-    <string name="settings_ai_filter_hint">端侧分析取景画面并自动选择合适 LUT；手动选择滤镜会暂停本次拍摄的 AI 滤镜</string>
-    <string name="settings_ai_lut_copy">AI 滤镜写入照片</string>
-    <string name="settings_ai_lut_copy_hint">为成片额外保存一份套用 AI LUT 的副本，原图保持不变</string>
+    <string name="settings_ai_filter_hint">端侧分析取景画面并自动选择场景；拍摄后按全部相机参数/EXIF 做降噪、高光保护、白平衡、锐化与色阶曲线，最后叠加场景 LUT。手动选择滤镜会暂停本次拍摄的 AI 滤镜</string>
+    <string name="settings_ai_lut_copy">AI 增强写入照片</string>
+    <string name="settings_ai_lut_copy_hint">生成 `_AI` 增强副本（自动修补 + 输出曲线 + 场景 LUT），原图保持不变</string>
     <string name="settings_ai_requires_gl">AI 滤镜需要实时 GL 预览</string>
+    <string name="ai_enhance_progress">正在生成 AI 增强副本（降噪/高光/白平衡/曲线/LUT）%1$d%%</string>
+    <string name="ai_enhance_saved">AI 增强副本 _AI 已保存，原图未修改</string>
+    <string name="ai_enhance_failed">AI 增强失败：%1$s（原图已保留）</string>
+    <string name="ai_enhance_cancelled">已取消 AI 增强，原图已保留</string>
+    <string name="ai_enhance_busy">上一张 AI 增强仍在进行，本次仅保存原图</string>
 
     <!-- 设置 -->
     <string name="settings_title">设置</string>
@@ -167,7 +172,7 @@
     <string name="settings_gyro_hint">拍照/录像时按时间戳写入 CSV（t_ns, gx, gy, gz, qx, qy, qz, qw）；照片 CSV 与成片同名</string>
     <string name="settings_antibanding">抗闪烁</string>
     <string name="settings_section_about">关于</string>
-    <string name="settings_about_hint">LumaCamera 1.0 · 原创程序化 LUT · 端侧处理，不上传原图</string>
+    <string name="settings_about_hint">LumaCamera 1.1.2 · 原创程序化 LUT · 端侧处理，不上传原图</string>
     <string name="settings_unsupported">该设备不支持</string>
     <string name="settings_no_accelerometer">未检测到加速度传感器</string>
     <string name="settings_no_gyroscope">未检测到陀螺仪</string>

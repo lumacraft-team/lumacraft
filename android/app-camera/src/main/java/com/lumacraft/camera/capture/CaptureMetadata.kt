@@ -76,6 +76,10 @@ data class CaptureMetadata(
     val autoOptimizeApplied: Boolean? = null,
     /** `_AUTO` 副本的参数快照/跳过原因（紧凑 JSON 字符串，最多 4000 字符）。 */
     val autoOptimizeProfile: String? = null,
+    /** `_AI` 增强副本是否已成功生成；原图元数据保持 null。 */
+    val aiEnhanceApplied: Boolean? = null,
+    /** `_AI` 副本的参数快照（场景、调参、LUT、跳过原因）。 */
+    val aiEnhanceProfile: String? = null,
     val width: Int = 0,
     val height: Int = 0,
     val orientation: Int = 0,
@@ -133,6 +137,16 @@ data class CaptureMetadata(
                 null
             }
             json.put("autoOptimizeProfile", parsed ?: capped)
+        }
+        aiEnhanceApplied?.let { json.put("aiEnhanceApplied", it) }
+        if (!aiEnhanceProfile.isNullOrBlank()) {
+            val capped = aiEnhanceProfile.take(MAX_PROFILE_CHARS)
+            val parsed = try {
+                JSONObject(capped)
+            } catch (e: Exception) {
+                null
+            }
+            json.put("aiEnhanceProfile", parsed ?: capped)
         }
         json.put("width", width.coerceIn(0, 100_000))
         json.put("height", height.coerceIn(0, 100_000))
@@ -257,6 +271,15 @@ data class CaptureMetadata(
                     autoOptimizeProfile = (
                         json.optJSONObject("autoOptimizeProfile")?.toString()
                             ?: json.optString("autoOptimizeProfile", "")
+                        ).takeIf { it.isNotBlank() }?.take(MAX_PROFILE_CHARS),
+                    aiEnhanceApplied = if (json.has("aiEnhanceApplied")) {
+                        json.optBoolean("aiEnhanceApplied", false)
+                    } else {
+                        null
+                    },
+                    aiEnhanceProfile = (
+                        json.optJSONObject("aiEnhanceProfile")?.toString()
+                            ?: json.optString("aiEnhanceProfile", "")
                         ).takeIf { it.isNotBlank() }?.take(MAX_PROFILE_CHARS),
                     width = json.optInt("width", 0).coerceIn(0, 100_000),
                     height = json.optInt("height", 0).coerceIn(0, 100_000),

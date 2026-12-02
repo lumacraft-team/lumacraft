@@ -2,6 +2,7 @@ import { image } from '@kit.ImageKit';
 import { common } from '@kit.AbilityKit';
 import { sensor } from '@kit.SensorServiceKit';
 import { AutoOptimizeParameters } from './CaptureMetadata';
+import { Lut3D } from './Lut';
 import { MediaLib } from './MediaLib';
 import { SceneAnalyzer, SceneResult, SceneType, sceneLabel } from './SceneAnalyzer';
 import {
@@ -81,6 +82,14 @@ function clampByte(value: number): number {
 
 function lumaOf(r: number, g: number, b: number): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function maxChannelOf(r: number, g: number, b: number): number {
+  return Math.max(r, Math.max(g, b));
+}
+
+function minChannelOf(r: number, g: number, b: number): number {
+  return Math.min(r, Math.min(g, b));
 }
 
 function srgbToLinear(value: number): number {
@@ -232,6 +241,15 @@ export class PhotoOptimizeOptions {
   rollSource: string = '';
   /** 手动色温（K）；0 表示未手动设置。当前 UI 未暴露逐档 Kelvin。 */
   manualKelvin: number = 0;
+  /** 副本后缀：自动优化 `_AUTO`，AI 增强 `_AI`。 */
+  outputSuffix: string = '_AUTO';
+  /** 是否启用 AI 增强链（场景调参 + 输出曲线 + 自然饱和度 + 清晰度 + 场景 LUT）。 */
+  aiEnhance: boolean = false;
+  /**
+   * AI 场景 LUT 选择器。PhotoOptimizer 在成片场景分析后回调；
+   * 返回 undefined 表示该场景不套 LUT（仍然执行完整自动修补）。
+   */
+  aiLutProvider?: (scene: SceneResult) => AiLutSelection | undefined = undefined;
 }
 
 /** 优化结果；失败/取消也返回该对象，绝不把异常抛给 UI。 */
@@ -271,6 +289,93 @@ class WhiteBalancePlan {
     this.gainB = gainB;
     this.source = source;
     this.note = note;
+  }
+}
+
+/** 调用方提供的场景 LUT 选择（与 Android SceneLutMapper 的结果对齐）。 */
+export class AiLutSelection {
+  readonly lut: Lut3D;
+  readonly strength: number;
+  readonly presetId: string;
+  readonly presetName: string;
+
+  constructor(lut: Lut3D, strength: number, presetId: string, presetName: string) {
+    this.lut = lut;
+    this.strength = clamp01(strength);
+    this.presetId = presetId;
+    this.presetName = presetName;
+  }
+}
+
+/**
+ * AI 增强场景调参（与 Android `AiEnhanceProfile` 数值保持一致）。
+ * 数值保守：AI 副本要明显优于原图，但不能变成重口味滤镜。
+ */
+class AiSceneTuning {
+  readonly denoiseScale: number;
+  readonly toneEvBias: number;
+  readonly highlightScale: number;
+  readonly whiteBalanceBlend: number;
+  readonly sharpenScale: number;
+  readonly vibrance: number;
+  readonly clarity: number;
+  readonly contrast: number;
+  readonly shadowLift: number;
+  readonly skinProtection: number;
+
+  constructor(denoiseScale: number, toneEvBias: number, highlightScale: number,
+    whiteBalanceBlend: number, sharpenScale: number, vibrance: number, clarity: number,
+    contrast: number, shadowLift: number, skinProtection: number) {
+    this.denoiseScale = denoiseScale;
+    this.toneEvBias = toneEvBias;
+    this.highlightScale = highlightScale;
+    this.whiteBalanceBlend = whiteBalanceBlend;
+    this.sharpenScale = sharpenScale;
+    this.vibrance = vibrance;
+    this.clarity = clarity;
+    this.contrast = contrast;
+    this.shadowLift = shadowLift;
+    this.skinProtection = skinProtection;
+  }
+}
+
+/** 输出端 256 项 S 曲线（与 Android `AiEnhanceProfile.buildOutputCurve` 同构）。 */
+class OutputCurve {
+  readonly values: Uint8Array = new Uint8Array(256);
+  readonly applied: boolean = false;
+
+  constructor(blackPoint: number, whitePoint: number, contrast: number,
+    shadowLift: number, highlightRolloff: number) {
+    const black: number = clamp(blackPoint, 0, 0.20);
+    const white: number = clamp(whitePoint, black + 0.25, 1);
+    const safeContrast: number = clamp(contrast, -0.30, 0.35);
+    const lift: number = clamp(shadowLift, 0, 0.30);
+    const rolloff: number = clamp(highlightRolloff, 0, 0.5);
+    const invRange: number = 1 / (white - black);
+    let previous: number = 0;
+    let changed: boolean = false;
+    for (let index = 0; index < 256; index++) {
+      const x: number = index / 255;
+      let y: number = clamp((x - black) * invRange, 0, 1);
+      if (lift > 0.0001) {
+        y = 1 - Math.pow(1 - y, 1 + lift);
+        changed = true;
+      }
+      if (rolloff > 0.0001) {
+        y = y / (1 + rolloff * y * (1 - y));
+        changed = true;
+      }
+      if (Math.abs(safeContrast) > 0.0001) {
+        const smooth: number = y * y * (3 - 2 * y);
+        y = y + safeContrast * (smooth - y);
+        changed = true;
+      }
+      const quantized: number = clampByte(y * 255);
+      const monotonic: number = Math.max(previous, quantized);
+      this.values[index] = monotonic;
+      previous = monotonic;
+    }
+    this.applied = changed || black > 0.0001 || white < 0.9999;
   }
 }
 
@@ -393,6 +498,27 @@ export class PhotoOptimizer {
       parameters.scene = sceneLabel(scene.scene);
       const profile: AutoOptimizeParameters = parameters;
       PhotoOptimizer.buildParameterProfile(profile, exif, scene, options, width, height);
+      const aiTuning: AiSceneTuning | undefined = options.aiEnhance ?
+        PhotoOptimizer.aiTuningFor(scene.scene) : undefined;
+      let aiLut: AiLutSelection | undefined = undefined;
+      if (options.aiEnhance && options.aiLutProvider !== undefined) {
+        aiLut = options.aiLutProvider(scene);
+        if (aiLut !== undefined) {
+          parameters.sourceLabels.push(`AI 场景 LUT：${aiLut.presetName}（${aiLut.presetId}）` +
+            ` · 强度 ${aiLut.strength.toFixed(2)}`);
+        }
+      }
+      let aiPercentiles: number[] = [0, 0.5, 1];
+      if (aiTuning !== undefined) {
+        // 与 Android 一样在降噪/色调/WB 之前统计，避免处理链改变分位。
+        aiPercentiles = PhotoOptimizer.estimatePercentiles(pixels, width, height);
+        profile.aiEnhance = true;
+        profile.vibrance = aiTuning.vibrance;
+        profile.clarity = aiTuning.clarity;
+        parameters.sourceLabels.push(`AI 场景调参：降噪×${aiTuning.denoiseScale.toFixed(2)} · ` +
+          `锐化×${aiTuning.sharpenScale.toFixed(2)} · 自然饱和度 ${aiTuning.vibrance.toFixed(2)} · ` +
+          `清晰度 ${aiTuning.clarity.toFixed(2)}`);
+      }
 
       // 3.2 噪声模型：sigma 为 8-bit 码值；用 16 码值作为强度归一化参考。
       const sigma8: number = PhotoOptimizer.noiseSigma8(profile.iso, profile.shutterSeconds);
@@ -403,6 +529,9 @@ export class PhotoOptimizer {
       }
       if (exif.sceneCaptureType === 3 || scene.scene === SceneType.NIGHT) {
         denoiseStrength *= 1.1;
+      }
+      if (aiTuning !== undefined) {
+        denoiseStrength *= aiTuning.denoiseScale;
       }
       profile.noiseSigma = sigma8;
       profile.denoiseStrength = clamp(denoiseStrength, 0, 0.9);
@@ -424,8 +553,12 @@ export class PhotoOptimizer {
       // 3.3 高光保护色调映射（线性光下估计 p98，胶片肩部只在膝点以上生效）
       const p98: number = PhotoOptimizer.estimateP98(pixels, width, height);
       profile.highlightP98 = p98;
-      const toneEv: number = PhotoOptimizer.computeToneEv(exif, scene);
-      const knee: number = PhotoOptimizer.highlightKnee(p98);
+      const baseToneEv: number = PhotoOptimizer.computeToneEv(exif, scene);
+      const toneEv: number = clamp(
+        baseToneEv + (aiTuning !== undefined ? aiTuning.toneEvBias : 0), -1, 1);
+      const baseKnee: number = PhotoOptimizer.highlightKnee(p98);
+      const knee: number = aiTuning !== undefined ?
+        clamp(baseKnee / aiTuning.highlightScale, 0.55, 0.98) : baseKnee;
       profile.toneExposureEv = toneEv;
       profile.highlightKnee = knee;
       parameters.sourceLabels.push(`色调映射 EV ${(toneEv >= 0 ? '+' : '')}${toneEv.toFixed(2)} · ` +
@@ -435,8 +568,18 @@ export class PhotoOptimizer {
           report(onProgress, 0.45 + 0.10 * ratio);
         });
       // 3.4 白平衡（EXIF 白平衡/手动色温/灰世界 + 肤色掩膜收缩 50%）
-      const wb: WhiteBalancePlan = PhotoOptimizer.computeWhiteBalance(pixels, width, height,
+      let wb: WhiteBalancePlan = PhotoOptimizer.computeWhiteBalance(pixels, width, height,
         exif, scene, options);
+      if (aiTuning !== undefined) {
+        // 场景化白平衡：日落/美食保留暖色，文档更中性。
+        const blend: number = aiTuning.whiteBalanceBlend;
+        wb = new WhiteBalancePlan(
+          1 + (wb.gainR - 1) * blend,
+          1,
+          1 + (wb.gainB - 1) * blend,
+          `${wb.source} · AI 场景化`,
+          wb.note);
+      }
       profile.whiteBalanceSource = wb.source;
       profile.gainR = wb.gainR;
       profile.gainG = wb.gainG;
@@ -448,16 +591,71 @@ export class PhotoOptimizer {
       }
       await PhotoOptimizer.applyWhiteBalance(pixels, width, height, wb, skinMask, token,
         (ratio: number): void => {
-          report(onProgress, 0.55 + 0.10 * ratio);
+          report(onProgress, 0.55 + 0.06 * ratio);
         });
 
+      // AI 输出 S 曲线：黑/白点拉伸、阴影提亮、高光收束与自适应对比。
+      if (aiTuning !== undefined) {
+        const blackPoint: number = clamp(aiPercentiles[0], 0, 0.06);
+        const whitePoint: number = clamp(aiPercentiles[2], 0.85, 1);
+        const curve: OutputCurve = new OutputCurve(
+          blackPoint,
+          whitePoint,
+          PhotoOptimizer.adaptiveContrast(aiTuning.contrast, aiPercentiles[0], aiPercentiles[2]),
+          aiTuning.shadowLift,
+          0.15);
+        if (curve.applied) {
+          await PhotoOptimizer.applyOutputCurve(pixels, width, height, curve, token,
+            (ratio: number): void => {
+              report(onProgress, 0.61 + 0.03 * ratio);
+            });
+          parameters.sourceLabels.push(`AI 输出曲线：黑点 ${blackPoint.toFixed(2)} · ` +
+            `白点 ${whitePoint.toFixed(2)} · 阴影提亮 ${aiTuning.shadowLift.toFixed(2)}`);
+        }
+      }
+
+      // AI 场景 LUT：放在色调/白平衡/输出曲线之后、自然饱和度与锐化之前，
+      // 与 Android `_AI` 的管线顺序一致；锐化只处理亮度细节，不会破坏 LUT 色相。
+      if (aiLut !== undefined && aiLut.strength > 0.001) {
+        await PhotoOptimizer.applyLutChunked(pixels, width, height, aiLut, token,
+          (ratio: number): void => {
+            report(onProgress, 0.64 + 0.02 * ratio);
+          });
+        profile.lutPreset = aiLut.presetId;
+        profile.lutStrength = aiLut.strength;
+        parameters.sourceLabels.push(`场景 LUT 已应用：${aiLut.presetName} · ${aiLut.strength.toFixed(2)}`);
+      } else if (options.aiEnhance) {
+        parameters.skippedStages.push('AI 场景 LUT（未识别可靠场景或场景无对应 LUT，仍执行自动修补）');
+      }
+
+      // AI 自然饱和度：只提升低饱和像素，肤色按场景保护系数收缩。
+      if (aiTuning !== undefined && aiTuning.vibrance > 0.001) {
+        await PhotoOptimizer.applyVibrance(pixels, width, height, aiTuning.vibrance,
+          aiTuning.skinProtection, skinMask, token, (ratio: number): void => {
+            report(onProgress, 0.66 + 0.02 * ratio);
+          });
+        parameters.sourceLabels.push(`AI 自然饱和度 ${aiTuning.vibrance.toFixed(2)}`);
+      }
+
       // 3.5 锐化（按光圈/ISO 自适应 + 邻域过冲限幅）
-      profile.sharpenAmount = PhotoOptimizer.computeSharpenAmount(exif, scene);
-      parameters.sourceLabels.push(`锐化强度 ${profile.sharpenAmount.toFixed(2)}（EXIF 光圈/ISO + 场景）`);
+      const baseSharpen: number = PhotoOptimizer.computeSharpenAmount(exif, scene);
+      profile.sharpenAmount = aiTuning !== undefined ?
+        clamp(baseSharpen * aiTuning.sharpenScale, 0.05, 0.95) : baseSharpen;
+      parameters.sourceLabels.push(`锐化强度 ${profile.sharpenAmount.toFixed(2)}` +
+        `（EXIF 光圈/ISO + 场景${aiTuning !== undefined ? ' + AI' : ''}）`);
       await PhotoOptimizer.sharpen(pixels, width, height, profile.sharpenAmount, skinMask, token,
         (ratio: number): void => {
-          report(onProgress, 0.65 + 0.20 * ratio);
+          report(onProgress, 0.72 + 0.10 * ratio);
         });
+
+      // AI 清晰度：4px 网格低通亮度回加，肤色/极亮极暗保护。
+      if (aiTuning !== undefined && aiTuning.clarity > 0.001) {
+        await PhotoOptimizer.applyClarity(pixels, width, height, aiTuning.clarity,
+          aiTuning.skinProtection, token, (ratio: number): void => {
+            report(onProgress, 0.82 + 0.04 * ratio);
+          });
+        parameters.sourceLabels.push(`AI 清晰度 ${aiTuning.clarity.toFixed(2)}`);
+      }
 
       // 3.6 小角度横滚校正 + 最大内接裁剪（超过 5° 只记录建议重拍）
       let outputBuffer: ArrayBuffer = buffer;
@@ -475,7 +673,7 @@ export class PhotoOptimizer {
         Math.abs(roll) <= MAX_ROLL_APPLY_DEG && rotationViable) {
         const rotated: RgbaBufferResult = await PhotoOptimizer.rotateAndCrop(
           pixels, width, height, -roll, token, (ratio: number): void => {
-            report(onProgress, 0.85 + 0.10 * ratio);
+            report(onProgress, 0.87 + 0.04 * ratio);
           });
         outputBuffer = rotated.buffer;
         outputWidth = rotated.width;
@@ -495,9 +693,10 @@ export class PhotoOptimizer {
       }
       profile.outputWidth = outputWidth;
       profile.outputHeight = outputHeight;
-      report(onProgress, 0.96);
+
+      report(onProgress, 0.98);
       if (token.isCancelled()) {
-        throw new LumacraftError('已取消本地自动优化', ERR_CANCELLED);
+        throw new LumacraftError('已取消 AI 增强', ERR_CANCELLED);
       }
 
       // 输出独立 PixelMap 并编码；原图字节从未被改写。
@@ -518,15 +717,22 @@ export class PhotoOptimizer {
       };
       const baked: ArrayBuffer = await withTimeout(
         packer.packing(outputPixelMap, packingOptions), 20000, '编码自动优化照片');
-      const title: string = `${baseTitle}_AUTO`;
+      const suffix: string = options.outputSuffix.length > 0 ? options.outputSuffix : '_AUTO';
+      const title: string = `${baseTitle}${suffix}`;
       const uri: string = await MediaLib.saveImageBuffer(context, baked, title);
       result.uri = uri;
       result.ok = true;
       result.error = '';
-      result.note = '本地自动优化：已另存 _AUTO 副本';
+      if (options.aiEnhance) {
+        result.note = aiLut !== undefined ?
+          `AI 增强：${sceneLabel(scene.scene)} · ${aiLut.presetName}，已另存 _AI 副本` :
+          `AI 增强：${sceneLabel(scene.scene)}，已另存 _AI 副本`;
+      } else {
+        result.note = '本地自动优化：已另存 _AUTO 副本';
+      }
       profile.durationMs = Date.now() - startedAt;
       report(onProgress, 1.0);
-      Logger.info(TAG, `_AUTO 副本已保存：${uri} · ${profile.durationMs}ms`);
+      Logger.info(TAG, `${suffix} 副本已保存：${uri} · ${profile.durationMs}ms`);
       return result;
     } catch (error) {
       if (hasErrorCode(error as Object, ERR_CANCELLED)) {
@@ -1406,6 +1612,283 @@ export class PhotoOptimizer {
           pixels[offset + 2] = clampByte(clamp(centerB + deltaB, minB - marginB, maxB + marginB));
         }
       }
+      if (onProgress !== undefined) {
+        onProgress(endRow / height);
+      }
+      await PhotoOptimizer.yield();
+    }
+  }
+
+  /** 与 Android `AiEnhanceProfile.adaptiveContrast` 一致：发灰补对比，硬光收一点。 */
+  private static adaptiveContrast(base: number, p01: number, p99: number): number {
+    const range: number = clamp(p99, 0, 1) - clamp(p01, 0, 1);
+    let adaptive: number = 0;
+    if (range < 0.40) {
+      adaptive = 0.08;
+    } else if (range < 0.55) {
+      adaptive = 0.04;
+    } else if (range > 0.85) {
+      adaptive = -0.05;
+    } else if (range > 0.75) {
+      adaptive = -0.02;
+    }
+    return clamp(base + adaptive, -0.25, 0.35);
+  }
+
+  /** 估算 sRGB 亮度 1%/50%/99% 分位（0..1），用于输出 S 曲线黑白点。 */
+  private static estimatePercentiles(pixels: Uint8Array, width: number,
+    height: number): number[] {
+    const count: number = width * height;
+    if (count <= 0) {
+      return [0, 0.5, 1];
+    }
+    const step: number = Math.max(1, Math.floor(count / 200000));
+    const histogram: Uint32Array = new Uint32Array(256);
+    let samples: number = 0;
+    for (let index = 0; index < count; index += step) {
+      const offset: number = index * 4;
+      const luma: number = lumaOf(pixels[offset], pixels[offset + 1], pixels[offset + 2]);
+      const bin: number = clampByte(luma);
+      histogram[bin] = histogram[bin] + 1;
+      samples++;
+    }
+    const percentile = (fraction: number): number => {
+      const target: number = Math.max(1, Math.round(samples * fraction));
+      let cumulative: number = 0;
+      for (let bin = 0; bin < 256; bin++) {
+        cumulative += histogram[bin];
+        if (cumulative >= target) {
+          return bin / 255;
+        }
+      }
+      return 1;
+    };
+    return [percentile(0.01), percentile(0.50), percentile(0.99)];
+  }
+
+  /** 输出 S 曲线（逐像素 256 项查表），与 Android 的 postCurve 同序。 */
+  private static async applyOutputCurve(pixels: Uint8Array, width: number, height: number,
+    curve: OutputCurve, token: CancelToken,
+    onProgress?: (ratio: number) => void): Promise<void> {
+    if (!curve.applied) {
+      if (onProgress !== undefined) {
+        onProgress(1);
+      }
+      return;
+    }
+    const rowsPerChunk: number = Math.max(4, Math.floor(PIXELS_PER_CHUNK / width));
+    for (let row = 0; row < height; row += rowsPerChunk) {
+      if (token.isCancelled()) {
+        throw new LumacraftError('已取消 AI 增强', ERR_CANCELLED);
+      }
+      const endRow: number = Math.min(height, row + rowsPerChunk);
+      for (let index = row * width; index < endRow * width; index++) {
+        const offset: number = index * 4;
+        pixels[offset] = curve.values[pixels[offset]];
+        pixels[offset + 1] = curve.values[pixels[offset + 1]];
+        pixels[offset + 2] = curve.values[pixels[offset + 2]];
+      }
+      if (onProgress !== undefined) {
+        onProgress(endRow / height);
+      }
+      await PhotoOptimizer.yield();
+    }
+  }
+
+  /** 与 Android `AiEnhanceProfile.tuningFor` 的数值保持一致。 */
+  private static aiTuningFor(scene: SceneType): AiSceneTuning {
+    switch (scene) {
+      case SceneType.PORTRAIT:
+        return new AiSceneTuning(1.05, -0.03, 1.0, 0.75, 0.85, 0.05, 0.05, 0.06, 0.02, 0.45);
+      case SceneType.FOOD:
+        return new AiSceneTuning(1.0, 0.02, 1.0, 0.65, 1.05, 0.16, 0.14, 0.12, 0.03, 0.5);
+      case SceneType.LANDSCAPE:
+        return new AiSceneTuning(1.0, 0.02, 1.05, 1.0, 1.10, 0.18, 0.22, 0.16, 0.04, 0.0);
+      case SceneType.SUNSET:
+        return new AiSceneTuning(1.0, 0.0, 1.10, 0.40, 1.0, 0.12, 0.16, 0.12, 0.04, 0.0);
+      case SceneType.NIGHT:
+        return new AiSceneTuning(1.30, 0.12, 1.20, 0.75, 0.80, 0.10, 0.08, 0.08, 0.10, 0.0);
+      case SceneType.DOCUMENT:
+        return new AiSceneTuning(0.65, 0.04, 0.95, 1.25, 1.20, 0.0, 0.28, 0.22, 0.0, 0.0);
+      default:
+        return new AiSceneTuning(1.0, 0.0, 1.0, 1.0, 1.0, 0.08, 0.10, 0.10, 0.04, 0.0);
+    }
+  }
+
+  /** 自然饱和度：低饱和像素提升更多，肤色按场景保护系数收缩。 */
+  private static async applyVibrance(pixels: Uint8Array, width: number, height: number,
+    vibrance: number, skinProtection: number, skinMask: Uint8Array | undefined,
+    token: CancelToken, onProgress?: (ratio: number) => void): Promise<void> {
+    const base: number = clamp(vibrance, 0, 0.5);
+    if (base <= 0.001) {
+      if (onProgress !== undefined) {
+        onProgress(1);
+      }
+      return;
+    }
+    const rowsPerChunk: number = Math.max(4, Math.floor(PIXELS_PER_CHUNK / width));
+    for (let row = 0; row < height; row += rowsPerChunk) {
+      if (token.isCancelled()) {
+        throw new LumacraftError('已取消 AI 增强', ERR_CANCELLED);
+      }
+      const endRow: number = Math.min(height, row + rowsPerChunk);
+      for (let y = row; y < endRow; y++) {
+        for (let x = 0; x < width; x++) {
+          const index: number = y * width + x;
+          const offset: number = index * 4;
+          const r: number = pixels[offset];
+          const g: number = pixels[offset + 1];
+          const b: number = pixels[offset + 2];
+          const maxChannel: number = Math.max(r, Math.max(g, b));
+          const minChannel: number = Math.min(r, Math.min(g, b));
+          if (maxChannel <= 0) {
+            continue;
+          }
+          const saturation: number = (maxChannel - minChannel) / maxChannel;
+          const skin: boolean = skinMask !== undefined ? skinMask[index] === 1 :
+            SceneAnalyzer.isSkinPixel(r / 255, g / 255, b / 255, saturation);
+          const boost: number = base * (skin ? clamp01(skinProtection) : 1) *
+            (1 - saturation * 0.7);
+          if (boost <= 0.0001) {
+            continue;
+          }
+          const luma: number = lumaOf(r, g, b);
+          pixels[offset] = clampByte(luma + (r - luma) * (1 + boost));
+          pixels[offset + 1] = clampByte(luma + (g - luma) * (1 + boost));
+          pixels[offset + 2] = clampByte(luma + (b - luma) * (1 + boost));
+        }
+      }
+      if (onProgress !== undefined) {
+        onProgress(endRow / height);
+      }
+      await PhotoOptimizer.yield();
+    }
+  }
+
+  /**
+   * AI 清晰度：4px 网格低通亮度 → 3×3 平滑 → 双线性回采，
+   * 只把中频细节加回 RGB；极亮/极暗与肤色自动收敛，避免光晕与毛孔放大。
+   */
+  private static async applyClarity(pixels: Uint8Array, width: number, height: number,
+    clarity: number, skinProtection: number, token: CancelToken,
+    onProgress?: (ratio: number) => void): Promise<void> {
+    const amount: number = clamp(clarity, 0, 0.5);
+    if (width < 8 || height < 8 || amount <= 0.01) {
+      if (onProgress !== undefined) {
+        onProgress(1);
+      }
+      return;
+    }
+    const factor: number = 4;
+    const smallW: number = Math.ceil(width / factor);
+    const smallH: number = Math.ceil(height / factor);
+    const lowSum: Float32Array = new Float32Array(smallW * smallH);
+    const counts: Uint32Array = new Uint32Array(smallW * smallH);
+
+    for (let y = 0; y < height; y += 2) {
+      if (token.isCancelled()) {
+        throw new LumacraftError('已取消 AI 增强', ERR_CANCELLED);
+      }
+      const gridY: number = Math.floor(y / factor);
+      for (let x = 0; x < width; x += 2) {
+        const offset: number = (y * width + x) * 4;
+        const luma: number = lumaOf(pixels[offset], pixels[offset + 1], pixels[offset + 2]);
+        const index: number = gridY * smallW + Math.floor(x / factor);
+        lowSum[index] = lowSum[index] + luma;
+        counts[index] = counts[index] + 1;
+      }
+    }
+    const low: Float32Array = new Float32Array(lowSum.length);
+    for (let index = 0; index < low.length; index++) {
+      low[index] = counts[index] > 0 ? lowSum[index] / counts[index] : 0;
+    }
+    const blurred: Float32Array = new Float32Array(low.length);
+    for (let by = 0; by < smallH; by++) {
+      const y0: number = Math.max(0, by - 1);
+      const y1: number = Math.min(smallH - 1, by + 1);
+      for (let bx = 0; bx < smallW; bx++) {
+        const x0: number = Math.max(0, bx - 1);
+        const x1: number = Math.min(smallW - 1, bx + 1);
+        let sum: number = 0;
+        let samples: number = 0;
+        for (let yy = y0; yy <= y1; yy++) {
+          for (let xx = x0; xx <= x1; xx++) {
+            sum += low[yy * smallW + xx];
+            samples++;
+          }
+        }
+        blurred[by * smallW + bx] = samples > 0 ? sum / samples : 0;
+      }
+    }
+
+    const rowsPerChunk: number = Math.max(4, Math.floor(PIXELS_PER_CHUNK / width));
+    for (let row = 0; row < height; row += rowsPerChunk) {
+      if (token.isCancelled()) {
+        throw new LumacraftError('已取消 AI 增强', ERR_CANCELLED);
+      }
+      const endRow: number = Math.min(height, row + rowsPerChunk);
+      for (let y = row; y < endRow; y++) {
+        const fy: number = clamp(y / factor - 0.5, 0, smallH - 1);
+        const y0: number = Math.floor(fy);
+        const y1: number = Math.min(smallH - 1, y0 + 1);
+        const ty: number = fy - y0;
+        for (let x = 0; x < width; x++) {
+          const offset: number = (y * width + x) * 4;
+          const r: number = pixels[offset];
+          const g: number = pixels[offset + 1];
+          const b: number = pixels[offset + 2];
+          const luma: number = lumaOf(r, g, b);
+          const fx: number = clamp(x / factor - 0.5, 0, smallW - 1);
+          const x0: number = Math.floor(fx);
+          const x1: number = Math.min(smallW - 1, x0 + 1);
+          const tx: number = fx - x0;
+          const top: number = blurred[y0 * smallW + x0] +
+            (blurred[y0 * smallW + x1] - blurred[y0 * smallW + x0]) * tx;
+          const bottom: number = blurred[y1 * smallW + x0] +
+            (blurred[y1 * smallW + x1] - blurred[y1 * smallW + x0]) * tx;
+          const lowLuma: number = top + (bottom - top) * ty;
+          const detail: number = clamp(luma - lowLuma, -40, 40);
+          if (Math.abs(detail) <= 0.01) {
+            continue;
+          }
+          const midTone: number = clamp01(1 - Math.abs(luma / 127.5 - 1));
+          const saturation: number = maxChannelOf(r, g, b) > 0 ?
+            (maxChannelOf(r, g, b) - minChannelOf(r, g, b)) / maxChannelOf(r, g, b) : 0;
+          const skin: boolean = SceneAnalyzer.isSkinPixel(r / 255, g / 255, b / 255, saturation);
+          const localAmount: number = amount * midTone * (skin ? clamp01(skinProtection) : 1);
+          if (localAmount <= 0.0001) {
+            continue;
+          }
+          const delta: number = detail * localAmount;
+          pixels[offset] = clampByte(r + delta);
+          pixels[offset + 1] = clampByte(g + delta);
+          pixels[offset + 2] = clampByte(b + delta);
+        }
+      }
+      if (onProgress !== undefined) {
+        onProgress(endRow / height);
+      }
+      await PhotoOptimizer.yield();
+    }
+  }
+
+  /** 逐块应用场景 LUT（Lut3D.applyToRgba 为原地处理，支持取消与进度）。 */
+  private static async applyLutChunked(pixels: Uint8Array, width: number, height: number,
+    selection: AiLutSelection, token: CancelToken,
+    onProgress?: (ratio: number) => void): Promise<void> {
+    if (selection.strength <= 0.001) {
+      if (onProgress !== undefined) {
+        onProgress(1);
+      }
+      return;
+    }
+    const rowsPerChunk: number = Math.max(4, Math.floor(PIXELS_PER_CHUNK / width));
+    for (let row = 0; row < height; row += rowsPerChunk) {
+      if (token.isCancelled()) {
+        throw new LumacraftError('已取消 AI 增强', ERR_CANCELLED);
+      }
+      const endRow: number = Math.min(height, row + rowsPerChunk);
+      selection.lut.applyToRgba(pixels, selection.strength, row * width, endRow * width);
       if (onProgress !== undefined) {
         onProgress(endRow / height);
       }

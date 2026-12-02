@@ -952,11 +952,19 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         val preset = selectedPreset
         val hasLut = !simpleMode && preset != null && !preset.isIdentity
         engine.setBakeLut(if (hasLut) currentLut else null, if (simpleMode) 0f else lutStrength)
-        // AI 滤镜副本：仅在当前 LUT 确实由 AI 场景映射选出时参与，且不覆盖原图。
-        val aiBake = hasLut && aiFilterEnabled && aiLutCopyEnabled &&
-            aiAppliedPresetId != null && aiAppliedPresetId == preset?.id &&
-            aiAppliedStrength > 0f
-        engine.setSaveLutCopy(if (simpleMode) false else saveLutCopy || aiBake)
+        // AI 增强副本：AI 滤镜开启且“AI 滤镜写入照片”开启时生成 `_AI`。
+        // `_AI` 已包含自动修补与 AI 选中的 LUT，因此本次拍摄不再重复生成 `_AUTO`/`_LUT`。
+        val aiActive = aiFilterEnabled && aiLutCopyEnabled && !simpleMode &&
+            mode == CaptureMode.PHOTO
+        val aiLut = if (aiActive && aiAppliedPresetId != null) currentLut else null
+        engine.setAiEnhance(
+            enabled = aiActive,
+            scene = aiAppliedScene,
+            lut = aiLut,
+            strength = if (aiLut != null) aiAppliedStrength else 0f,
+            presetId = if (aiLut != null) aiAppliedPresetId else null
+        )
+        engine.setSaveLutCopy(if (simpleMode) false else saveLutCopy)
     }
 
     private fun updateLutSelectionUi() {
@@ -1705,7 +1713,11 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             }
         }
         btnPermissionSettings.setOnClickListener { MediaPermissions.openAppSettings(this) }
-        btnCancelBake.setOnClickListener { engine.cancelLutBake() }
+        // 同一个进度卡同时服务 `_LUT` 与 `_AI` 副本，取消时两者都尝试终止。
+        btnCancelBake.setOnClickListener {
+            engine.cancelLutBake()
+            engine.cancelAiEnhance()
+        }
         btnCancelAuto.setOnClickListener { engine.cancelAutoOptimize() }
 
         btnStealth.setOnClickListener { enterStealthMode() }
@@ -2228,6 +2240,8 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         }
         engine.setMode(newMode)
         updateModeUi()
+        // AI 增强只在拍照模式生效；切换模式后立即同步给引擎，避免录像期间误生成副本。
+        updateEngineBakeLut()
         refreshControls()
         updateAssistAvailability()
         if (newMode == CaptureMode.VIDEO) {
@@ -2484,6 +2498,41 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         if (!isAlive()) return
         autoProgressContainer.isVisible = false
         showMessage(getString(R.string.auto_optimize_cancelled))
+    }
+
+    override fun onAiEnhanceStarted() {
+        if (!isAlive()) return
+        bakeProgressContainer.isVisible = true
+        bakeProgress.progress = 0
+        bakeProgressText.text = getString(R.string.ai_enhance_progress, 0)
+    }
+
+    override fun onAiEnhanceProgress(progress: Float) {
+        if (!isAlive()) return
+        val percent = (progress.coerceIn(0f, 1f) * 100f).roundToInt()
+        bakeProgress.progress = percent
+        bakeProgressText.text = getString(R.string.ai_enhance_progress, percent)
+    }
+
+    override fun onAiEnhanceSaved(uri: Uri) {
+        if (!isAlive()) return
+        bakeProgressContainer.isVisible = false
+        latestMediaUri = uri
+        settingsStore.lastMediaUri = uri.toString()
+        refreshGalleryThumbnail()
+        showMessage(getString(R.string.ai_enhance_saved))
+    }
+
+    override fun onAiEnhanceFailed(message: String) {
+        if (!isAlive()) return
+        bakeProgressContainer.isVisible = false
+        showMessage(message)
+    }
+
+    override fun onAiEnhanceCancelled() {
+        if (!isAlive()) return
+        bakeProgressContainer.isVisible = false
+        showMessage(getString(R.string.ai_enhance_cancelled))
     }
 
     override fun onRecordingStarted() {

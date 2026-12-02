@@ -65,6 +65,14 @@ export class AutoOptimizeParameters {
   outputHeight: number = 0;
   quality: number = 0;
   durationMs: number = 0;
+  /** AI 增强链是否参与本次输出。 */
+  aiEnhance: boolean = false;
+  /** 自然饱和度 / 清晰度强度（仅 AI）。 */
+  vibrance: number = 0;
+  clarity: number = 0;
+  /** 最终应用/跳过的场景 LUT。 */
+  lutPreset: string = '';
+  lutStrength: number = 0;
 }
 
 /**
@@ -101,6 +109,12 @@ export class CaptureMetadata {
   autoOptimizeNotes?: string;
   /** 自动优化参数快照、来源标签与跳过阶段。 */
   autoOptimizeParameters?: AutoOptimizeParameters;
+  /** AI 自动滤镜是否成功生成 `_AI` 增强副本。 */
+  aiEnhanceApplied?: boolean;
+  /** AI 增强结果说明（成功/取消/失败原因），原图始终保留。 */
+  aiEnhanceNotes?: string;
+  /** AI 增强参数快照、场景与 LUT。 */
+  aiEnhanceParameters?: AutoOptimizeParameters;
 
   constructor(capturedAt: number, width: number, height: number) {
     this.capturedAt = capturedAt;

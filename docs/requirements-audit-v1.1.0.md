@@ -183,3 +183,7 @@
 - 需在 Release Notes 明确标注的未达成项：Harmony 实时 LUT/AI 预览、Harmony 指定相册目录、RAW/Log/10-bit、24p/180°/波形/伪色/filmic tone mapping、公网中继部署、真机 P2P/BLE 复验。
 - 未达成项均有明确原因，不伪装为已支持；后续版本按 `docs/cinematic-look.md` 与 `docs/p2p-v2.md` 路线继续。
 - v1.1.1 追加的本地自动优化（第 8 节 104–112）、中继评估（114–115）与配对密钥按设备隔离已完成代码、构建与文档验证；画质真机验收仍待执行。
+- v1.1.2 将手机 AI 滤镜升级为完整增强链（降噪/高光/白平衡/锐化/清晰度/输出曲线 + 场景 LUT），
+  Android 与 HarmonyOS 对齐场景调参；拍照陀螺仪 CSV、水平仪横线贯穿、P2P 就近直连同步落地。
+  AI 场景分类仍为端侧统计规则，真机样张逐场景验收待执行，详见 `docs/ai-photo-enhance.md` 与
+  `docs/release-notes-1.1.2.md`。

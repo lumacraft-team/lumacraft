@@ -8,6 +8,11 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
 import android.os.SystemClock
+import com.lumacraft.camera.ai.SceneAnalyzer
+import com.lumacraft.camera.ai.SceneResult
+import com.lumacraft.camera.ai.SceneStats
+import com.lumacraft.camera.ai.SceneType
+import com.lumacraft.shared.lut.Lut3D
 import com.lumacraft.shared.media.ExifMetadata
 import com.lumacraft.shared.media.ExifUtils
 import kotlinx.coroutines.CancellationException
@@ -48,6 +53,9 @@ object AutoOptimizer {
     /** 副本命名后缀；完整文件名为 `原名_AUTO.jpg`。 */
     const val OUTPUT_SUFFIX = "_AUTO"
 
+    /** AI 增强副本后缀；完整文件名为 `原名_AI.jpg`。 */
+    const val AI_OUTPUT_SUFFIX = "_AI"
+
     /** 输出 JPEG 质量（设计文档 3.7）。 */
     const val JPEG_QUALITY = 95
 
@@ -72,8 +80,26 @@ object AutoOptimizer {
     )
 
     /**
+     * AI 增强参数（`_AI` 副本）。为 null 时 [optimize] 与原有 `_AUTO` 行为完全一致。
+     *
+     * @property sceneHint 预览端场景分类；成片重新分类失败时作为兜底
+     * @property lut 场景 LUT；为空时仍执行自动修补/色调/色彩，只是不套 LUT
+     * @property lutStrength LUT 混合强度 0..1
+     * @property presetId LUT 预设 id，仅写入参数快照
+     */
+    data class AiOptions(
+        val sceneHint: SceneType? = null,
+        val lut: Lut3D? = null,
+        val lutStrength: Float = 0f,
+        val presetId: String? = null
+    )
+
+    /**
      * 生成优化副本位图。调用方负责 recycle 返回的 bitmap；返回 null 表示源图解码失败。
      * 任何阶段异常都会抛给调用方（调用方保留原图并展示非阻塞失败信息）。
+     *
+     * @param ai 非空时执行 AI 增强链：成片场景重分类 → 场景化降噪/高光/白平衡/锐化
+     *   → 输出 S 曲线 → 自然饱和度 → 清晰度 → 场景 LUT。为 null 时保持 `_AUTO` 行为。
      */
     suspend fun optimize(
         context: Context,
@@ -82,6 +108,7 @@ object AutoOptimizer {
         exif: ExifMetadata?,
         rollDegrees: Float?,
         maxDimension: Int = MAX_DIMENSION,
+        ai: AiOptions? = null,
         onProgress: (Float) -> Unit
     ): Result? {
         val startedAtMs = SystemClock.elapsedRealtime()
@@ -128,6 +155,28 @@ object AutoOptimizer {
             }
             currentCoroutineContext().ensureActive()
 
+            // ---- AI 增强：成片场景重分类 ------------------------------------
+            // 预览场景只作为提示；成片分类更可靠（取景构图/曝光已固化成片）。
+            val measuredScene = if (ai != null) {
+                withContext(Dispatchers.Default) { measureScene(working) }
+            } else {
+                null
+            }
+            val aiScene: SceneType? = if (ai != null) {
+                when {
+                    ai.sceneHint != null && ai.sceneHint != SceneType.OTHER -> ai.sceneHint
+                    measuredScene != null && measuredScene.scene != SceneType.OTHER ->
+                        measuredScene.scene
+                    ai.sceneHint != null -> ai.sceneHint
+                    measuredScene != null -> measuredScene.scene
+                    else -> SceneType.OTHER
+                }
+            } else {
+                null
+            }
+            val tuning = aiScene?.let { AiEnhanceProfile.tuningFor(it) }
+            if (aiScene != null) reasons.add("ai_scene_${aiScene.name.lowercase()}")
+
             // ---- 参数回退：CaptureMetadata → EXIF → 安全默认值 ----------------
             val isoValue = metadata.iso ?: exif?.iso
             val safeIso = isoValue ?: AutoOptimizerProfile.DEFAULT_ISO.also {
@@ -150,7 +199,10 @@ object AutoOptimizer {
                 }
             val evValue = metadata.exposureCompensation ?: exif?.exposureBias?.toFloat()
             if (evValue == null) reasons.add("exposure_compensation_default_0")
-            val toneEv = AutoOptimizerProfile.toneExposureEv(evValue ?: 0f, safeIso)
+            val toneEv = (
+                AutoOptimizerProfile.toneExposureEv(evValue ?: 0f, safeIso) +
+                    (tuning?.toneEvBias ?: 0f)
+                ).coerceIn(-1f, 1f)
             val flash = metadata.flash || (((exif?.flash ?: 0) and 1) == 1)
             val manualWhiteBalance = metadata.whiteBalanceKelvin != null ||
                 exif?.whiteBalance == 1
@@ -164,14 +216,28 @@ object AutoOptimizer {
             if (focusDistanceMeters == null) reasons.add("focus_distance_unavailable")
             if (sceneMode == null) reasons.add("scene_mode_unavailable")
 
-            val noise = AutoOptimizerProfile.noiseEstimate(safeIso, safeShutterNs)
-            val sharpenAmount = AutoOptimizerProfile.sharpeningAmount(safeAperture, safeIso)
+            val baseNoise = AutoOptimizerProfile.noiseEstimate(safeIso, safeShutterNs)
+            val noise = if (tuning != null) {
+                baseNoise.copy(
+                    strength = (baseNoise.strength * tuning.denoiseScale)
+                        .coerceIn(0f, AutoOptimizerProfile.MAX_DENOISE_STRENGTH)
+                )
+            } else {
+                baseNoise
+            }
+            val sharpenAmount = (
+                AutoOptimizerProfile.sharpeningAmount(safeAperture, safeIso) *
+                    (tuning?.sharpenScale ?: 1f)
+                ).coerceIn(0.05f, 0.95f)
             val sharpenRadius = AutoOptimizerProfile.sharpeningRadius(safeAperture)
 
-            // 统计量只做一次降采样遍历：98% 分位高光 + 灰世界均值。
+            // 统计量只做一次降采样遍历：98% 分位高光 + 灰世界均值 + AI 输出曲线分位。
             val stats = withContext(Dispatchers.Default) { analyzeStats(working) }
-            val highlightCompression = AutoOptimizerProfile.highlightCompression(stats.p98Linear)
-            val wbGains = if (manualWhiteBalance) {
+            val highlightCompression = (
+                AutoOptimizerProfile.highlightCompression(stats.p98Linear) *
+                    (tuning?.highlightScale ?: 1f)
+                ).coerceIn(0f, 4f)
+            val baseWbGains = if (manualWhiteBalance) {
                 reasons.add("wb_manual_skip")
                 AutoOptimizerProfile.WbGains(1f, 1f, 1f)
             } else {
@@ -179,10 +245,37 @@ object AutoOptimizer {
                     stats.avgR, stats.avgG, stats.avgB, flash
                 )
             }
+            val wbGains = if (tuning != null) {
+                // 场景化白平衡：日落/美食保留暖色，文档更中性。
+                val blend = tuning.whiteBalanceBlend.coerceIn(0f, 1.5f)
+                AutoOptimizerProfile.WbGains(
+                    r = (1f + (baseWbGains.r - 1f) * blend).coerceIn(0.75f, 1.35f),
+                    g = 1f,
+                    b = (1f + (baseWbGains.b - 1f) * blend).coerceIn(0.75f, 1.35f)
+                )
+            } else {
+                baseWbGains
+            }
             if (metadata.wbGainR != null || metadata.wbGainB != null) {
                 // JPEG 已由 ISP 应用过该增益；再次相乘会二次偏色，只记录用于诊断。
                 reasons.add("camera_wb_gains_recorded_not_reapplied")
             }
+            // 输出 S 曲线：只对成片统计生效，`_AUTO` 保持原线性色调映射。
+            val postCurve = tuning?.let {
+                val contrast = AiEnhanceProfile.adaptiveContrast(
+                    it.contrast, stats.p01Srgb, stats.p99Srgb
+                )
+                val black = stats.p01Srgb.coerceIn(0f, 0.06f)
+                val white = stats.p99Srgb.coerceIn(0.85f, 1f)
+                if (black <= 0.0001f && white >= 0.9999f &&
+                    abs(contrast) <= 0.0001f && it.shadowLift <= 0.0001f
+                ) {
+                    null
+                } else {
+                    AiEnhanceProfile.buildOutputCurve(black, white, contrast, it.shadowLift)
+                }
+            }
+            if (postCurve != null) reasons.add("ai_output_curve")
             currentCoroutineContext().ensureActive()
 
             // ---- 3.1 镜头畸变校正 ------------------------------------------
@@ -256,8 +349,12 @@ object AutoOptimizer {
                         toneEv = toneEv,
                         highlightCompression = highlightCompression,
                         wb = wbGains,
-                        aperture = safeAperture,
-                        iso = safeIso
+                        sharpenAmount = sharpenAmount,
+                        postCurve = postCurve,
+                        vibrance = tuning?.vibrance ?: 0f,
+                        skinProtection = tuning?.skinProtection ?: 0f,
+                        lut = ai?.lut,
+                        lutStrength = ai?.lutStrength ?: 0f
                     ) { progress ->
                         onProgress(0.32f + 0.58f * progress)
                     }.also { processedHolder = it }
@@ -268,6 +365,21 @@ object AutoOptimizer {
             }
             if (working !== processed) working.recycle()
             working = processed
+            currentCoroutineContext().ensureActive()
+
+            // ---- AI 清晰度（局部对比，亮度守恒，肤色/极亮极暗保护） ----------
+            if (tuning != null && tuning.clarity > 0.01f) {
+                withContext(Dispatchers.Default) {
+                    applyClarity(
+                        bitmap = working,
+                        amount = tuning.clarity,
+                        skinProtection = tuning.skinProtection
+                    ) { progress ->
+                        onProgress(0.90f + 0.04f * progress)
+                    }
+                }
+                reasons.add("ai_clarity")
+            }
             currentCoroutineContext().ensureActive()
 
             // ---- 3.6 小角度横滚校正 ----------------------------------------
@@ -340,7 +452,10 @@ object AutoOptimizer {
                 rollDegrees = roll,
                 outputWidth = working.width,
                 outputHeight = working.height,
-                elapsedMs = elapsedMs
+                elapsedMs = elapsedMs,
+                aiScene = aiScene,
+                tuning = tuning,
+                ai = ai
             )
             success = true
             return Result(working, profileJson)
@@ -359,8 +474,12 @@ object AutoOptimizer {
         toneEv: Float,
         highlightCompression: Float,
         wb: AutoOptimizerProfile.WbGains,
-        aperture: Float,
-        iso: Int,
+        sharpenAmount: Float,
+        postCurve: IntArray? = null,
+        vibrance: Float = 0f,
+        skinProtection: Float = 0f,
+        lut: Lut3D? = null,
+        lutStrength: Float = 0f,
         onProgress: (Float) -> Unit
     ): Bitmap {
         val width = source.width
@@ -371,7 +490,7 @@ object AutoOptimizer {
         } catch (oom: OutOfMemoryError) {
             throw IllegalStateException("内存不足，无法创建自动优化副本", oom)
         }
-        val sharpenAmount = AutoOptimizerProfile.sharpeningAmount(aperture, iso)
+        val safeSharpenAmount = sharpenAmount.coerceIn(0f, 1f)
         val sigma = noise.sigma8Bit.coerceIn(1.5f, 40f)
         val denoiseStrength = noise.strength
         // 8-bit 输入只有 256 种取值，可直接建精确 LUT；编码侧用高分辨率插值 LUT。
@@ -381,6 +500,10 @@ object AutoOptimizer {
         val encodeLut = FloatArray(ENCODE_LUT_SIZE + 1) { index ->
             AutoOptimizerProfile.linearToSrgb(index.toFloat() / ENCODE_LUT_SIZE)
         }
+        // 场景 LUT 与采样缓冲只在本次处理中构建一次。
+        val lutSampler = if (lut != null && lutStrength > 0.001f) LutSampler(lut) else null
+        val safeLutStrength = lutStrength.coerceIn(0f, 1f)
+        val lutScratch = FloatArray(3)
 
         try {
             var rawMinus1 = IntArray(width)
@@ -410,7 +533,18 @@ object AutoOptimizer {
                         sigma = sigma
                     )
                     processedCurrent[x] = toneMapAndWhiteBalance(
-                        denoised, toneEv, highlightCompression, wb, linearLut, encodeLut
+                        pixel = denoised,
+                        toneEv = toneEv,
+                        highlightCompression = highlightCompression,
+                        wb = wb,
+                        linearLut = linearLut,
+                        encodeLut = encodeLut,
+                        postCurve = postCurve,
+                        vibrance = vibrance,
+                        skinProtection = skinProtection,
+                        lutSampler = lutSampler,
+                        lutStrength = safeLutStrength,
+                        lutScratch = lutScratch
                     )
                 }
                 if (y >= 1 && processedMinus1 != null) {
@@ -420,7 +554,7 @@ object AutoOptimizer {
                         below = processedCurrent,
                         out = output,
                         width = width,
-                        amount = sharpenAmount
+                        amount = safeSharpenAmount
                     )
                     target.setPixels(output, 0, width, 0, y - 1, width, 1)
                 }
@@ -456,7 +590,7 @@ object AutoOptimizer {
                     below = lastCenter,
                     out = output,
                     width = width,
-                    amount = sharpenAmount
+                    amount = safeSharpenAmount
                 )
                 target.setPixels(output, 0, width, 0, height - 1, width, 1)
             }
@@ -541,8 +675,9 @@ object AutoOptimizer {
     }
 
     /**
-     * 线性光空间色调映射 + 白平衡。色调映射作用在亮度上并保持色比，
-     * 随后按 (可能因肤色收缩的) 增益校正 R/B，最后 sRGB 编码。
+     * 线性光空间色调映射 + 白平衡，随后叠加 AI 输出曲线、场景 LUT 与自然饱和度。
+     * 色调映射作用在亮度上并保持色比；白平衡按肤色收缩；LUT 放在色调之后，
+     * 与 GL 预览/`_LUT` 副本的 sRGB 采样约定一致。
      */
     private fun toneMapAndWhiteBalance(
         pixel: Int,
@@ -550,7 +685,13 @@ object AutoOptimizer {
         highlightCompression: Float,
         wb: AutoOptimizerProfile.WbGains,
         linearLut: FloatArray,
-        encodeLut: FloatArray
+        encodeLut: FloatArray,
+        postCurve: IntArray?,
+        vibrance: Float,
+        skinProtection: Float,
+        lutSampler: LutSampler?,
+        lutStrength: Float,
+        lutScratch: FloatArray
     ): Int {
         val r8 = (pixel ushr 16) and 0xFF
         val g8 = (pixel ushr 8) and 0xFF
@@ -574,9 +715,57 @@ object AutoOptimizer {
         outR *= gainR
         outB *= gainB
 
-        val nr = encodeLinear(outR, encodeLut)
-        val ng = encodeLinear(outG, encodeLut)
-        val nb = encodeLinear(outB, encodeLut)
+        var nr = encodeLinear(outR, encodeLut)
+        var ng = encodeLinear(outG, encodeLut)
+        var nb = encodeLinear(outB, encodeLut)
+
+        if (postCurve != null) {
+            nr = postCurve[nr]
+            ng = postCurve[ng]
+            nb = postCurve[nb]
+        }
+
+        if (lutSampler != null && lutStrength > 0.001f) {
+            lutSampler.sample(nr, ng, nb, lutScratch)
+            val lutR = (lutScratch[0].coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+            val lutG = (lutScratch[1].coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+            val lutB = (lutScratch[2].coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+            if (lutStrength < 0.999f) {
+                nr = (nr + (lutR - nr) * lutStrength).roundToInt().coerceIn(0, 255)
+                ng = (ng + (lutG - ng) * lutStrength).roundToInt().coerceIn(0, 255)
+                nb = (nb + (lutB - nb) * lutStrength).roundToInt().coerceIn(0, 255)
+            } else {
+                nr = lutR
+                ng = lutG
+                nb = lutB
+            }
+        }
+
+        if (vibrance > 0.0001f) {
+            val maxChannel = maxOf(nr, maxOf(ng, nb))
+            val minChannel = minOf(nr, minOf(ng, nb))
+            val saturation = if (maxChannel > 0) {
+                (maxChannel - minChannel).toFloat() / maxChannel
+            } else {
+                0f
+            }
+            val skinAfterLut = AutoOptimizerProfile.isSkinYCbCr(
+                nr / 255f, ng / 255f, nb / 255f
+            )
+            val boost = AiEnhanceProfile.vibranceBoost(
+                vibrance = vibrance,
+                saturation = saturation,
+                isSkin = skinAfterLut,
+                skinProtection = skinProtection
+            )
+            if (boost > 0.0001f) {
+                val luma8 = (77 * nr + 150 * ng + 29 * nb) shr 8
+                nr = (luma8 + (nr - luma8) * (1f + boost)).roundToInt().coerceIn(0, 255)
+                ng = (luma8 + (ng - luma8) * (1f + boost)).roundToInt().coerceIn(0, 255)
+                nb = (luma8 + (nb - luma8) * (1f + boost)).roundToInt().coerceIn(0, 255)
+            }
+        }
+
         return (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
     }
 
@@ -829,8 +1018,148 @@ object AutoOptimizer {
         val avgR: Float,
         val avgG: Float,
         val avgB: Float,
-        val p98Linear: Float
+        val p98Linear: Float,
+        /** sRGB 亮度 1%/50%/99% 分位（0..1）。 */
+        val p01Srgb: Float = 0f,
+        val p50Srgb: Float = 0.5f,
+        val p99Srgb: Float = 1f,
+        /** 有效像素平均饱和度（0..1）。 */
+        val avgSaturation: Float = 0f
     )
+
+    /**
+     * 成片场景分类：缩到最长边 256px 后复用 [SceneAnalyzer]（纯 Kotlin 规则）。
+     * 任何异常都退化为 OTHER，不阻塞优化。
+     */
+    private fun measureScene(source: Bitmap): SceneResult {
+        val maxSide = max(source.width, source.height)
+        if (maxSide <= 0) return SceneResult(SceneType.OTHER, SceneStats(), 0f)
+        val scale = if (maxSide > 256) 256f / maxSide else 1f
+        val width = max(1, (source.width * scale).roundToInt())
+        val height = max(1, (source.height * scale).roundToInt())
+        var small: Bitmap? = null
+        return try {
+            small = Bitmap.createScaledBitmap(source, width, height, true)
+            val pixels = IntArray(width * height)
+            small.getPixels(pixels, 0, width, 0, 0, width, height)
+            SceneAnalyzer.analyze(pixels, width, height)
+        } catch (e: Throwable) {
+            SceneResult(SceneType.OTHER, SceneStats(), 0f)
+        } finally {
+            small?.takeIf { it !== source && !it.isRecycled }?.recycle()
+        }
+    }
+
+    /**
+     * AI 清晰度：4px 网格低通亮度 → 3×3 平滑 → 双线性回采，
+     * 只把“中频细节”加回 RGB。极亮/极暗与肤色区域自动收敛，避免人像毛孔和光晕。
+     */
+    private suspend fun applyClarity(
+        bitmap: Bitmap,
+        amount: Float,
+        skinProtection: Float,
+        onProgress: (Float) -> Unit
+    ) {
+        val width = bitmap.width
+        val height = bitmap.height
+        val safeAmount = amount.coerceIn(0f, 0.5f)
+        if (width < 8 || height < 8 || safeAmount <= 0.01f) {
+            onProgress(1f)
+            return
+        }
+        val factor = 4
+        val smallW = (width + factor - 1) / factor
+        val smallH = (height + factor - 1) / factor
+        val lowSum = FloatArray(smallW * smallH)
+        val counts = IntArray(smallW * smallH)
+        val row = IntArray(width)
+
+        // 第一遍：4px 网格降采样（每 2px 取一个样本，块内约 4 个样本）。
+        var y = 0
+        while (y < height) {
+            currentCoroutineContext().ensureActive()
+            bitmap.getPixels(row, 0, width, 0, y, width, 1)
+            val gridY = y / factor
+            var x = 0
+            while (x < width) {
+                val pixel = row[x]
+                val luma = (77 * ((pixel ushr 16) and 0xFF) +
+                    150 * ((pixel ushr 8) and 0xFF) + 29 * (pixel and 0xFF)) shr 8
+                val index = gridY * smallW + x / factor
+                lowSum[index] = lowSum[index] + luma.toFloat()
+                counts[index] = counts[index] + 1
+                x += 2
+            }
+            y += 2
+        }
+        val low = FloatArray(lowSum.size) { index ->
+            if (counts[index] > 0) lowSum[index] / counts[index] else 0f
+        }
+
+        // 第二遍：3×3 平滑，抑制网格块边界。
+        val blurred = FloatArray(low.size)
+        for (by in 0 until smallH) {
+            val y0 = max(0, by - 1)
+            val y1 = min(smallH - 1, by + 1)
+            for (bx in 0 until smallW) {
+                val x0 = max(0, bx - 1)
+                val x1 = min(smallW - 1, bx + 1)
+                var sum = 0f
+                var samples = 0
+                for (yy in y0..y1) {
+                    for (xx in x0..x1) {
+                        sum += low[yy * smallW + xx]
+                        samples++
+                    }
+                }
+                blurred[by * smallW + bx] = if (samples > 0) sum / samples else 0f
+            }
+        }
+
+        // 第三遍：回采并叠加中频细节。
+        y = 0
+        while (y < height) {
+            currentCoroutineContext().ensureActive()
+            bitmap.getPixels(row, 0, width, 0, y, width, 1)
+            val fy = (y.toFloat() / factor - 0.5f).coerceIn(0f, (smallH - 1).toFloat())
+            val y0 = floor(fy).toInt().coerceIn(0, smallH - 1)
+            val y1 = min(smallH - 1, y0 + 1)
+            val ty = fy - y0
+            for (x in 0 until width) {
+                val pixel = row[x]
+                val r = (pixel ushr 16) and 0xFF
+                val g = (pixel ushr 8) and 0xFF
+                val b = pixel and 0xFF
+                val luma = (77 * r + 150 * g + 29 * b) shr 8
+                val fx = (x.toFloat() / factor - 0.5f).coerceIn(0f, (smallW - 1).toFloat())
+                val x0 = floor(fx).toInt().coerceIn(0, smallW - 1)
+                val x1 = min(smallW - 1, x0 + 1)
+                val tx = fx - x0
+                val top = blurred[y0 * smallW + x0] +
+                    (blurred[y0 * smallW + x1] - blurred[y0 * smallW + x0]) * tx
+                val bottom = blurred[y1 * smallW + x0] +
+                    (blurred[y1 * smallW + x1] - blurred[y1 * smallW + x0]) * tx
+                val lowLuma = top + (bottom - top) * ty
+                val detail = (luma - lowLuma).coerceIn(-40f, 40f)
+                if (abs(detail) <= 0.01f) continue
+                // 中调权重：0（黑/白）→1（中灰），避免高光光晕与暗部噪点放大。
+                val midTone = (1f - abs(luma / 127.5f - 1f)).coerceIn(0f, 1f)
+                val skin = AutoOptimizerProfile.isSkinYCbCr(r / 255f, g / 255f, b / 255f)
+                val localAmount = safeAmount * midTone *
+                    (if (skin) skinProtection.coerceIn(0f, 1f) else 1f)
+                if (localAmount <= 0.0001f) continue
+                val delta = detail * localAmount
+                val outR = (r + delta).roundToInt().coerceIn(0, 255)
+                val outG = (g + delta).roundToInt().coerceIn(0, 255)
+                val outB = (b + delta).roundToInt().coerceIn(0, 255)
+                row[x] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
+            }
+            bitmap.setPixels(row, 0, width, 0, y, width, 1)
+            if (y % 32 == 0) onProgress(y.toFloat() / height)
+            y++
+        }
+        onProgress(1f)
+    }
 
     /** 降采样统计：灰世界均值（排除近黑/近白）与 98% 分位线性亮度。 */
     private fun analyzeStats(bitmap: Bitmap): ImageStats {
@@ -840,11 +1169,13 @@ object AutoOptimizer {
         val step = max(1, min(width, height) / 192)
         val row = IntArray(width)
         val histogram = IntArray(256)
+        val srgbHistogram = IntArray(256)
         var sampleCount = 0
         var colorCount = 0
         var sumR = 0.0
         var sumG = 0.0
         var sumB = 0.0
+        var saturationSum = 0.0
         var y = 0
         while (y < height) {
             bitmap.getPixels(row, 0, width, 0, y, width, 1)
@@ -859,8 +1190,17 @@ object AutoOptimizer {
                     0.0722f * AutoOptimizerProfile.srgbToLinear(b)
                 val bin = (linear.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
                 histogram[bin]++
+                val srgbLuma = (0.299f * r + 0.587f * g + 0.114f * b)
+                    .coerceIn(0f, 1f) * 255f
+                val srgbBin = srgbLuma.roundToInt().coerceIn(0, 255)
+                srgbHistogram[srgbBin]++
+                val maxChannel = maxOf(r, maxOf(g, b))
+                val minChannel = minOf(r, minOf(g, b))
+                if (maxChannel > 0f) {
+                    saturationSum += ((maxChannel - minChannel) / maxChannel).toDouble()
+                }
                 sampleCount++
-                val luma8 = 0.299f * r * 255f + 0.587f * g * 255f + 0.114f * b * 255f
+                val luma8 = srgbLuma
                 if (luma8 in 12f..245f) {
                     sumR += r
                     sumG += g
@@ -895,7 +1235,30 @@ object AutoOptimizer {
                 }
             }
         }
-        return ImageStats(avgR, avgG, avgB, p98Bin / 255f)
+        fun srgbPercentile(fraction: Float): Float {
+            if (sampleCount <= 0) return fraction
+            val target = max(1, (sampleCount * fraction).roundToInt())
+            var cumulative = 0
+            for (bin in 0..255) {
+                cumulative += srgbHistogram[bin]
+                if (cumulative >= target) return bin / 255f
+            }
+            return 1f
+        }
+        return ImageStats(
+            avgR = avgR,
+            avgG = avgG,
+            avgB = avgB,
+            p98Linear = p98Bin / 255f,
+            p01Srgb = srgbPercentile(0.01f),
+            p50Srgb = srgbPercentile(0.50f),
+            p99Srgb = srgbPercentile(0.99f),
+            avgSaturation = if (sampleCount > 0) {
+                (saturationSum / sampleCount).toFloat().coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+        )
     }
 
     private fun buildProfileJson(
@@ -924,7 +1287,10 @@ object AutoOptimizer {
         rollDegrees: Float?,
         outputWidth: Int,
         outputHeight: Int,
-        elapsedMs: Long
+        elapsedMs: Long,
+        aiScene: SceneType?,
+        tuning: AiSceneTuning?,
+        ai: AiOptions?
     ): String {
         val profile = JSONObject()
         profile.put("schema", 1)
@@ -936,6 +1302,12 @@ object AutoOptimizer {
         if (!manualWhiteBalance) applied.put("white_balance")
         if (sharpenAmount > 0.001f) applied.put("sharpen")
         if (rotationApplied) applied.put("roll_crop")
+        if (aiScene != null && tuning != null) {
+            applied.put("ai_enhance")
+            if (ai?.lut != null && (ai.lutStrength > 0.001f)) applied.put("lut")
+            if (tuning.vibrance > 0.0001f) applied.put("vibrance")
+            if (tuning.clarity > 0.0001f) applied.put("clarity")
+        }
         profile.put("applied", applied)
 
         val reasonJson = JSONArray()
@@ -972,6 +1344,27 @@ object AutoOptimizer {
         params.put("outputHeight", outputHeight)
         params.put("elapsedMs", elapsedMs)
         profile.put("params", params)
+
+        if (aiScene != null && tuning != null) {
+            val aiJson = JSONObject()
+            aiJson.put("scene", aiScene.name)
+            aiJson.put("denoiseScale", tuning.denoiseScale.toDouble())
+            aiJson.put("toneEvBias", tuning.toneEvBias.toDouble())
+            aiJson.put("highlightScale", tuning.highlightScale.toDouble())
+            aiJson.put("whiteBalanceBlend", tuning.whiteBalanceBlend.toDouble())
+            aiJson.put("sharpenScale", tuning.sharpenScale.toDouble())
+            aiJson.put("vibrance", tuning.vibrance.toDouble())
+            aiJson.put("clarity", tuning.clarity.toDouble())
+            aiJson.put("contrast", tuning.contrast.toDouble())
+            aiJson.put("shadowLift", tuning.shadowLift.toDouble())
+            aiJson.put("skinProtection", tuning.skinProtection.toDouble())
+            ai?.presetId?.takeIf { it.isNotBlank() }?.let {
+                aiJson.put("lutPreset", it)
+            }
+            aiJson.put("lutStrength", (ai?.lutStrength ?: 0f).toDouble())
+            aiJson.put("lutApplied", ai?.lut != null && (ai.lutStrength > 0.001f))
+            profile.put("ai", aiJson)
+        }
 
         val raw = profile.toString()
         if (raw.length <= MAX_PROFILE_CHARS) return raw

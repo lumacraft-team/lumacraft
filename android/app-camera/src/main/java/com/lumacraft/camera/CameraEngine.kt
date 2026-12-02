@@ -52,6 +52,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
+import com.lumacraft.camera.ai.SceneType
 import com.lumacraft.camera.capture.AutoOptimizer
 import com.lumacraft.camera.capture.CaptureMetadata
 import com.lumacraft.camera.capture.ExifMetaStore
@@ -131,6 +132,11 @@ class CameraEngine(
         fun onAutoOptimizeSaved(uri: Uri)
         fun onAutoOptimizeFailed(message: String)
         fun onAutoOptimizeCancelled()
+        fun onAiEnhanceStarted()
+        fun onAiEnhanceProgress(progress: Float)
+        fun onAiEnhanceSaved(uri: Uri)
+        fun onAiEnhanceFailed(message: String)
+        fun onAiEnhanceCancelled()
         fun onRecordingStarted()
         fun onRecordingStopped(uri: Uri?)
         fun onRecordingFailed(message: String)
@@ -271,6 +277,25 @@ class CameraEngine(
     @Volatile
     private var autoOptimizeJob: Job? = null
 
+    // AI 自动滤镜增强副本（_AI）：场景/ LUT 在快门时快照，避免后处理期间换滤镜。
+    @Volatile
+    private var aiEnhanceEnabled: Boolean = false
+
+    @Volatile
+    private var aiEnhanceScene: SceneType? = null
+
+    @Volatile
+    private var aiEnhanceLut: Lut3D? = null
+
+    @Volatile
+    private var aiEnhanceStrength: Float = 0f
+
+    @Volatile
+    private var aiEnhancePresetId: String? = null
+
+    @Volatile
+    private var aiEnhanceJob: Job? = null
+
     /** 拍摄瞬间的横滚角（地平线倾斜，顺时针为正）；来自水平仪/加速度计，可为空。 */
     var rollDegreesProvider: (() -> Float?)? = null
 
@@ -405,6 +430,24 @@ class CameraEngine(
     /** 本地自动优化开关：拍照后另存 `_AUTO` 副本，原图不变。 */
     fun setAutoOptimizeEnabled(enabled: Boolean) {
         autoOptimizeEnabled = enabled
+    }
+
+    /**
+     * AI 自动滤镜增强副本：拍照后另存 `_AI`，包含自动修补（降噪/高光/白平衡/锐化/
+     * 清晰度/输出曲线）与可选场景 LUT。开启时取代同一次拍摄的 `_AUTO`/`_LUT` 副本。
+     */
+    fun setAiEnhance(
+        enabled: Boolean,
+        scene: SceneType?,
+        lut: Lut3D?,
+        strength: Float,
+        presetId: String?
+    ) {
+        aiEnhanceEnabled = enabled
+        aiEnhanceScene = scene
+        aiEnhanceLut = lut
+        aiEnhanceStrength = strength.coerceIn(0f, 1f)
+        aiEnhancePresetId = presetId
     }
 
     fun setFlattenStrength(strength: Float) {
@@ -570,6 +613,8 @@ class CameraEngine(
         bakeJob = null
         autoOptimizeJob?.cancel()
         autoOptimizeJob = null
+        aiEnhanceJob?.cancel()
+        aiEnhanceJob = null
         try {
             provider?.unbindAll()
         } catch (e: Exception) {
@@ -1413,9 +1458,22 @@ class CameraEngine(
         val copyStrength = bakeStrength
         val copyFlatten = flattenStrength
         val copyFlattenLut = flattenLut
-        val wantLutCopy = saveLutCopy && copyLut != null && copyStrength > 0f
+        // AI 增强参数同样在快门时快照；开启 AI 副本时它已包含自动优化与场景 LUT，
+        // 因此同一次拍摄不再重复生成 `_AUTO` / `_LUT`。
+        val aiOptions = if (aiEnhanceEnabled) {
+            AutoOptimizer.AiOptions(
+                sceneHint = aiEnhanceScene,
+                lut = aiEnhanceLut,
+                lutStrength = aiEnhanceStrength,
+                presetId = aiEnhancePresetId
+            )
+        } else {
+            null
+        }
+        val wantLutCopy = aiOptions == null &&
+            saveLutCopy && copyLut != null && copyStrength > 0f
         // 自动优化参数在快门按下时快照，避免后处理期间用户改设置影响本次成片。
-        val wantAutoOptimize = autoOptimizeEnabled
+        val wantAutoOptimize = aiOptions == null && autoOptimizeEnabled
         val rollSnapshot = try {
             rollDegreesProvider?.invoke()?.takeIf { it.isFinite() }
         } catch (e: Exception) {
@@ -1451,7 +1509,7 @@ class CameraEngine(
                         postProcessPhoto(
                             uri, snapshot, photoBaseName,
                             wantLutCopy, copyLut, copyStrength, copyFlatten, copyFlattenLut,
-                            wantAutoOptimize, rollSnapshot, gyroFile
+                            wantAutoOptimize, rollSnapshot, gyroFile, aiOptions
                         )
                     }
 
@@ -1526,7 +1584,8 @@ class CameraEngine(
         copyFlattenLut: Lut3D?,
         wantAutoOptimize: Boolean,
         rollDegrees: Float?,
-        gyroFile: File?
+        gyroFile: File?,
+        aiOptions: AutoOptimizer.AiOptions?
     ) {
         workScope.launch(Dispatchers.IO) {
             val exif = try {
@@ -1591,11 +1650,15 @@ class CameraEngine(
             // _AUTO 与 _LUT 副本相互独立；二者都不阻塞 onPhotoSaved，也不改原图。
             // 先启动 LUT，再启动 AUTO：AUTO 会等待同一次拍摄的 LUT 完成，
             // 避免两个 4096px 位图管线同时占用内存（用户仍可分别取消）。
-            if (wantLutCopy && copyLut != null) {
-                runLutBake(uri, baseName, copyLut, copyStrength, copyFlatten, copyFlattenLut)
-            }
-            if (wantAutoOptimize) {
-                runAutoOptimize(uri, baseName, metadata, exif, rollDegrees)
+            if (aiOptions != null) {
+                runAiEnhance(uri, baseName, metadata, exif, rollDegrees, aiOptions)
+            } else {
+                if (wantLutCopy && copyLut != null) {
+                    runLutBake(uri, baseName, copyLut, copyStrength, copyFlatten, copyFlattenLut)
+                }
+                if (wantAutoOptimize) {
+                    runAutoOptimize(uri, baseName, metadata, exif, rollDegrees)
+                }
             }
         }
     }
@@ -1797,6 +1860,118 @@ class CameraEngine(
     fun cancelAutoOptimize() {
         val job = autoOptimizeJob ?: return
         autoOptimizeJob = null
+        job.cancel()
+    }
+
+    /**
+     * 生成 `_AI` 增强副本：场景化降噪/高光保护/白平衡/锐化/清晰度/输出曲线，
+     * 最后叠加场景 LUT（若可用）。原图与 EXIF 不被修改；失败只影响副本。
+     */
+    private fun runAiEnhance(
+        sourceUri: Uri,
+        baseName: String,
+        metadata: CaptureMetadata,
+        exif: ExifMetadata?,
+        rollDegrees: Float?,
+        aiOptions: AutoOptimizer.AiOptions
+    ) {
+        if (aiEnhanceJob?.isActive == true) {
+            mainHandler.post { callback.onInfo(getString(R.string.ai_enhance_busy)) }
+            return
+        }
+        mainHandler.post { callback.onAiEnhanceStarted() }
+        val job = workScope.launch(Dispatchers.IO) {
+            try {
+                val result = AutoOptimizer.optimize(
+                    context = context,
+                    sourceUri = sourceUri,
+                    metadata = metadata,
+                    exif = exif,
+                    rollDegrees = rollDegrees,
+                    maxDimension = AutoOptimizer.MAX_DIMENSION,
+                    ai = aiOptions
+                ) { progress ->
+                    mainHandler.post { callback.onAiEnhanceProgress(progress) }
+                }
+                if (result == null) {
+                    mainHandler.post {
+                        callback.onAiEnhanceFailed(
+                            getString(
+                                R.string.ai_enhance_failed,
+                                getString(R.string.photo_error_unknown)
+                            )
+                        )
+                    }
+                    return@launch
+                }
+                val bitmap = result.bitmap
+                try {
+                    val saved = mediaRepository.saveBitmap(
+                        bitmap,
+                        "$baseName${AutoOptimizer.AI_OUTPUT_SUFFIX}",
+                        MediaStoreRepository.DEFAULT_SAVE_RELATIVE_PATH,
+                        "image/jpeg",
+                        AutoOptimizer.JPEG_QUALITY
+                    )
+                    if (saved == null) {
+                        mainHandler.post {
+                            callback.onAiEnhanceFailed(
+                                getString(
+                                    R.string.ai_enhance_failed,
+                                    getString(R.string.photo_storage_error)
+                                )
+                            )
+                        }
+                        return@launch
+                    }
+                    // 只在副本上写入 AI 快照；原图元数据保持拍摄时内容。
+                    val copyMetadata = metadata.copy(
+                        width = bitmap.width,
+                        height = bitmap.height,
+                        orientation = 0,
+                        focusDistanceMeters = metadata.focusDistanceMeters
+                            ?: metadata.focusDistance,
+                        aiEnhanceApplied = true,
+                        aiEnhanceProfile = result.profileJson
+                    )
+                    if (!ExifMetaStore.write(context, saved, copyMetadata)) {
+                        ExifMetaStore.writePhotoSidecar(
+                            context,
+                            "$baseName${AutoOptimizer.AI_OUTPUT_SUFFIX}",
+                            copyMetadata
+                        )
+                    }
+                    mainHandler.post {
+                        callback.onAiEnhanceProgress(1f)
+                        callback.onAiEnhanceSaved(saved)
+                    }
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+            } catch (e: CancellationException) {
+                mainHandler.post { callback.onAiEnhanceCancelled() }
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "生成 AI 增强副本失败", e)
+                mainHandler.post {
+                    callback.onAiEnhanceFailed(
+                        getString(
+                            R.string.ai_enhance_failed,
+                            e.message ?: e.javaClass.simpleName
+                        )
+                    )
+                }
+            }
+        }
+        aiEnhanceJob = job
+        job.invokeOnCompletion {
+            if (aiEnhanceJob === job) aiEnhanceJob = null
+        }
+    }
+
+    fun cancelAiEnhance() {
+        val job = aiEnhanceJob ?: return
+        aiEnhanceJob = null
         job.cancel()
     }
 

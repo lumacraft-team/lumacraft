@@ -17,6 +17,7 @@ import com.lumacraft.camera.R
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * 预览叠加层：三分网格、水平仪、点击对焦环。
@@ -278,8 +279,13 @@ class CameraOverlayView @JvmOverloads constructor(
         // 旋转后的线仍不得越出取景框，避免看起来贴在屏幕/UI 边缘。
         canvas.clipRect(rect)
         canvas.rotate(rollDegrees, centerX, centerY)
-        // 一条连续横线；不画竖线/刻度/中心点。
-        canvas.drawLine(rect.left, centerY, rect.right, centerY, paint)
+        // 画一条“足够长”的横线再由取景框裁剪：如果只画 rect.width，旋转后两端会
+        // 各自缩进 width/2*(1-cosθ)，看起来线没有贯穿，左右留白随角度变化。
+        // 半对角线长度保证任意角度下都能覆盖取景框的完整弦长。
+        val reach = 0.5f * sqrt(
+            rect.width() * rect.width() + rect.height() * rect.height()
+        )
+        canvas.drawLine(centerX - reach, centerY, centerX + reach, centerY, paint)
         canvas.restore()
     }
 
