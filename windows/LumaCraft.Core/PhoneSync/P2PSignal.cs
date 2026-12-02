@@ -179,10 +179,54 @@ public sealed class Mqtt311Client : IAsyncDisposable
 
         await SendPacketAsync(BuildPacket(0x82, body.ToArray()), cancellationToken)
             .ConfigureAwait(false);
-        byte[] suback = await ReadPacketAsync(cancellationToken).ConfigureAwait(false);
-        if (suback.Length < 4 || (suback[0] >> 4) != 9)
+
+        // broker 可能在 SUBACK 前发 PUBLISH/PINGRESP；循环读到 SUBACK，
+        // 而不是把下一个报文直接当订阅确认。
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        byte[]? suback = null;
+        try
         {
-            throw new IOException("MQTT SUBACK 失败。");
+            while (true)
+            {
+                byte[] packet = await ReadPacketAsync(timeout.Token).ConfigureAwait(false);
+                int type = packet[0] >> 4;
+                if (type == 9)
+                {
+                    suback = packet;
+                    break;
+                }
+
+                if (type == 14)
+                {
+                    throw new IOException("MQTT broker 已断开连接。");
+                }
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new IOException("MQTT SUBACK 超时：10 秒内未收到订阅确认。");
+        }
+
+        // [固定头][packetId 2 字节][每个主题 1 字节 returnCode]
+        if (suback is null || suback.Length < 3 + topics.Count)
+        {
+            throw new IOException("MQTT SUBACK 失败（未收到订阅确认）。");
+        }
+
+        int returnedId = (suback[1] << 8) | suback[2];
+        if (returnedId != (packetId & 0xFFFF))
+        {
+            throw new IOException($"MQTT SUBACK packetId 不匹配（{returnedId}）。");
+        }
+
+        for (int index = 0; index < topics.Count; index++)
+        {
+            if (suback[3 + index] >= 0x80)
+            {
+                throw new IOException(
+                    $"MQTT SUBACK 拒绝：broker 不允许订阅该主题（code={suback[3 + index]}）。");
+            }
         }
     }
 

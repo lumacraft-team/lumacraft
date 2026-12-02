@@ -97,13 +97,41 @@ export class Mqtt311Client {
       body.push(new Uint8Array([0]));
     }
     await this.sendPacket(buildPacket(0x82, concat(body)));
-    const suback = await this.waitForPacket(timeoutMs);
-    // SUBACK 至少 4 字节：固定头 1 + packetId 2 + returnCode 1。
-    if (suback === null || (suback[0] >>> 4) !== 9 || suback.length < 4) {
-      throw new Error('MQTT SUBACK 失败（未收到订阅确认）');
+    // broker 可能在 SUBACK 前先发 PUBLISH（保留消息）或 PINGRESP，
+    // 必须循环等待类型 9 的 SUBACK，不能把下一个报文直接当订阅确认。
+    const deadline: number = Date.now() + Math.max(1, timeoutMs);
+    let suback: Uint8Array | null = null;
+    while (true) {
+      const remaining: number = deadline - Date.now();
+      if (remaining <= 0) {
+        break;
+      }
+      const packet: Uint8Array | null = await this.waitForPacket(remaining);
+      if (packet === null) {
+        break;
+      }
+      const type: number = packet[0] >>> 4;
+      if (type === 9) {
+        suback = packet;
+        break;
+      }
+      if (type === 14) {
+        throw new Error('MQTT broker 已断开连接');
+      }
     }
-    if ((suback[3] & 0xFF) >= 0x80) {
-      throw new Error(`MQTT SUBACK 拒绝：broker 不允许订阅该主题（code=${suback[3] & 0xFF}）`);
+    // SUBACK 至少 3 + 主题数：固定头 1 + packetId 2 + 每个主题 returnCode 1。
+    if (suback === null || suback.length < 3 + topics.length) {
+      throw new Error(`MQTT SUBACK 失败（未在 ${timeoutMs}ms 内收到订阅确认）`);
+    }
+    const returnedId: number = ((suback[1] & 0xFF) << 8) | (suback[2] & 0xFF);
+    if (returnedId !== this.packetId) {
+      throw new Error(`MQTT SUBACK packetId 不匹配（${returnedId} != ${this.packetId}）`);
+    }
+    for (let i = 0; i < topics.length; i++) {
+      const returnCode: number = suback[3 + i] & 0xFF;
+      if (returnCode >= 0x80) {
+        throw new Error(`MQTT SUBACK 拒绝：broker 不允许订阅该主题（code=${returnCode}）`);
+      }
     }
   }
 

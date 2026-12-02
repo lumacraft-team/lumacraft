@@ -62,16 +62,46 @@ class Mqtt311Client {
             }
         }
         send(buildPacket(0x82, body.toByteArray()))
-        val suback = readPacketWithTimeout(timeoutMs)
-        // [固定头][packetId 2 字节][returnCode 1 字节]，共 4 字节。
-        if (suback.size < 4 || (suback[0].toInt() ushr 4) != 9) {
-            throw IOException("MQTT SUBACK 失败（未收到订阅确认）")
+
+        // broker 可能在 SUBACK 前先发 PUBLISH（保留消息）或 PINGRESP；
+        // 不能把“下一个报文”直接当成 SUBACK，否则会误报“未收到订阅确认”。
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var suback: ByteArray? = null
+        while (true) {
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0) break
+            val packet = try {
+                readPacketWithTimeout(remaining.toInt().coerceAtLeast(1))
+            } catch (e: SocketTimeoutException) {
+                break
+            }
+            when (packet[0].toInt() ushr 4) {
+                9 -> {
+                    suback = packet
+                    break
+                }
+                14 -> throw IOException("MQTT broker 已断开连接")
+                else -> {
+                    // 忽略 PUBLISH/PINGRESP 等非订阅确认报文，继续等待。
+                }
+            }
         }
-        val returnCode = suback[3].toInt() and 0xFF
-        if (returnCode >= 0x80) {
-            throw IOException(
-                "MQTT SUBACK 拒绝：broker 不允许订阅该主题（code=$returnCode）"
-            )
+        // [固定头][packetId 2 字节][每个主题 1 字节 returnCode]
+        val ack = suback
+        if (ack == null || ack.size < 3 + topics.size) {
+            throw IOException("MQTT SUBACK 失败（未在 ${timeoutMs}ms 内收到订阅确认）")
+        }
+        val returnedId = ((ack[1].toInt() and 0xFF) shl 8) or (ack[2].toInt() and 0xFF)
+        if (returnedId != id) {
+            throw IOException("MQTT SUBACK packetId 不匹配（$returnedId != $id）")
+        }
+        for (i in topics.indices) {
+            val returnCode = ack[3 + i].toInt() and 0xFF
+            if (returnCode >= 0x80) {
+                throw IOException(
+                    "MQTT SUBACK 拒绝：broker 不允许订阅该主题（code=$returnCode）"
+                )
+            }
         }
     }
 

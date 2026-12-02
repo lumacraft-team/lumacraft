@@ -60,7 +60,7 @@ VPN 软件继续正常运行，只修正选路，不要求关闭或改配置。
 - 滑杆命中区域加大：滑块透明命中区 28×24（视觉圆点 18px），
   已填充轨道整段可点，不再只有 4px 高的细线能拖。
 
-### 6. 模型推理的 CUDA 预检
+### 6. 模型推理的 CUDA 预检与兼容性
 
 ONNX Runtime 创建 CUDA 会话时不会立即加载 cuDNN，直到第一个 Conv 节点才调用；
 缺少 `cudnn64_9.dll` 时会出现“会话创建成功、推理时才失败”，日志提示模型运行失败。
@@ -68,7 +68,18 @@ ONNX Runtime 创建 CUDA 会话时不会立即加载 cuDNN，直到第一个 Con
 1.1.4 在创建会话前检查 cuDNN 9 与 cuBLAS：
 缺失时直接回退 CPU，并记录可读原因，不再等到推理中途抛错；
 `DescribeModel` 也不会再误报 CUDA 可用。安装与 ONNX Runtime 匹配的 CUDA 13 + cuDNN 9
-后仍会自动启用 GPU。
+后仍会自动启用 GPU；CUDA 12/其他版本或没有 cuDNN 的电脑统一回退 CPU，保证模型仍可运行。
+内嵌的 ONNX Runtime 1.32 GPU 版本按 NVIDIA 的 CUDA 13 + cuDNN 9 构建，
+因此不承诺任意 CUDA 版本都能启用 GPU。
+
+### 7. MQTT 订阅确认容错
+
+此前客户端把“SUBSCRIBE 后的下一个报文”直接当作 SUBACK；公共 broker 若先发
+PUBLISH（保留消息）或 PINGRESP，就会误报“SUBACK 失败（未收到订阅确认）”。
+
+1.1.4 改为在超时时间内循环读取，直到收到类型 9 的 SUBACK，并校验 packetId 和每个主题的
+返回码；Windows/Android/HarmonyOS 三端一致。超时时间放宽到 10 秒，仍失败则切换备用 broker，
+不影响已保存 HTTP endpoint 的 TCP 回退。
 
 ## 构建与验证
 
