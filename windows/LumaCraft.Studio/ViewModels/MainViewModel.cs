@@ -930,8 +930,10 @@ public sealed class MainViewModel : ObservableObject
         StatusText = $"正在加载预览：{image.FileName}";
         try
         {
+            // 调色预览固定 1280px 长边：显示/渲染足够清晰，同时把每帧 CPU 成本降约一半，
+            // 拖动参数时更跟手；应用/导出仍使用全分辨率。
             DecodedPreview decoded = await Task.Run(
-                () => BitmapFactory.LoadPreviewWithInfo(image.FilePath, 1800, token), token)
+                () => BitmapFactory.LoadPreviewWithInfo(image.FilePath, 1280, token), token)
                 .ConfigureAwait(true);
 
             if (token.IsCancellationRequested || !ReferenceEquals(SelectedImage, image))
@@ -944,7 +946,7 @@ public sealed class MainViewModel : ObservableObject
             BeforeSourceHeight = decoded.SourceHeight;
             BeforeInfoText = $"原图 · {decoded.SourceWidth}×{decoded.SourceHeight}";
 
-            // 保存 1800px 预览帧（BGRA），调色页渲染时复用，避免重复解码。
+            // 保存 1280px 预览帧（BGRA），调色页渲染时复用，避免重复解码。
             _beforePreviewFrame = decoded.Frame;
             Grade.NotifyImageChanged(image.FileName);
             if (Canvas.IsGradeGenerated || (Canvas.Nodes.Count == 0 && Grade.HasEdits))

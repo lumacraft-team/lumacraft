@@ -5,6 +5,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using LumaCraft.Studio.ViewModels;
 
@@ -175,27 +176,56 @@ public partial class CompareView : UserControl
         UpdateVisualMode();
     }
 
+    /// <summary>
+    /// 图像在 Stage 内以 Uniform 渲染后的实际内容矩形（不含黑边）。
+    /// 分割线按内容矩形定位，避免窗口比例与图片不一致时看起来“偏了”。
+    /// </summary>
+    private Rect GetImageContentRect(Image image)
+    {
+        double stageWidth = Math.Max(1, Stage.ActualWidth);
+        double stageHeight = Math.Max(1, Stage.ActualHeight);
+        if (image.Source is BitmapSource bitmap && bitmap.Width > 0 && bitmap.Height > 0)
+        {
+            double scale = Math.Min(stageWidth / bitmap.Width, stageHeight / bitmap.Height);
+            double width = bitmap.Width * scale;
+            double height = bitmap.Height * scale;
+            return new Rect((stageWidth - width) / 2, (stageHeight - height) / 2, width, height);
+        }
+
+        return new Rect(0, 0, stageWidth, stageHeight);
+    }
+
     private void ApplyDividerClip()
     {
-        double width = Stage.ActualWidth > 0 ? Stage.ActualWidth : Math.Max(1, Viewport.ActualWidth);
-        double height = Stage.ActualHeight > 0 ? Stage.ActualHeight : Math.Max(1, Viewport.ActualHeight);
-        double splitX = Math.Clamp(_splitFraction, 0.02, 0.98) * width;
+        double stageWidth = Math.Max(1, Stage.ActualWidth > 0 ? Stage.ActualWidth : Viewport.ActualWidth);
+        double stageHeight = Math.Max(1, Stage.ActualHeight > 0 ? Stage.ActualHeight : Viewport.ActualHeight);
 
+        // 以当前可见的参考图内容矩形定位；原图优先（对比模式下 After 也按同一屏幕坐标裁剪）。
+        Image reference = BeforeImageControl.Visibility == Visibility.Visible
+            ? BeforeImageControl
+            : AfterImageControl;
+        Rect content = GetImageContentRect(reference);
+        if (content.Width <= 0.5 || content.Height <= 0.5)
+        {
+            content = new Rect(0, 0, stageWidth, stageHeight);
+        }
+
+        double splitX = content.Left + Math.Clamp(_splitFraction, 0.02, 0.98) * content.Width;
         if (AfterImageControl.Visibility == Visibility.Visible)
         {
             AfterImageControl.Clip = new RectangleGeometry(
-                new Rect(splitX, 0, Math.Max(0, width - splitX), height));
+                new Rect(splitX, 0, Math.Max(0, stageWidth - splitX), stageHeight));
         }
         else
         {
             AfterImageControl.Clip = null;
         }
 
-        DividerLine.Height = Math.Max(1, height);
+        DividerLine.Height = Math.Max(1, content.Height);
         Canvas.SetLeft(DividerLine, splitX - 1);
-        Canvas.SetTop(DividerLine, 0);
+        Canvas.SetTop(DividerLine, content.Top);
         Canvas.SetLeft(DividerGrip, splitX - 15);
-        Canvas.SetTop(DividerGrip, Math.Max(0, height / 2 - 15));
+        Canvas.SetTop(DividerGrip, content.Top + Math.Max(0, content.Height / 2 - 15));
     }
 
     private void Viewport_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -245,14 +275,19 @@ public partial class CompareView : UserControl
     {
         if (_draggingDivider)
         {
-            double width = Stage.ActualWidth;
-            if (width <= 0)
+            Image reference = BeforeImageControl.Visibility == Visibility.Visible
+                ? BeforeImageControl
+                : AfterImageControl;
+            Rect content = GetImageContentRect(reference);
+            if (content.Width <= 0.5)
             {
                 return;
             }
 
             Point position = e.GetPosition(Stage);
-            _splitFraction = Math.Clamp(position.X / width, 0.02, 0.98);
+            // 分数按图像实际内容宽度计算，黑边区域不计入。
+            _splitFraction = Math.Clamp(
+                (position.X - content.Left) / content.Width, 0.02, 0.98);
             ApplyDividerClip();
             e.Handled = true;
             return;

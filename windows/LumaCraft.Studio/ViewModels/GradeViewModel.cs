@@ -50,7 +50,8 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     private const int MaxHistory = 200;
     private const string NoLutLabel = "无";
     private static readonly TimeSpan HistoryCommitDelay = TimeSpan.FromMilliseconds(350);
-    private static readonly TimeSpan PreviewDebounce = TimeSpan.FromMilliseconds(120);
+    /// <summary>节流窗口：拖动期间最多每 50 ms 启动一帧，而不是等用户停手才渲染。</summary>
+    private static readonly TimeSpan PreviewThrottle = TimeSpan.FromMilliseconds(50);
     private static readonly GradeState DefaultState = new();
 
     private readonly Func<PreviewFrame?> _previewProvider;
@@ -69,6 +70,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _renderCts;
     private int _renderVersion;
     private bool _isRendering;
+    private bool _renderPending;
     private bool _isDisposed;
     private string _selectedCurveChannel = "Luma";
     private string _workflowStatusText = "调色参数会自动同步到工作流";
@@ -110,12 +112,15 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
 
         _renderTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
-            Interval = PreviewDebounce
+            Interval = PreviewThrottle
         };
         _renderTimer.Tick += (_, _) =>
         {
             _renderTimer.Stop();
-            StartRender();
+            if (_renderPending && !_isRendering)
+            {
+                StartRender();
+            }
         };
 
         UndoCommand = new RelayCommand(Undo, () => CanUndo);
@@ -708,6 +713,8 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // 切图先让旧帧失效，再用新图帧重新渲染。
+        CancelPreview();
         ScheduleRender();
     }
 
@@ -721,6 +728,9 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     public void CancelPreview()
     {
         _renderTimer.Stop();
+        _renderPending = false;
+        // 让仍在后台运行的旧帧失效，避免切图后被旧结果覆盖。
+        _renderVersion++;
         try
         {
             _renderCts?.Cancel();
@@ -1003,8 +1013,18 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _renderTimer.Stop();
-        _renderTimer.Start();
+        // 节流而非去抖：连续拖动时每 50 ms 允许启动一帧，停止后一定会补最后一帧。
+        _renderPending = true;
+        if (_isRendering)
+        {
+            // 当前帧完成后会立即用最新参数再渲染。
+            return;
+        }
+
+        if (!_renderTimer.IsEnabled)
+        {
+            _renderTimer.Start();
+        }
     }
 
     private void StartRender()
@@ -1035,6 +1055,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         _renderCts = cts;
         int version = ++_renderVersion;
         GradeState snapshot = _state;
+        _renderPending = false;
         IsRendering = true;
 
         _ = Task.Run(() =>
@@ -1133,6 +1154,12 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         if (!string.IsNullOrWhiteSpace(lutWarning))
         {
             RaiseWarning($"LUT 未应用：{lutWarning}");
+        }
+
+        // 拖动期间参数持续变化：上一帧完成后立即用最新状态补一帧，保持跟手。
+        if (_renderPending && !_isDisposed)
+        {
+            StartRender();
         }
     }
 
