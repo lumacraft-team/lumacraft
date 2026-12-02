@@ -452,23 +452,32 @@ public sealed class OnnxRunner : IDisposable
 
         if (_options.PreferCuda)
         {
-            try
+            string? runtimeIssue = CudaRuntimeProbe.DetectIssue();
+            if (runtimeIssue is not null)
             {
-                using var cudaOptions = new SessionOptions();
-                ConfigureSessionOptions(cudaOptions);
-                cudaOptions.AppendExecutionProvider_CUDA(_options.CudaDeviceId);
-                var cudaSession = new InferenceSession(_modelPath, cudaOptions);
-                return new CachedSession
-                {
-                    Session = cudaSession,
-                    CudaActive = true,
-                    FallbackReason = null
-                };
+                // 提前回退：CUDA EP 会在 Conv 节点才加载 cuDNN，缺库时直到推理才报错。
+                cudaError = new InvalidOperationException(runtimeIssue);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+            else
             {
-                // CUDA EP 不可用（无驱动 / 缺 DLL / 显卡不支持）→ 回退 CPU
-                cudaError = ex;
+                try
+                {
+                    using var cudaOptions = new SessionOptions();
+                    ConfigureSessionOptions(cudaOptions);
+                    cudaOptions.AppendExecutionProvider_CUDA(_options.CudaDeviceId);
+                    var cudaSession = new InferenceSession(_modelPath, cudaOptions);
+                    return new CachedSession
+                    {
+                        Session = cudaSession,
+                        CudaActive = true,
+                        FallbackReason = null
+                    };
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+                {
+                    // CUDA EP 不可用（无驱动 / 缺 DLL / 显卡不支持）→ 回退 CPU
+                    cudaError = ex;
+                }
             }
         }
 

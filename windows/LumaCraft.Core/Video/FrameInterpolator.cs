@@ -7,6 +7,7 @@ using LumaCraft.Core.Config;
 using LumaCraft.Core.Ffmpeg;
 using LumaCraft.Core.Gpu;
 using LumaCraft.Core.Imaging;
+using LumaCraft.Core.Inference;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using SkiaSharp;
@@ -1670,22 +1671,30 @@ internal sealed class RifeOnnxFrameGenerator : IRifeFrameGenerator
             Exception? cudaError = null;
             if (_preferCuda)
             {
-                try
+                string? runtimeIssue = CudaRuntimeProbe.DetectIssue();
+                if (runtimeIssue is not null)
                 {
-                    using var cudaOptions = CreateSessionOptions();
-                    cudaOptions.AppendExecutionProvider_CUDA(0);
-                    var cudaSession = new InferenceSession(_modelPath, cudaOptions);
-                    RifeIo cudaIo = ResolveIo(cudaSession);
-                    _session = cudaSession;
-                    _io = cudaIo;
-                    _cudaActive = true;
-                    _fallbackReason = null;
-                    return (cudaSession, cudaIo);
+                    cudaError = new InvalidOperationException(runtimeIssue);
                 }
-                catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+                else
                 {
-                    // CUDA 不可用（驱动/运行库/显存）→ 回退 CPU
-                    cudaError = ex;
+                    try
+                    {
+                        using var cudaOptions = CreateSessionOptions();
+                        cudaOptions.AppendExecutionProvider_CUDA(0);
+                        var cudaSession = new InferenceSession(_modelPath, cudaOptions);
+                        RifeIo cudaIo = ResolveIo(cudaSession);
+                        _session = cudaSession;
+                        _io = cudaIo;
+                        _cudaActive = true;
+                        _fallbackReason = null;
+                        return (cudaSession, cudaIo);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+                    {
+                        // CUDA 不可用（驱动/运行库/显存）→ 回退 CPU
+                        cudaError = ex;
+                    }
                 }
             }
 

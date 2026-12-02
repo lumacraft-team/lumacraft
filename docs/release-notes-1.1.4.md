@@ -60,6 +60,16 @@ VPN 软件继续正常运行，只修正选路，不要求关闭或改配置。
 - 滑杆命中区域加大：滑块透明命中区 28×24（视觉圆点 18px），
   已填充轨道整段可点，不再只有 4px 高的细线能拖。
 
+### 6. 模型推理的 CUDA 预检
+
+ONNX Runtime 创建 CUDA 会话时不会立即加载 cuDNN，直到第一个 Conv 节点才调用；
+缺少 `cudnn64_9.dll` 时会出现“会话创建成功、推理时才失败”，日志提示模型运行失败。
+
+1.1.4 在创建会话前检查 cuDNN 9 与 cuBLAS：
+缺失时直接回退 CPU，并记录可读原因，不再等到推理中途抛错；
+`DescribeModel` 也不会再误报 CUDA 可用。安装与 ONNX Runtime 匹配的 CUDA 13 + cuDNN 9
+后仍会自动启用 GPU。
+
 ## 构建与验证
 
 - Windows：单元测试 394 项通过；`LumaCraft-Studio-Setup-1.1.4.exe` 构建通过；
