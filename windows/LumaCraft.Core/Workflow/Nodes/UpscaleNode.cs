@@ -65,22 +65,37 @@ public sealed class UpscaleNode : IWorkflowNode
             using var runner = new OnnxRunner(modelPath, options);
             var relay = new CallbackProgress(value => request.ReportProgress(0.05 + value * 0.9));
 
+            // HEART 等模型内部使用 reflect pad，输入边小于 17px 时会在 Pad 节点失败。
+            // 对过小的图先做边缘复制补边，推理后裁回原图对应的倍数区域。
+            const int minimumModelInput = 17;
+            SKBitmap? paddedInput = null;
+            SKBitmap modelInput = input;
+            if (input.Width < minimumModelInput || input.Height < minimumModelInput)
+            {
+                paddedInput = PadEdge(
+                    input,
+                    Math.Max(input.Width, minimumModelInput),
+                    Math.Max(input.Height, minimumModelInput));
+                modelInput = paddedInput;
+            }
+
             SKBitmap? nativeOutput = null;
             try
             {
                 nativeOutput = await runner
-                    .RunImageAsync(input, relay, cancellationToken)
+                    .RunImageAsync(modelInput, relay, cancellationToken)
                     .ConfigureAwait(false);
 
-                if (nativeOutput.Width % input.Width != 0 || nativeOutput.Height % input.Height != 0)
+                if (nativeOutput.Width % modelInput.Width != 0 ||
+                    nativeOutput.Height % modelInput.Height != 0)
                 {
                     throw new NodeExecutionException(
                         $"模型输出 {nativeOutput.Width}×{nativeOutput.Height} 不是输入 " +
-                        $"{input.Width}×{input.Height} 的整数倍，无法确定放大倍率。");
+                        $"{modelInput.Width}×{modelInput.Height} 的整数倍，无法确定放大倍率。");
                 }
 
-                int nativeScaleX = nativeOutput.Width / input.Width;
-                int nativeScaleY = nativeOutput.Height / input.Height;
+                int nativeScaleX = nativeOutput.Width / modelInput.Width;
+                int nativeScaleY = nativeOutput.Height / modelInput.Height;
                 if (nativeScaleX != nativeScaleY)
                 {
                     throw new NodeExecutionException(
@@ -88,6 +103,15 @@ public sealed class UpscaleNode : IWorkflowNode
                 }
 
                 int nativeScale = nativeScaleX;
+                if (paddedInput is not null)
+                {
+                    int cropWidth = input.Width * nativeScale;
+                    int cropHeight = input.Height * nativeScale;
+                    SKBitmap cropped = CropTopLeft(nativeOutput, cropWidth, cropHeight);
+                    nativeOutput.Dispose();
+                    nativeOutput = cropped;
+                }
+
                 string device = runner.IsCudaActive ? "CUDA" : "CPU";
                 request.LogInfo($"超分推理完成：模型原生 {nativeScale}x，设备 {device}。");
                 if (!runner.IsCudaActive && !string.IsNullOrWhiteSpace(runner.ProviderFallbackReason))
@@ -131,6 +155,7 @@ public sealed class UpscaleNode : IWorkflowNode
             finally
             {
                 nativeOutput?.Dispose();
+                paddedInput?.Dispose();
             }
         }
         catch (OperationCanceledException)
@@ -145,6 +170,60 @@ public sealed class UpscaleNode : IWorkflowNode
         {
             throw new NodeExecutionException(ex.Message, ex);
         }
+    }
+
+    /// <summary>用边缘像素复制把过小的图补到模型可接受的最小尺寸。</summary>
+    private static SKBitmap PadEdge(SKBitmap source, int width, int height)
+    {
+        var padded = new SKBitmap(width, height, source.ColorType, source.AlphaType);
+        using var canvas = new SKCanvas(padded);
+        canvas.DrawBitmap(
+            source,
+            0,
+            0,
+            new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
+
+        if (width > source.Width)
+        {
+            canvas.DrawBitmap(
+                source,
+                new SKRect(source.Width - 1, 0, source.Width, source.Height),
+                new SKRect(source.Width, 0, width, source.Height),
+                new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
+        }
+
+        if (height > source.Height)
+        {
+            canvas.DrawBitmap(
+                source,
+                new SKRect(0, source.Height - 1, source.Width, source.Height),
+                new SKRect(0, source.Height, source.Width, height),
+                new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
+        }
+
+        if (width > source.Width && height > source.Height)
+        {
+            canvas.DrawBitmap(
+                source,
+                new SKRect(source.Width - 1, source.Height - 1, source.Width, source.Height),
+                new SKRect(source.Width, source.Height, width, height),
+                new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
+        }
+
+        return padded;
+    }
+
+    /// <summary>裁掉补边推理产生的右侧/底部区域。</summary>
+    private static SKBitmap CropTopLeft(SKBitmap source, int width, int height)
+    {
+        var cropped = new SKBitmap(width, height, source.ColorType, source.AlphaType);
+        using var canvas = new SKCanvas(cropped);
+        canvas.DrawBitmap(
+            source,
+            new SKRect(0, 0, width, height),
+            new SKRect(0, 0, width, height),
+            new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
+        return cropped;
     }
 
     /// <summary>

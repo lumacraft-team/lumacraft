@@ -81,6 +81,13 @@ PUBLISH（保留消息）或 PINGRESP，就会误报“SUBACK 失败（未收到
 返回码；Windows/Android/HarmonyOS 三端一致。超时时间放宽到 10 秒，仍失败则切换备用 broker，
 不影响已保存 HTTP endpoint 的 TCP 回退。
 
+### 8. 超分输入尺寸兼容
+
+HEART 4x 模型内部使用 reflect pad，输入任一边小于 17px 时会在 Pad 节点失败。
+`upscale` 节点现在会先对过小的图做边缘复制补边（最小 17×17），推理后按原图倍数裁回，
+因此 1×1、17×13 等极端尺寸也能输出正确的 4x 结果；常规尺寸走原路径不受影响。
+超大图仍受 `maxOutputPixels`（默认 6400 万像素）保护，超出时会给出明确提示而不是崩溃。
+
 ## 构建与验证
 
 - Windows：单元测试 394 项通过；`LumaCraft-Studio-Setup-1.1.4.exe` 构建通过；
