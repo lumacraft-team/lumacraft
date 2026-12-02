@@ -170,7 +170,7 @@
                             <controls:GradeSection.SectionContent>
                                 <UniformGrid Columns="2">
                                     <StackPanel Margin="0,0,6,8">
-                                        <Grid Margin="0,0,0,4">
+                                        <Grid Width="128" HorizontalAlignment="Left" Margin="0,0,0,4">
                                             <TextBlock Text="Lift" Style="{StaticResource LabelText}"
                                                        VerticalAlignment="Center" />
                                             <Button Style="{StaticResource GhostButton}"
@@ -193,7 +193,7 @@
                                                               Value="{Binding Grade.LiftMaster, Mode=TwoWay}" />
                                     </StackPanel>
                                     <StackPanel Margin="6,0,0,8">
-                                        <Grid Margin="0,0,0,4">
+                                        <Grid Width="128" HorizontalAlignment="Left" Margin="0,0,0,4">
                                             <TextBlock Text="Gamma" Style="{StaticResource LabelText}"
                                                        VerticalAlignment="Center" />
                                             <Button Style="{StaticResource GhostButton}"
@@ -216,7 +216,7 @@
                                                               Value="{Binding Grade.GammaMaster, Mode=TwoWay}" />
                                     </StackPanel>
                                     <StackPanel Margin="0,0,6,8">
-                                        <Grid Margin="0,0,0,4">
+                                        <Grid Width="128" HorizontalAlignment="Left" Margin="0,0,0,4">
                                             <TextBlock Text="Gain" Style="{StaticResource LabelText}"
                                                        VerticalAlignment="Center" />
                                             <Button Style="{StaticResource GhostButton}"
@@ -239,7 +239,7 @@
                                                               Value="{Binding Grade.GainMaster, Mode=TwoWay}" />
                                     </StackPanel>
                                     <StackPanel Margin="6,0,0,8">
-                                        <Grid Margin="0,0,0,4">
+                                        <Grid Width="128" HorizontalAlignment="Left" Margin="0,0,0,4">
                                             <TextBlock Text="Offset" Style="{StaticResource LabelText}"
                                                        VerticalAlignment="Center" />
                                             <Button Style="{StaticResource GhostButton}"
