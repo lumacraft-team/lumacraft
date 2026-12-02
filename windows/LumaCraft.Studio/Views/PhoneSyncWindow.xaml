@@ -527,12 +527,10 @@
                            TextWrapping="Wrap"
                            MaxWidth="500" />
                 <TextBlock Grid.Column="1"
-                           Text="%LOCALAPPDATA%\LumaCraft Studio\phone-sync.json"
-                           Style="{StaticResource MonoText}"
-                           FontSize="9.5"
+                           Text="配对凭证仅保存在本机"
+                           Style="{StaticResource CaptionText}"
                            VerticalAlignment="Center"
-                           Margin="12,0,0,0"
-                           ToolTip="配对 token、设备、接收数与同步目录的持久化位置" />
+                           Margin="12,0,0,0" />
             </Grid>
         </Border>
     </Grid>

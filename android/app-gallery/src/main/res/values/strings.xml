@@ -292,7 +292,7 @@
     <string name="sync_busy">正在同步，请稍候</string>
     <string name="sync_unpair">取消配对</string>
     <string name="sync_unpair_title">取消与电脑的配对？</string>
-    <string name="sync_unpair_message">取消后将停止自动同步并清除保存的 token；已上传到电脑的照片不受影响。</string>
+    <string name="sync_unpair_message">取消后将停止自动同步并清除本机配对凭证；已上传到电脑的照片不受影响。</string>
     <string name="sync_unpair_confirm">取消配对</string>
     <string name="sync_unpair_keep">保留</string>
     <string name="sync_unpaired_toast">已取消配对</string>
