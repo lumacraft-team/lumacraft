@@ -15,9 +15,6 @@
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="批量" Style="{StaticResource PageTitle}" />
                     <TextBlock x:Name="BatchSubtitle" Text="文件夹扫描 · 图库选中 · 冲突策略" Style="{StaticResource PageSubtitle}" Margin="10,1,0,0" />
-                    <Border x:Name="BatchBadge" Style="{StaticResource WarningBadge}" Margin="10,0,0,0">
-                        <TextBlock Text="标签页骨架" Style="{StaticResource StateBadgeText}" />
-                    </Border>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Button Style="{StaticResource SecondaryButton}" Content="打开批量窗口（当前实现）"

@@ -16,9 +16,6 @@
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="对比" Style="{StaticResource PageTitle}" />
                     <TextBlock Text="2–4 图 · 1×2 / 2×2 / 主+辅" Style="{StaticResource PageSubtitle}" Margin="10,1,0,0" />
-                    <Border Style="{StaticResource WarningBadge}" Margin="10,0,0,0">
-                        <TextBlock Text="布局骨架 · 同步变换待接入" Style="{StaticResource StateBadgeText}" />
-                    </Border>
                 </StackPanel>
                 <TextBlock x:Name="CompareHint"
                            Text="在左栏 Ctrl/Shift 多选 2–4 张，按 C 进入对比"

@@ -191,9 +191,6 @@
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="模型管理" Style="{StaticResource PageTitle}" />
                     <TextBlock Text="{Binding ModelManager.InstalledSummary}" Style="{StaticResource PageSubtitle}" Margin="10,1,0,0" />
-                    <Border Style="{StaticResource AccentBadge}" Margin="9,0,0,0">
-                        <TextBlock Text="真实目录" Style="{StaticResource StateBadgeText}" />
-                    </Border>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <TextBox x:Name="SearchBox"

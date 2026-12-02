@@ -15,9 +15,6 @@
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="GPU 能力" Style="{StaticResource PageTitle}" />
                     <TextBlock Text="CUDA · 档位 · 显存 · DLSS" Style="{StaticResource PageSubtitle}" Margin="10,1,0,0" />
-                    <Border Style="{StaticResource AccentBadge}" Margin="10,0,0,0">
-                        <TextBlock Text="诊断骨架" Style="{StaticResource StateBadgeText}" />
-                    </Border>
                 </StackPanel>
                 <StackPanel x:Name="GpuActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Button Style="{StaticResource GhostButton}" Content="重新检测" IsEnabled="False"

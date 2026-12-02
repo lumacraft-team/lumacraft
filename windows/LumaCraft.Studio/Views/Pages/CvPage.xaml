@@ -14,9 +14,6 @@
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="CV 工具箱" Style="{StaticResource PageTitle}" />
                     <TextBlock Text="视频转帧 · 转码 · 图片转换 · 元数据 · 数据集" Style="{StaticResource PageSubtitle}" Margin="10,1,0,0" />
-                    <Border Style="{StaticResource WarningBadge}" Margin="10,0,0,0">
-                        <TextBlock Text="UI 骨架 · 任务配置待接入" Style="{StaticResource StateBadgeText}" />
-                    </Border>
                 </StackPanel>
             </Grid>
         </Border>

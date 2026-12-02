@@ -35,14 +35,6 @@
                     <TextBlock Text="视频补帧" Style="{StaticResource PageTitle}" />
                     <TextBlock Text="RIFE 4.25 Lite · 2× / 4× · FFmpeg" Style="{StaticResource PageSubtitle}"
                                Margin="10,1,0,0" />
-                    <Border Style="{StaticResource SuccessBadge}" Margin="10,0,0,0"
-                            Visibility="{Binding IsReady, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="前置条件已就绪" Style="{StaticResource StateBadgeText}" />
-                    </Border>
-                    <Border Style="{StaticResource WarningBadge}" Margin="10,0,0,0"
-                            Visibility="{Binding IsReady, Converter={StaticResource InvBoolToVis}}">
-                        <TextBlock Text="待配置" Style="{StaticResource StateBadgeText}" />
-                    </Border>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Border Style="{StaticResource StateBadge}" ToolTip="{Binding GpuSummaryText}">

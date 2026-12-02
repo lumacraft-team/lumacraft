@@ -17,14 +17,13 @@ public partial class BatchPage : UserControl
     /// <summary>中心列变窄时只保留页面名与主按钮。</summary>
     private void Page_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (BatchSubtitle is null || BatchBadge is null)
+        if (BatchSubtitle is null)
         {
             return;
         }
 
-        Visibility secondary = e.NewSize.Width >= 620 ? Visibility.Visible : Visibility.Collapsed;
-        BatchSubtitle.Visibility = secondary;
-        BatchBadge.Visibility = secondary;
+        BatchSubtitle.Visibility =
+            e.NewSize.Width >= 620 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OpenBatch_Click(object sender, RoutedEventArgs e)
