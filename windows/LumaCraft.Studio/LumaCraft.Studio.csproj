@@ -8,6 +8,8 @@
     <RootNamespace>LumaCraft.Studio</RootNamespace>
     <AssemblyName>LumaCraft.Studio</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 任务栏/资源管理器/安装快捷方式统一使用品牌图标（多尺寸 ICO，16–256px）。 -->
+    <ApplicationIcon>Assets\LumaCraft.ico</ApplicationIcon>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <!-- WPF 以 x64 运行：ONNX Runtime GPU / Skia 原生库均为 x64 -->
     <PlatformTarget>x64</PlatformTarget>
@@ -22,6 +24,8 @@
     <!-- 模型目录与预设工作流随输出复制，保证从任意位置启动都能找到 -->
     <None Include="..\models\catalog.json" Link="models\catalog.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\workflows\*.json" Link="workflows\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 供 Window.Icon 在运行时加载；ApplicationIcon 同时嵌入 exe 资源。 -->
+    <Resource Include="Assets\LumaCraft.ico" />
   </ItemGroup>
 
 </Project>

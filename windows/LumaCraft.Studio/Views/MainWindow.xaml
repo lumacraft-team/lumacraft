@@ -7,6 +7,7 @@
         xmlns:docking="clr-namespace:LumaCraft.Studio.Docking"
         xmlns:conv="clr-namespace:LumaCraft.Studio.Converters"
         Title="LumaCraft Studio"
+        Icon="pack://application:,,,/Assets/LumaCraft.ico"
         Width="1280"
         Height="820"
         MinWidth="1100"
