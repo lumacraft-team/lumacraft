@@ -1,15 +1,18 @@
 # P2P v3：就近直连与无自建服务器
 
 > 目标：手机↔电脑始终按“就近原则”连接：同局域网直连 → 同链路/公网 IPv6 直连 →
-> （后续）公共 STUN + 公共信令打洞；不再要求用户部署自己的中继服务器。
-> 数据始终走 LCP2 端到端加密；公共信令只交换连接候选，不传照片。
+> 公共 STUN + 公共 MQTT 信令 + UDP 打洞；不再要求用户部署自己的中继服务器。
+> 数据始终走 LCP2 端到端加密；公共信令只交换加密候选，不传照片。
+>
+> v1.1.3 已实现第二阶段，协议细节见 [p2p-v3-phase2.md](p2p-v3-phase2.md)。
 
 ## 1. 连接顺序
 
 1. **局域网 IPv4**：现有 UDP 发现/配对地址，最稳。
 2. **同链路 IPv6**：电脑与手机在同一网络且有 IPv6 时直连。
 3. **公网 IPv6**：双方都有全局 IPv6 时直连，不需要任何服务器。
-4. **公网 IPv4（规划）**：公共 STUN 发现地址 + 公共 MQTT/WebSocket 信令 + UDP 打洞。
+4. **公网 IPv4（v1.1.3 已实现）**：公共 STUN 发现地址 + 公共 MQTT 信令 + UDP 打洞 +
+   LCU2 可靠字节流；失败才回退下一步。
 5. **中继（可选，默认关闭）**：自建或公共中继仅作为兜底；不静默回退。
 
 ## 2. 已实现（v1.1.x 后续）
@@ -39,21 +42,28 @@
 - 没有中继时，才重新发现电脑并更新 IPv4 地址后重试。
 - 中继默认关闭；未配置中继时不会上传任何数据到第三方。
 
-## 3. 规划（v1.1.3+）
+## 3. 第二阶段（v1.1.3 已实现）
 
 ### 3.1 公共 STUN + 公共信令 + UDP 打洞
 
-- STUN：`stun.miwifi.com:3478`、`stun.qq.com:3478`、`stun.chat.bilibili.com:3478`（可配置）。
-- 信令：`broker-cn.emqx.io` 等公共 MQTT，仅交换 `publicIp:port`、NAT 类型、nonce；
-  房间主题由配对 `p2pKey` 派生，信令内容不含照片/文件名。
-- 传输：LCP2 帧改走 UDP + 可靠层（序号/ACK/重传/拥塞控制），或 WebRTC DataChannel。
-- 打洞失败时明确提示“当前网络无法直连”，不静默走中继。
+- STUN：`stun.miwifi.com:3478`、`stun.qq.com:3478`、`stun.chat.bilibili.com:3478`，
+  在同一 UDP socket 上依次尝试，解析 XOR-MAPPED-ADDRESS。
+- 信令：`broker-cn.emqx.io:1883`（备用 `test.mosquitto.org:1883`）公共 MQTT，
+  主题 `lumacraft/p2p/v3/<deviceId>`；载荷用配对 `p2pKey` 派生的 AES-256-GCM 加密，
+  只交换候选地址、session 与时间戳，不含照片/文件名/设备名。
+- 传输：UDP 打洞成功后跑 LCU2 可靠字节流（序号/ACK/重传/乱序重组/保活），
+  LCP2 握手、分片续传、AES-GCM 与断点续传完全复用。
+- 失败原因结构化记录（stun_failed / mqtt_failed / punch_timeout / syn_timeout），
+  然后回退 TCP 直连或中继。
+
+完整报文格式、状态机与安全边界见 [p2p-v3-phase2.md](p2p-v3-phase2.md)。
 
 ### 3.2 限制
 
 - IPv4 对称 NAT / CGNAT 下 UDP 打洞可能失败；没有 TURN/中继即无法连接。
 - 蓝牙仅用于发现/配对，不承载照片（BLE 带宽不足）。
 - 公共 STUN/MQTT 无 SLA；正式部署可替换为自建或商业服务，但不得改变“数据不经信令”的约束。
+- 真实公网打洞需在两种网络（如家庭宽带 + 手机 5G）下人工验证，代码与回环测试不等于所有 NAT 都可用。
 
 ## 4. 安全边界
 

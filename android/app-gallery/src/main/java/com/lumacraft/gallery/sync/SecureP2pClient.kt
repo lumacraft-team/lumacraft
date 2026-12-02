@@ -71,6 +71,10 @@ class SecureP2pClient(
 
     @Volatile
     private var socket: Socket? = null
+
+    @Volatile
+    private var udpStream: ReliableUdpStream? = null
+
     private var input: DataInputStream? = null
     private var output: DataOutputStream? = null
 
@@ -99,7 +103,8 @@ class SecureP2pClient(
     }
 
     val connected: Boolean
-        get() = authenticated && socket?.isClosed == false
+        get() = authenticated &&
+            (socket?.isClosed == false || udpStream?.isOpen() == true)
 
     val peerName: String
         get() = serverDisplayName
@@ -165,6 +170,46 @@ class SecureP2pClient(
         openConnection(InetSocketAddress(relay.host, relay.port), relay = relay)
     }
 
+    /**
+     * P2P v3：STUN + 公共 MQTT 信令 + UDP 打洞 + LCU2 可靠流，然后复用 LCP2 握手。
+     * 失败抛 [P2pConnectionException]，由调用方回退 LAN TCP / 中继。
+     */
+    suspend fun connectUdp(
+        deviceId: String,
+        pcUdpPort: Int,
+        pcLanHosts: List<String>
+    ) = withContext(Dispatchers.IO) {
+        resetConnection()
+        val stream: ReliableUdpStream = try {
+            withCloseOnCancellation {
+                UdpP2pConnector(p2pKeyHex, deviceId).connect(pcUdpPort, pcLanHosts)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SyncException) {
+            throw e
+        } catch (e: Exception) {
+            throw P2pConnectionException(
+                "P2P 跨网络直连失败：${e.message ?: "网络错误"}",
+                e
+            )
+        }
+
+        udpStream = stream
+        input = DataInputStream(stream.inputStream)
+        output = DataOutputStream(stream.outputStream)
+        setReadTimeout(handshakeTimeoutMs)
+        try {
+            performHandshake()
+            startReader()
+            setReadTimeout(idleTimeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt())
+            Log.i(TAG, "P2P UDP 已连接：${serverDisplayName.ifBlank { "PC" }}")
+        } catch (e: Exception) {
+            closeSocketOnly()
+            throw e
+        }
+    }
+
     private suspend fun openConnection(address: InetSocketAddress, relay: RelayInfo?) {
         resetConnection()
         try {
@@ -215,7 +260,7 @@ class SecureP2pClient(
         bufferedOut.write(hello)
         bufferedOut.flush()
         // 手机可能先到房间：最多等 65 秒让电脑加入（协议要求 60 秒）。
-        socket?.soTimeout = SyncProtocol.P2P_RELAY_WAIT_TIMEOUT_MS
+        setReadTimeout(SyncProtocol.P2P_RELAY_WAIT_TIMEOUT_MS)
         var ok = false
         try {
             while (!ok) {
@@ -230,7 +275,7 @@ class SecureP2pClient(
             throw P2pConnectionException("中继等待配对超时，请确认电脑已连接同一房间", e)
         }
         // 恢复 LCP2 握手超时。
-        socket?.soTimeout = handshakeTimeoutMs
+        setReadTimeout(handshakeTimeoutMs)
     }
 
     /** 逐字节读取一行，绝不越过 '\n' 预读 LCP2 帧。 */
@@ -259,6 +304,16 @@ class SecureP2pClient(
         closeSocketOnly()
     }
 
+    private fun setReadTimeout(timeoutMs: Int) {
+        val safe = timeoutMs.coerceAtLeast(0)
+        try {
+            socket?.soTimeout = safe
+        } catch (e: Exception) {
+            // socket 已关闭：由读取方处理。
+        }
+        udpStream?.readTimeoutMs = safe
+    }
+
     private fun closeSocketOnly() {
         try {
             socket?.close()
@@ -266,6 +321,12 @@ class SecureP2pClient(
             Log.w(TAG, "关闭 P2P socket 失败", e)
         }
         socket = null
+        try {
+            udpStream?.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "关闭 P2P UDP 流失败", e)
+        }
+        udpStream = null
         input = null
         output = null
         authenticated = false
@@ -329,7 +390,7 @@ class SecureP2pClient(
         val name = authOk.optString("serverName").trim()
         if (name.isNotEmpty()) serverDisplayName = name
         authenticated = true
-        socket?.soTimeout = idleTimeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        setReadTimeout(idleTimeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt())
         Log.i(TAG, "LCP2 握手完成：p2pKeyId=${SyncProtocol.p2pKeyId(p2pKeyHex)}")
     }
 

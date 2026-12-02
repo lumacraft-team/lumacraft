@@ -956,6 +956,7 @@ export class PhotoSyncManager {
   private async buildP2pConfig(): Promise<P2pConnectConfig> {
     const config = new P2pConnectConfig();
     config.p2pKeyHex = await this.ensureP2pKey();
+    config.deviceId = this.store.deviceId;
     config.deviceName = this.deviceName();
     config.tempDir = `${this.context.cacheDir}/pc_results`;
     const relay = this.store.relayConfig();

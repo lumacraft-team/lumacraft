@@ -1,0 +1,213 @@
+package com.lumacraft.gallery.sync
+
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * 极简 MQTT 3.1.1 客户端（QoS0、clean session、无用户名），只用于 P2P v3 信令。
+ * 不引入第三方依赖；信令载荷本身已由 P2PSignalCrypto 加密。
+ */
+class Mqtt311Client {
+
+    private var socket: Socket? = null
+    private var input: InputStream? = null
+    private var output: OutputStream? = null
+    private val sendLock = Any()
+    private val packetId = AtomicInteger(0)
+
+    @Volatile
+    private var closed = false
+
+    @Volatile
+    private var readThread: Thread? = null
+
+    fun connect(host: String, port: Int, clientId: String, timeoutMs: Int = 6000) {
+        close()
+        val newSocket = Socket()
+        newSocket.tcpNoDelay = true
+        newSocket.connect(InetSocketAddress(host, port), timeoutMs)
+        newSocket.soTimeout = timeoutMs
+        socket = newSocket
+        input = newSocket.getInputStream()
+        output = newSocket.getOutputStream()
+        closed = false
+        send(buildConnect(clientId))
+        val connack = readPacket()
+        // readPacket 返回 [固定头][sessionPresent][returnCode]，共 3 字节。
+        if (connack.size < 3 || (connack[0].toInt() ushr 4) != 2 ||
+            (connack[2].toInt() and 0xFF) != 0
+        ) {
+            close()
+            throw IOException("MQTT CONNACK 失败")
+        }
+    }
+
+    fun subscribe(topics: List<String>, timeoutMs: Int = 6000) {
+        if (topics.isEmpty()) return
+        val id = packetId.incrementAndGet() and 0xFFFF
+        val body = ByteArrayOutputStream()
+        DataOutputStream(body).use { data ->
+            data.writeShort(id)
+            for (topic in topics) {
+                writeUtf8(data, topic)
+                data.writeByte(0)
+            }
+        }
+        send(buildPacket(0x82, body.toByteArray()))
+        val suback = readPacketWithTimeout(timeoutMs)
+        // [固定头][packetId 2 字节][returnCode 1 字节]，共 4 字节。
+        if (suback.size < 4 || (suback[0].toInt() ushr 4) != 9) {
+            throw IOException("MQTT SUBACK 失败")
+        }
+    }
+
+    fun publish(topic: String, payload: ByteArray) {
+        val body = ByteArrayOutputStream()
+        DataOutputStream(body).use { data ->
+            writeUtf8(data, topic)
+            data.write(payload)
+        }
+        send(buildPacket(0x30, body.toByteArray()))
+    }
+
+    fun startReadLoop(onPublish: (String, ByteArray) -> Unit) {
+        if (readThread != null) return
+        // 读线程需要长阻塞；交给 close() 关闭 socket 唤醒。
+        socket?.soTimeout = 0
+        val thread = Thread({
+            try {
+                while (!closed) {
+                    val packet = readPacket()
+                    if ((packet[0].toInt() ushr 4) != 3) continue
+                    val qos = (packet[0].toInt() ushr 1) and 0x03
+                    var offset = 1
+                    if (packet.size < offset + 2) continue
+                    val topicLength = ((packet[offset].toInt() and 0xFF) shl 8) or
+                        (packet[offset + 1].toInt() and 0xFF)
+                    offset += 2
+                    if (topicLength <= 0 ||
+                        packet.size < offset + topicLength + if (qos > 0) 2 else 0
+                    ) {
+                        continue
+                    }
+                    val topic = String(packet, offset, topicLength, Charsets.UTF_8)
+                    offset += topicLength
+                    if (qos > 0) offset += 2
+                    val payload = packet.copyOfRange(offset, packet.size)
+                    try {
+                        onPublish(topic, payload)
+                    } catch (e: Exception) {
+                        // 单条信令失败不影响连接。
+                    }
+                }
+            } catch (e: Exception) {
+                // 连接断开：上层打洞超时后回退 TCP/中继。
+            } finally {
+                if (!closed) close()
+            }
+        }, "LumaCraft-MQTT")
+        thread.isDaemon = true
+        readThread = thread
+        thread.start()
+    }
+
+    private fun send(packet: ByteArray) {
+        val stream = output ?: throw IOException("MQTT 未连接")
+        synchronized(sendLock) {
+            stream.write(packet)
+            stream.flush()
+        }
+    }
+
+    private fun readPacketWithTimeout(timeoutMs: Int): ByteArray {
+        socket?.soTimeout = timeoutMs
+        return readPacket()
+    }
+
+    private fun readPacket(): ByteArray {
+        val stream = input ?: throw IOException("MQTT 未连接")
+        val first = stream.read()
+        if (first < 0) throw EOFException("MQTT 连接已关闭")
+        var remaining = 0
+        var multiplier = 1
+        var bytes = 0
+        while (true) {
+            val value = stream.read()
+            if (value < 0) throw EOFException("MQTT 剩余长度不完整")
+            remaining += (value and 0x7F) * multiplier
+            multiplier *= 128
+            if (++bytes > 4) throw IOException("MQTT 剩余长度非法")
+            if ((value and 0x80) == 0) break
+        }
+        val packet = ByteArray(1 + remaining)
+        packet[0] = first.toByte()
+        var read = 0
+        while (read < remaining) {
+            val count = stream.read(packet, 1 + read, remaining - read)
+            if (count <= 0) throw EOFException("MQTT 报文提前结束")
+            read += count
+        }
+        return packet
+    }
+
+    private fun buildConnect(clientId: String): ByteArray {
+        val body = ByteArrayOutputStream()
+        DataOutputStream(body).use { data ->
+            writeUtf8(data, "MQTT")
+            data.writeByte(4)
+            data.writeByte(0x02)
+            data.writeShort(60)
+            writeUtf8(data, clientId)
+        }
+        return buildPacket(0x10, body.toByteArray())
+    }
+
+    private fun buildPacket(first: Int, body: ByteArray): ByteArray {
+        val output = ByteArrayOutputStream()
+        output.write(first)
+        var remaining = body.size
+        do {
+            var digit = remaining % 128
+            remaining /= 128
+            if (remaining > 0) digit = digit or 0x80
+            output.write(digit)
+        } while (remaining > 0)
+        output.write(body)
+        return output.toByteArray()
+    }
+
+    private fun writeUtf8(target: DataOutputStream, value: String) {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        target.writeShort(bytes.size)
+        target.write(bytes)
+    }
+
+    fun close() {
+        closed = true
+        try {
+            socket?.close()
+        } catch (e: Exception) {
+            // 忽略。
+        }
+        socket = null
+        input = null
+        output = null
+        val thread = readThread
+        readThread = null
+        if (thread != null && thread !== Thread.currentThread()) {
+            try {
+                thread.join(300)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+}

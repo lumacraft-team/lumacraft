@@ -187,3 +187,6 @@
   Android 与 HarmonyOS 对齐场景调参；拍照陀螺仪 CSV、水平仪横线贯穿、P2P 就近直连同步落地。
   AI 场景分类仍为端侧统计规则，真机样张逐场景验收待执行，详见 `docs/ai-photo-enhance.md` 与
   `docs/release-notes-1.1.2.md`。
+- v1.1.3 完成 P2P v3 第二阶段：公共 STUN、公共 MQTT 信令、UDP 打洞与 LCU2 可靠字节流，
+  三端复用现有 LCP2 加密/分片；失败回退 TCP/中继。回环与单元测试已通过，真实双网络
+  NAT 打洞验收待执行，详见 `docs/p2p-v3-phase2.md` 与 `docs/release-notes-1.1.3.md`。

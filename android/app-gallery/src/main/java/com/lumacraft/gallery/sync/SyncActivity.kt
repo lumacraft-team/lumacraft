@@ -866,11 +866,13 @@ class SyncActivity : AppCompatActivity() {
         try {
             val relay = manager.relayInfo()
             val hosts = manager.p2pHosts()
-            if (hosts.isEmpty() && relay == null) {
+            // UDP 只依赖 deviceId + p2pKey；即使没有登记 p2pHosts 也应先尝试打洞。
+            val deviceId = store.deviceId.trim().lowercase(java.util.Locale.US)
+            if (hosts.isEmpty() && relay == null && deviceId.length != 32) {
                 throw P2pConnectionException(getString(R.string.sync_p2p_need_pair))
             }
 
-            // 就近原则：先按局域网 IPv4 → 公网 IPv6 直连，失败才回退中继。
+            // 就近原则：局域网 IPv4 → 公网 IPv6 TCP → UDP 打洞（STUN/MQTT）→ 中继。
             var directError: Exception? = null
             if (hosts.isNotEmpty()) {
                 try {
@@ -880,6 +882,20 @@ class SyncActivity : AppCompatActivity() {
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (e: Exception) {
+                    directError = e
+                }
+            }
+
+            // 配对时登记的安装级 deviceId 用于 MQTT 主题；旧配对没有 deviceId 时跳过 UDP。
+            if (deviceId.length == 32) {
+                try {
+                    client.connectUdp(deviceId, manager.p2pPort(), hosts)
+                    p2pClient = client
+                    return client
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (e: Exception) {
+                    // UDP 打洞失败不阻塞中继/重新发现。
                     directError = e
                 }
             }

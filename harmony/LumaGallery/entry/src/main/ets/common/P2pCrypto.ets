@@ -293,6 +293,59 @@ export class AesGcmContext {
     throw new P2pProtocolError('AES-GCM 输出长度异常');
   }
 
+  /**
+   * 通用 AAD 的 AES-GCM 加密（信令使用）：不限制 AAD 必须 12 字节。
+   * 输出密文与 tag 分开；调用方负责随机 nonce 的唯一性。
+   */
+  async encryptWithAad(iv: Uint8Array, aad: Uint8Array,
+    plaintext: Uint8Array): Promise<P2pGcmOutput> {
+    const placeholderTag = new Uint8Array(P2P_TAG_BYTES);
+    const params = this.buildParams(iv, aad, placeholderTag);
+    const cipher = await this.initCipher(cryptoFramework.CryptoMode.ENCRYPT_MODE, params);
+    const plainBlob: cryptoFramework.DataBlob = { data: plaintext };
+    const updateOut = await cipher.update(plainBlob);
+    const finalOut = await cipher.doFinal(null);
+    const outBytes = concatBytes([updateOut.data, finalOut.data]);
+    const result = new P2pGcmOutput();
+    if (outBytes.length === plaintext.length + P2P_TAG_BYTES) {
+      result.ciphertext = new Uint8Array(outBytes.length - P2P_TAG_BYTES);
+      result.ciphertext.set(outBytes.subarray(0, outBytes.length - P2P_TAG_BYTES));
+      result.tag = new Uint8Array(P2P_TAG_BYTES);
+      result.tag.set(outBytes.subarray(outBytes.length - P2P_TAG_BYTES));
+      return result;
+    }
+    if (outBytes.length === plaintext.length) {
+      const tag = params.authTag.data;
+      if (tag.length !== P2P_TAG_BYTES) {
+        throw new P2pProtocolError('AES-GCM 认证标签生成失败');
+      }
+      result.ciphertext = new Uint8Array(outBytes.length);
+      result.ciphertext.set(outBytes);
+      result.tag = new Uint8Array(P2P_TAG_BYTES);
+      result.tag.set(tag);
+      return result;
+    }
+    throw new P2pProtocolError('AES-GCM 输出长度异常');
+  }
+
+  /** 通用 AAD 的 AES-GCM 解密；认证失败抛 P2pProtocolError。 */
+  async decryptWithAad(iv: Uint8Array, aad: Uint8Array, ciphertext: Uint8Array,
+    tag: Uint8Array): Promise<Uint8Array> {
+    if (tag.length !== P2P_TAG_BYTES) {
+      throw new P2pProtocolError('AES-GCM 标签长度非法');
+    }
+    const params = this.buildParams(iv, aad, tag);
+    const cipher = await this.initCipher(cryptoFramework.CryptoMode.DECRYPT_MODE, params);
+    const cipherBlob: cryptoFramework.DataBlob = { data: ciphertext };
+    try {
+      const updateOut = await cipher.update(cipherBlob);
+      const finalOut = await cipher.doFinal(null);
+      return concatBytes([updateOut.data, finalOut.data]);
+    } catch (err) {
+      throw new P2pProtocolError('信令认证失败');
+    }
+  }
+
   /** 解密；tag 必须来自发送方密文尾部，认证失败抛 P2pProtocolError。 */
   async decrypt(iv: Uint8Array, aad: Uint8Array, ciphertext: Uint8Array,
     tag: Uint8Array): Promise<Uint8Array> {

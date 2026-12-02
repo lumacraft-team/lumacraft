@@ -1,7 +1,21 @@
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { connection, socket } from '@kit.NetworkKit';
-import { CancelToken, OperationCancelledError } from './Async';
+import { CancelToken, delay, OperationCancelledError } from './Async';
+import { P2pUdpConfig, UdpP2pConnector } from './UdpP2pConnector';
+import {
+  encodeP2PUdpPacket,
+  parseP2PUdpPacket,
+  P2PUdpDatagram,
+  P2P_UDP_MAX_OUT_OF_ORDER,
+  P2P_UDP_MAX_PAYLOAD,
+  P2P_UDP_TYPE_ACK,
+  P2P_UDP_TYPE_DATA,
+  P2P_UDP_TYPE_FIN,
+  P2P_UDP_TYPE_RST,
+  P2P_UDP_TYPE_SYN,
+  P2P_UDP_WINDOW_SEGMENTS
+} from './P2PUdpProtocol';
 import { Logger } from './Logger';
 import {
   isValidIpHost,
@@ -97,6 +111,8 @@ export class P2pConnectConfig {
   /** 直连候选（局域网 IPv4 → 公网 IPv6）；为空时退回 host。 */
   hosts: string[] = [];
   port: number = P2P_DEFAULT_PORT;
+  /** 安装级设备标识（32 位十六进制），用于 P2P v3 MQTT 信令主题。 */
+  deviceId: string = '';
   p2pKeyHex: string = '';
   deviceName: string = 'LumaGallery HarmonyOS';
   useRelay: boolean = false;
@@ -188,15 +204,15 @@ interface ResultEndJson {
 // 低层 TCP 套接字：字节缓冲 + 帧/行读取
 // ---------------------------------------------------------------------
 
-class P2pSocket {
+export class P2pSocket {
   private tcp: socket.TCPSocket | null = null;
-  private buffer: Uint8Array = new Uint8Array(64 * 1024);
-  private readOffset: number = 0;
-  private writeOffset: number = 0;
-  private waiters: Array<() => void> = [];
-  private closed: boolean = false;
-  private errorText: string = '';
-  private sendChain: Promise<void> = Promise.resolve();
+  protected buffer: Uint8Array = new Uint8Array(64 * 1024);
+  protected readOffset: number = 0;
+  protected writeOffset: number = 0;
+  protected waiters: Array<() => void> = [];
+  protected closed: boolean = false;
+  protected errorText: string = '';
+  protected sendChain: Promise<void> = Promise.resolve();
   private messageHandler: ((info: socket.SocketMessageInfo) => void) | null = null;
   private closeHandler: (() => void) | null = null;
   private errorHandler: ((err: BusinessError) => void) | null = null;
@@ -276,7 +292,7 @@ class P2pSocket {
     }
   }
 
-  private appendBytes(chunk: Uint8Array): boolean {
+  protected appendBytes(chunk: Uint8Array): boolean {
     if (this.writeOffset + chunk.length > this.buffer.length) {
       this.compactBuffer();
       if (this.writeOffset + chunk.length > this.buffer.length) {
@@ -313,11 +329,11 @@ class P2pSocket {
     this.writeOffset = remaining;
   }
 
-  private availableBytes(): number {
+  protected availableBytes(): number {
     return this.writeOffset - this.readOffset;
   }
 
-  private waitForData(timeoutMs: number): Promise<void> {
+  protected waitForData(timeoutMs: number): Promise<void> {
     return new Promise<void>((resolve) => {
       let done = false;
       const finish = (): void => {
@@ -332,7 +348,7 @@ class P2pSocket {
     });
   }
 
-  private wake(): void {
+  protected wake(): void {
     const list = this.waiters;
     this.waiters = [];
     for (let i = 0; i < list.length; i++) {
@@ -438,7 +454,7 @@ class P2pSocket {
     return task;
   }
 
-  private async doSend(bytes: Uint8Array): Promise<void> {
+  protected async doSend(bytes: Uint8Array): Promise<void> {
     if (this.closed) {
       throw new P2pNetworkError(this.errorText.length > 0
         ? this.errorText : 'P2P 连接已关闭');
@@ -507,6 +523,365 @@ class P2pSocket {
     this.close().catch((err: Error): void => {
       // 忽略关闭异常
     });
+  }
+}
+
+class UdpSendSegment {
+  readonly data: Uint8Array;
+  lastSentMs: number;
+  retries: number;
+
+  constructor(data: Uint8Array, lastSentMs: number) {
+    this.data = data;
+    this.lastSentMs = lastSentMs;
+    this.retries = 0;
+  }
+}
+
+/**
+ * P2P v3 的可靠 UDP 字节流（LCU2）。
+ *
+ * 复用 P2pSocket 的字节缓冲与 LCF2 帧读取；只替换底层 send/接收：
+ * SYN/SYNACK 由 UdpP2pConnector 完成，之后 DATA/ACK/FIN/RST 在这里处理。
+ */
+class P2pUdpSocket extends P2pSocket {
+  private udp: socket.UDPSocket | null = null;
+  private udpMessageHandler: ((info: socket.SocketMessageInfo) => void) | null = null;
+  private remoteIp: string = '';
+  private remotePort: number = 0;
+  private connectionId: number = 0;
+  private sendNextSeq: number = 0;
+  private recvNext: number = 0;
+  private finSeq: number = -1;
+  private established: boolean = false;
+  private unacked: Map<number, UdpSendSegment> = new Map<number, UdpSendSegment>();
+  private outOfOrder: Map<number, Uint8Array> = new Map<number, Uint8Array>();
+  private windowWaiters: Array<() => void> = [];
+  private timer: number = -1;
+  private lastReceiveMs: number = 0;
+  private lastSendMs: number = 0;
+  private closing: boolean = false;
+
+  async connectUdp(config: P2pUdpConfig, token: CancelToken): Promise<void> {
+    const connector: UdpP2pConnector = new UdpP2pConnector();
+    try {
+      const link = await connector.connect(config, token);
+      this.udp = link.udp;
+      this.remoteIp = link.remoteIp;
+      this.remotePort = link.remotePort;
+      this.connectionId = link.connectionId;
+      this.sendNextSeq = 0;
+      this.recvNext = 0;
+      this.finSeq = -1;
+      this.established = true;
+      this.closed = false;
+      this.errorText = '';
+      this.lastReceiveMs = Date.now();
+      this.lastSendMs = Date.now();
+      const handler = (info: socket.SocketMessageInfo): void => {
+        this.handleUdpMessage(info);
+      };
+      this.udpMessageHandler = handler;
+      this.udp.on('message', handler);
+      this.timer = setInterval((): void => {
+        this.tick();
+      }, 50);
+    } catch (err) {
+      connector.closeQuietly();
+      throw err as Error;
+    }
+  }
+
+  isOpen(): boolean {
+    return !this.closed && this.udp !== null && this.established;
+  }
+
+  protected async doSend(bytes: Uint8Array): Promise<void> {
+    if (this.closed || !this.established || this.udp === null) {
+      throw new P2pNetworkError(this.errorText.length > 0
+        ? this.errorText : 'UDP 连接已关闭');
+    }
+    let offset = 0;
+    while (offset < bytes.length) {
+      // 窗口满时循环等待 ACK（waitForWindow 每次最多等 200ms，慢网络下不会超窗）。
+      while (this.unacked.size >= P2P_UDP_WINDOW_SEGMENTS) {
+        await this.waitForWindow();
+        if (this.closed || this.udp === null) {
+          throw new P2pNetworkError(this.errorText.length > 0
+            ? this.errorText : 'UDP 连接已关闭');
+        }
+      }
+      if (this.closed || this.udp === null) {
+        throw new P2pNetworkError(this.errorText.length > 0
+          ? this.errorText : 'UDP 连接已关闭');
+      }
+      const count = Math.min(P2P_UDP_MAX_PAYLOAD, bytes.length - offset);
+      const data = bytes.slice(offset, offset + count);
+      const seq = this.sendNextSeq;
+      this.sendNextSeq += count;
+      this.unacked.set(seq, new UdpSendSegment(data, Date.now()));
+      await this.sendDatagram(P2P_UDP_TYPE_DATA, seq, this.recvNext, data);
+      offset += count;
+    }
+  }
+
+  private waitForWindow(): Promise<void> {
+    if (this.unacked.size < P2P_UDP_WINDOW_SEGMENTS) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      let done = false;
+      const finish = (): void => {
+        if (done) {
+          return;
+        }
+        done = true;
+        resolve();
+      };
+      this.windowWaiters.push(finish);
+      setTimeout(finish, 200);
+    });
+  }
+
+  private wakeWindowWaiters(): void {
+    const list = this.windowWaiters;
+    this.windowWaiters = [];
+    for (let i = 0; i < list.length; i++) {
+      try {
+        list[i]();
+      } catch (err) {
+        // 忽略。
+      }
+    }
+  }
+
+  private handleUdpMessage(info: socket.SocketMessageInfo): void {
+    try {
+      if (info === undefined || info === null || info.message === undefined) {
+        return;
+      }
+      const remoteInfo: socket.SocketRemoteInfo | undefined = info.remoteInfo;
+      if (remoteInfo === undefined) {
+        return;
+      }
+      // 建立连接后只接受电脑候选端点；其他来源的 DATA/RST 一律丢弃。
+      if (remoteInfo.address !== this.remoteIp ||
+        remoteInfo.port !== this.remotePort) {
+        return;
+      }
+      const packet: P2PUdpDatagram | null =
+        parseP2PUdpPacket(new Uint8Array(info.message));
+      if (packet === null || packet.connectionId !== this.connectionId) {
+        return;
+      }
+      this.lastReceiveMs = Date.now();
+      if (packet.type === P2P_UDP_TYPE_ACK) {
+        this.handleAck(packet.ack);
+        return;
+      }
+      if (packet.type === P2P_UDP_TYPE_DATA) {
+        this.handleData(packet.seq, packet.payload);
+        this.sendAck();
+        return;
+      }
+      if (packet.type === P2P_UDP_TYPE_FIN) {
+        this.finSeq = packet.seq;
+        if (this.recvNext >= this.finSeq && this.outOfOrder.size === 0) {
+          this.finishRemote();
+        }
+        this.sendAck();
+        return;
+      }
+      if (packet.type === P2P_UDP_TYPE_RST) {
+        this.fail('电脑已重置 UDP 连接');
+      }
+    } catch (err) {
+      // 单包异常不终止连接；重传会恢复。
+    }
+  }
+
+  private handleAck(ack: number): void {
+    const remove: number[] = [];
+    this.unacked.forEach((segment: UdpSendSegment, seq: number): void => {
+      if (seq + segment.data.length <= ack) {
+        remove.push(seq);
+      }
+    });
+    for (let i = 0; i < remove.length; i++) {
+      this.unacked.delete(remove[i]);
+    }
+    if (remove.length > 0) {
+      this.wakeWindowWaiters();
+    }
+  }
+
+  private handleData(seq: number, payload: Uint8Array): void {
+    if (seq === this.recvNext) {
+      if (!this.appendBytes(payload)) {
+        this.fail('UDP 接收缓冲溢出');
+        return;
+      }
+      this.recvNext += payload.length;
+      while (this.outOfOrder.has(this.recvNext)) {
+        const next: Uint8Array | undefined = this.outOfOrder.get(this.recvNext);
+        this.outOfOrder.delete(this.recvNext);
+        if (next === undefined) {
+          break;
+        }
+        if (!this.appendBytes(next)) {
+          this.fail('UDP 接收缓冲溢出');
+          return;
+        }
+        this.recvNext += next.length;
+      }
+      this.wake();
+      if (this.finSeq >= 0 && this.recvNext >= this.finSeq &&
+        this.outOfOrder.size === 0) {
+        this.finishRemote();
+      }
+    } else if (seq > this.recvNext) {
+      if (this.outOfOrder.size < P2P_UDP_MAX_OUT_OF_ORDER &&
+        !this.outOfOrder.has(seq)) {
+        this.outOfOrder.set(seq, payload);
+      }
+    }
+    // seq < recvNext：重复包，只回 ACK。
+  }
+
+  private sendAck(): void {
+    this.sendDatagram(P2P_UDP_TYPE_ACK, 0, this.recvNext, new Uint8Array(0))
+      .catch((err: Error): void => {
+        // 重传与空闲超时负责恢复。
+      });
+  }
+
+  private async sendDatagram(type: number, seq: number, ack: number,
+    payload: Uint8Array): Promise<void> {
+    const udp: socket.UDPSocket | null = this.udp;
+    if (udp === null || this.closed) {
+      throw new P2pNetworkError(this.errorText.length > 0
+        ? this.errorText : 'UDP 连接已关闭');
+    }
+    const packet = encodeP2PUdpPacket(type, this.connectionId, seq, ack, payload);
+    const buffer = new ArrayBuffer(packet.length);
+    new Uint8Array(buffer).set(packet);
+    this.lastSendMs = Date.now();
+    await udp.send({
+      data: buffer,
+      address: { address: this.remoteIp, family: 1, port: this.remotePort }
+    });
+  }
+
+  private tick(): void {
+    if (this.closed) {
+      return;
+    }
+    const now = Date.now();
+    const resend: number[] = [];
+    this.unacked.forEach((segment: UdpSendSegment, seq: number): void => {
+      const rto = Math.min(2000, 300 * Math.pow(2, Math.min(segment.retries, 3)));
+      if (now - segment.lastSentMs >= rto) {
+        if (segment.retries >= 10) {
+          this.fail('UDP 重传超过上限');
+          return;
+        }
+        segment.retries += 1;
+        segment.lastSentMs = now;
+        resend.push(seq);
+      }
+    });
+    if (this.closed) {
+      return;
+    }
+    for (let i = 0; i < resend.length; i++) {
+      const segment: UdpSendSegment | undefined = this.unacked.get(resend[i]);
+      if (segment === undefined) {
+        continue;
+      }
+      this.sendDatagram(P2P_UDP_TYPE_DATA, resend[i], this.recvNext, segment.data)
+        .catch((err: Error): void => {
+          // 定时器继续重发。
+        });
+    }
+    if (this.unacked.size === 0 && now - this.lastSendMs >= 10000) {
+      this.sendAck();
+    }
+    if (this.lastReceiveMs > 0 && now - this.lastReceiveMs >= 60000) {
+      this.fail('UDP 连接空闲超时');
+    }
+  }
+
+  private finishRemote(): void {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+    if (this.errorText.length === 0) {
+      this.errorText = '电脑已关闭 UDP 连接';
+    }
+    this.wake();
+    this.cleanupTransport();
+  }
+
+  private fail(message: string): void {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+    this.errorText = message;
+    this.wake();
+    this.wakeWindowWaiters();
+    this.cleanupTransport();
+  }
+
+  private cleanupTransport(): void {
+    if (this.timer >= 0) {
+      clearInterval(this.timer);
+      this.timer = -1;
+    }
+    const udp: socket.UDPSocket | null = this.udp;
+    this.udp = null;
+    if (udp !== null) {
+      if (this.udpMessageHandler !== null) {
+        try {
+          udp.off('message', this.udpMessageHandler);
+        } catch (err) {
+          // 已关闭。
+        }
+      }
+      udp.close().catch((err: Error): void => {
+        // 忽略。
+      });
+    }
+    this.udpMessageHandler = null;
+    this.wakeWindowWaiters();
+  }
+
+  async close(): Promise<void> {
+    if (this.closing) {
+      return;
+    }
+    this.closing = true;
+    const canFinish = !this.closed && this.established && this.udp !== null;
+    if (canFinish) {
+      const deadline = Date.now() + 2000;
+      while (this.unacked.size > 0 && Date.now() < deadline && !this.closed) {
+        await delay(20);
+      }
+      if (!this.closed && this.udp !== null) {
+        try {
+          await this.sendDatagram(P2P_UDP_TYPE_FIN, this.sendNextSeq, this.recvNext,
+            new Uint8Array(0));
+          await delay(80);
+        } catch (err) {
+          // 尽力而为。
+        }
+      }
+    }
+    this.closed = true;
+    this.cleanupTransport();
+    this.wake();
+    this.wakeWindowWaiters();
   }
 }
 
@@ -648,6 +1023,29 @@ export class P2pSession {
       } catch (err) {
         lastError = err as Error;
         await p2pSocket.close();
+      }
+    }
+
+    // 公共 STUN + MQTT 信令 + UDP 打洞：仅当配对记录带 deviceId 时尝试；
+    // 失败不阻塞中继回退。
+    const deviceId = config.deviceId.trim().toLowerCase();
+    if (deviceId.length === 32) {
+      token.throwIfCancelled();
+      const udpSocket = new P2pUdpSocket();
+      try {
+        const udpConfig = new P2pUdpConfig();
+        udpConfig.deviceId = deviceId;
+        udpConfig.p2pKeyHex = key;
+        udpConfig.port = config.port;
+        udpConfig.hosts = hosts;
+        udpConfig.deviceName = config.deviceName;
+        await udpSocket.connectUdp(udpConfig, token);
+        const channel = await performHandshake(udpSocket, key, config.deviceName, token);
+        return new P2pSession(udpSocket, channel, config.tempDir);
+      } catch (err) {
+        lastError = err as Error;
+        Logger.warn(`UDP 打洞直连失败，回退 TCP/中继：${(err as Error).message}`);
+        await udpSocket.close();
       }
     }
 

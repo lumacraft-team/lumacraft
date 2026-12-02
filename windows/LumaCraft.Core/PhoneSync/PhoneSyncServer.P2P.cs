@@ -33,6 +33,7 @@ public sealed partial class PhoneSyncServer
     private string _bleStatus = "蓝牙广播未启动";
     private string? _bleError;
     private Task? _relayTask;
+    private P2PUdpTransport? _udpTransport;
     private CancellationTokenSource? _relayCts;
     private volatile bool _relayActive;
     private string? _relayError;
@@ -227,6 +228,8 @@ public sealed partial class PhoneSyncServer
                 RaiseDiagnostic(_p2pError);
             }
 
+            // UDP 打洞通道与 TCP 共用端口号；失败只影响跨网络直连，不影响 TCP/中继。
+            StartUdpTransportLocked(cancellationToken);
             StartRelayLocked(cancellationToken);
         }
         else
@@ -254,6 +257,13 @@ public sealed partial class PhoneSyncServer
 
         tasks.AddRange(_p2pClients);
         _p2pClients.Clear();
+
+        P2PUdpTransport? udp = _udpTransport;
+        _udpTransport = null;
+        if (udp is not null)
+        {
+            tasks.Add(udp.DisposeAsync().AsTask());
+        }
 
         if (_bleTicketTask is not null)
         {
@@ -682,6 +692,70 @@ public sealed partial class PhoneSyncServer
     }
 
     // ============================ P2P 监听与握手 ============================
+
+    /// <summary>按当前已配对设备快照启动 UDP 打洞通道（调用方持有 _sync）。</summary>
+    private void StartUdpTransportLocked(CancellationToken cancellationToken)
+    {
+        if (!_options.EnableP2P)
+        {
+            return;
+        }
+
+        var devices = _settings.Devices
+            .Where(static device => !string.IsNullOrEmpty(device.DeviceId) &&
+                                    P2PKeyDerivation.IsValidKey(device.P2PKey))
+            .Select(static device => (device.DeviceId, device.P2PKey))
+            .ToArray();
+        int udpPort = _boundP2PPort > 0 ? _boundP2PPort : _options.P2PPort;
+        var transport = new P2PUdpTransport(
+            udpPort,
+            devices,
+            (stream, remote) => HandleP2PConnectionAsync(stream, remote, cancellationToken),
+            RaiseDiagnostic);
+        _udpTransport = transport;
+        _ = Task.Run(() => transport.StartAsync(cancellationToken));
+    }
+
+    /// <summary>
+    /// 新设备配对后重建 UDP 通道：MQTT 主题按 deviceId 订阅，旧快照不会自动包含新设备。
+    /// 先异步释放旧 socket，再绑定同一 UDP 端口，避免端口占用。
+    /// </summary>
+    private void RestartUdpTransportLocked()
+    {
+        P2PUdpTransport? old = _udpTransport;
+        _udpTransport = null;
+        CancellationToken token = _cts?.Token ?? CancellationToken.None;
+        bool enabled = _options.EnableP2P && _running;
+        _ = Task.Run(async () =>
+        {
+            if (old is not null)
+            {
+                try
+                {
+                    await old.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // 旧通道释放失败不阻塞新通道。
+                }
+            }
+
+            if (!enabled || token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            lock (_sync)
+            {
+                if (!_running || _udpTransport is not null)
+                {
+                    return;
+                }
+
+                StartUdpTransportLocked(token);
+            }
+        });
+    }
 
     private async Task P2PAcceptLoopAsync(TcpListener listener, CancellationToken cancellationToken)
     {

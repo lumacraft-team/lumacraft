@@ -791,6 +791,8 @@ public sealed partial class PhoneSyncServer : IDisposable
             SyncPairingBeaconLocked();
         }
 
+        // 新设备有了 deviceId，需要重新订阅 MQTT 主题；异步重建，不阻塞配对响应。
+        RestartUdpTransportLocked();
         PublishSnapshot();
 
         await WriteJsonAsync(
