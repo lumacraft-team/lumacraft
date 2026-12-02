@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Threading;
 using LumaCraft.Core.PhoneSync;
@@ -193,9 +194,42 @@ public sealed class PhoneSyncViewModel : ObservableObject
             if (SetProperty(ref _relayEnabled, value))
             {
                 _relayDirty = true;
+                if (value && string.IsNullOrWhiteSpace(_relayRoom))
+                {
+                    // 启用中继时自动生成房间号，用户无需手输或再点保存。
+                    _relayRoom = GenerateRelayRoom();
+                    OnPropertyChanged(nameof(RelayRoom));
+                }
                 OnPropertyChanged(nameof(RelayStatusText));
+
+                // 地址/端口已有效时直接保存并连接中继；地址为空则等用户填写后再保存。
+                if (value && !string.IsNullOrWhiteSpace(_relayHost) && IsValidRelayPort(_relayPortText))
+                {
+                    ApplyRelaySettings(showBanner: false);
+                }
+                else if (!value)
+                {
+                    ApplyRelaySettings(showBanner: false);
+                }
             }
         }
+    }
+
+    private static string GenerateRelayRoom()
+    {
+        // 4 字节随机数 → 8 位十六进制，与 P2PProtocol.RelayRoomHexLength 一致。
+        return Convert.ToHexString(
+            RandomNumberGenerator.GetBytes(P2PProtocol.RelayRoomHexLength / 2)).ToLowerInvariant();
+    }
+
+    private static bool IsValidRelayPort(string? text)
+    {
+        return int.TryParse(
+                   (text ?? string.Empty).Trim(),
+                   NumberStyles.Integer,
+                   CultureInfo.InvariantCulture,
+                   out int port) &&
+               port is >= 1 and <= 65535;
     }
 
     public string RelayHost
@@ -465,7 +499,9 @@ public sealed class PhoneSyncViewModel : ObservableObject
         }
     }
 
-    private void SaveRelaySettings()
+    private void SaveRelaySettings() => ApplyRelaySettings(showBanner: true);
+
+    private void ApplyRelaySettings(bool showBanner)
     {
         try
         {
@@ -480,7 +516,10 @@ public sealed class PhoneSyncViewModel : ObservableObject
             {
                 if (_relayEnabled)
                 {
-                    Banner.Show("中继设置无效", "端口必须是 1..65535 的整数。", null, true);
+                    if (showBanner)
+                    {
+                        Banner.Show("中继设置无效", "端口必须是 1..65535 的整数。", null, true);
+                    }
                     return;
                 }
 
@@ -490,23 +529,32 @@ public sealed class PhoneSyncViewModel : ObservableObject
             if (!_server.TrySetRelaySettings(
                     _relayEnabled, _relayHost, port, _relayRoom, out string? error))
             {
-                Banner.Show("中继设置无效", error ?? "请检查地址、端口与房间号。", null, true);
+                if (showBanner)
+                {
+                    Banner.Show("中继设置无效", error ?? "请检查地址、端口与房间号。", null, true);
+                }
                 return;
             }
 
             _relayDirty = false;
             ApplySnapshot(_server.GetSnapshot());
-            Banner.Show(
-                "中继设置已保存",
-                _relayEnabled
-                    ? "电脑会主动连接中继；把中继地址、端口与房间号填到手机端。"
-                    : "已切换为局域网直连模式。",
-                null,
-                false);
+            if (showBanner)
+            {
+                Banner.Show(
+                    "中继设置已保存",
+                    _relayEnabled
+                        ? "电脑会主动连接中继；手机重新配对时会自动保存该中继地址与房间号。"
+                        : "已切换为局域网直连模式。",
+                    null,
+                    false);
+            }
         }
         catch (Exception ex)
         {
-            Banner.Show("保存中继设置失败", ex.Message, ex.ToString(), true);
+            if (showBanner)
+            {
+                Banner.Show("保存中继设置失败", ex.Message, ex.ToString(), true);
+            }
             AppLog.Error("保存手机同步中继设置失败", ex);
         }
     }
