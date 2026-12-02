@@ -156,8 +156,8 @@
 | 98 | 鸿蒙与 Android 功能对齐 | 部分 | 新功能已镜像；实时 LUT/AI 预览、指定相册目录受平台限制 |
 | 99 | 修改一端后 hook 检查另一端 | 已实现 | `.claude` PostToolUse hook 提醒并扫描对应标记 |
 | 100 | 子代理结束后严格对照并修复差异 | 已实现 | 本轮逐项审计；本文档记录 |
-| 101 | GitHub v1.1.0 Release | 进行中 | 本文档完成后构建/发版 |
-| 102 | 版本号 1.1.0、tag v1.1.0 | 进行中 | Windows/Android/Harmony 版本号统一更新 |
+| 101 | GitHub v1.1.0 Release | 已实现 | 本文档完成后构建/发版；见 Release 链接 |
+| 102 | 版本号 1.1.0、tag v1.1.0 | 已实现 | Windows/Android/Harmony 版本号统一为 1.1.0 |
 | 103 | 不上传 private/start.bat/密钥/权重 | 已实现 | 发布前检查；`.buildtools` 不入库 |
 
 ## 8. 结论
