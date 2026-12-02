@@ -1,0 +1,95 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Controls.StageBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False"
+             UseLayoutRounding="True"
+             SizeChanged="StageBar_SizeChanged">
+    <Border Height="56"
+            Background="{DynamicResource Token.BgElevatedBrush}"
+            BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+            BorderThickness="0,0,0,1">
+        <Grid Margin="12,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 宽度不足时阶段栏横向滚动，不换行、不撑高壳层 -->
+            <ScrollViewer x:Name="StageScroll"
+                          Grid.Column="0"
+                          VerticalAlignment="Center"
+                          VerticalScrollBarVisibility="Disabled"
+                          HorizontalScrollBarVisibility="Auto"
+                          PanningMode="HorizontalOnly">
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="StageLoad"
+                            Style="{StaticResource StageChipCurrent}"
+                            Padding="9,0"
+                            Click="Stage_Click"
+                            Tag="0"
+                            AutomationProperties.Name="阶段 1 加载，当前阶段">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="① 加载" FontSize="11" FontWeight="SemiBold" />
+                            <TextBlock Text="&#xE73E;" FontFamily="{StaticResource IconFont}" FontSize="9"
+                                       Margin="5,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Style="{StaticResource StageChip}" Padding="9,0" IsEnabled="False" Tag="1"
+                            ToolTip="自动增强阶段：阶段执行器与参数写入待接入"
+                            AutomationProperties.Name="阶段 2 自动增强，锁定">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="② 自动增强" FontSize="11" />
+                            <TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="9"
+                                       Margin="5,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Token.TextTertiaryBrush}" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Style="{StaticResource StageChip}" Padding="9,0" IsEnabled="False" Tag="2"
+                            ToolTip="调色阶段：创建/复用调色节点待接入"
+                            AutomationProperties.Name="阶段 3 调色，锁定">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="③ 调色" FontSize="11" />
+                            <TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="9"
+                                       Margin="5,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Token.TextTertiaryBrush}" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Style="{StaticResource StageChip}" Padding="9,0" IsEnabled="False" Tag="3"
+                            ToolTip="局部阶段：限定器/局部调整节点待接入"
+                            AutomationProperties.Name="阶段 4 局部，锁定">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="④ 局部" FontSize="11" />
+                            <TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="9"
+                                       Margin="5,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Token.TextTertiaryBrush}" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Style="{StaticResource StageChip}" Padding="9,0" IsEnabled="False" Tag="4"
+                            ToolTip="导出阶段：阶段缓存与保存节点联动待接入"
+                            AutomationProperties.Name="阶段 5 导出，锁定">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="⑤ 导出" FontSize="11" />
+                            <TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="9"
+                                       Margin="5,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Token.TextTertiaryBrush}" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </ScrollViewer>
+
+            <StackPanel x:Name="StageActions"
+                        Grid.Column="1"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center"
+                        Margin="8,0,0,0">
+                <Button Style="{StaticResource GhostButton}" Content="完成当前阶段" IsEnabled="False"
+                        Padding="8,0"
+                        ToolTip="阶段执行器待接入，不生成假进度"
+                        AutomationProperties.Name="完成当前阶段，不可用" />
+                <Button Style="{StaticResource GhostButton}" Content="回退" IsEnabled="False" Margin="5,0,0,0"
+                        Padding="8,0"
+                        ToolTip="阶段缓存尚未写入，回退不可用" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

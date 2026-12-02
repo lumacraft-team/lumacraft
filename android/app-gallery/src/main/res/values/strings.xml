@@ -1,0 +1,305 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LumaGallery</string>
+
+    <!-- 底部导航 -->
+    <string name="nav_photos">照片</string>
+    <string name="nav_albums">相册</string>
+    <string name="nav_organize">整理</string>
+
+    <!-- 搜索 / 筛选 -->
+    <string name="search_hint">搜索文件名、相册名</string>
+    <string name="filter_all">全部</string>
+    <string name="filter_images">图片</string>
+    <string name="filter_videos">视频</string>
+    <string name="filter_favorites">收藏</string>
+
+    <!-- 权限引导 -->
+    <string name="permission_title">需要访问你的照片</string>
+    <string name="permission_desc">LumaGallery 需要读取照片与视频来展示时间线、智能整理与编辑。所有整理都在本机完成，不会上传原图。</string>
+    <string name="permission_grant">允许访问</string>
+    <string name="permission_settings">去系统设置授权</string>
+    <string name="permission_partial_banner">当前仅能访问你选择的照片，部分相册可能不完整。</string>
+    <string name="permission_manage">重新选择</string>
+    <string name="permission_denied_toast">未获得媒体访问权限，请在系统设置中允许后重试</string>
+
+    <!-- 空状态 -->
+    <string name="empty_photos_title">这里还没有照片</string>
+    <string name="empty_photos_desc">用 LumaCamera 拍摄，或下拉刷新试试</string>
+    <string name="empty_albums_title">暂无相册</string>
+    <string name="empty_albums_desc">系统中还没有可展示的媒体，或尚未授权访问</string>
+    <string name="empty_album_title">相册是空的</string>
+    <string name="empty_album_desc">这个相册里没有可展示的照片或视频</string>
+    <string name="empty_organize_title">还没有整理结果</string>
+    <string name="empty_organize_desc">扫描后会自动发现重复照片、模糊废片、旧截图与大视频</string>
+
+    <!-- 通用动作 -->
+    <string name="action_scan">开始扫描</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_delete">删除</string>
+    <string name="action_share">分享</string>
+    <string name="action_favorite">收藏</string>
+    <string name="action_unfavorite">取消收藏</string>
+    <string name="action_edit">编辑</string>
+    <string name="action_info">信息</string>
+    <string name="action_save">保存</string>
+    <string name="action_close">关闭</string>
+    <string name="action_confirm">确定</string>
+    <string name="action_open_camera">打开相机</string>
+    <string name="action_batch_export">批量导出</string>
+    <string name="action_retry">重试</string>
+    <string name="camera_not_installed">未检测到 LumaCamera 相机应用</string>
+
+    <!-- 相册 -->
+    <string name="section_categories">分类</string>
+    <string name="section_smart_albums">智能相册</string>
+    <string name="section_system_albums">系统相册</string>
+    <string name="album_favorites">收藏</string>
+    <string name="album_videos">视频</string>
+    <string name="album_trash">回收站</string>
+    <string name="smart_empty">暂无智能相册，前往「整理」扫描后会出现在这里</string>
+    <string name="album_wheel_open">打开轮盘选择相册</string>
+    <string name="album_wheel_title">轮盘选相册</string>
+    <string name="album_wheel_hint">左右滑动 · 点按封面打开</string>
+    <string name="album_wheel_count">%1$d 张</string>
+    <string name="system_albums_empty">还没有系统相册</string>
+    <string name="album_item_count">%1$d 项</string>
+    <string name="album_count_only">%1$d</string>
+
+    <!-- 查看器 -->
+    <string name="viewer_exif_title">拍摄信息</string>
+    <string name="viewer_exif_empty">该文件没有可读取的 EXIF 信息</string>
+    <string name="viewer_delete_title">删除这项媒体？</string>
+    <string name="viewer_delete_message">删除操作由系统弹窗确认，删除后可能无法恢复。</string>
+    <string name="viewer_edit_video_unsupported">首版编辑器仅支持图片，视频请使用外部工具</string>
+    <string name="viewer_share_failed">没有可分享的应用</string>
+    <string name="viewer_favorite_unsupported">Android 11 以下不支持系统收藏</string>
+    <string name="viewer_favorite_done">已更新收藏状态</string>
+    <string name="viewer_deleted">已发送删除结果</string>
+    <string name="viewer_load_failed">图片加载失败，可能文件已损坏或被移动</string>
+    <string name="image_position">第 %1$d / %2$d 项</string>
+
+    <!-- 整理 -->
+    <string name="organize_scanning">正在整理媒体库…</string>
+    <string name="organize_scan_quick">快速扫描</string>
+    <string name="organize_scan_deep">深度扫描</string>
+    <string name="organize_scan_incremental">增量扫描</string>
+    <string name="organize_scan_full">完整重扫</string>
+    <string name="organize_cancel">停止扫描</string>
+    <string name="organize_cancelled">已停止扫描</string>
+    <string name="organize_done">整理完成</string>
+    <string name="organize_last_scan">上次整理：%1$s · 共扫描 %2$d 项</string>
+    <string name="organize_last_scan_incremental">上次增量扫描：%1$s · 本次新增 %2$d 项</string>
+    <string name="organize_scan_hint">快速和深度扫描都会优先只处理上次之后新增/变化的照片：快速只做轻量分析，深度增量检测新人脸；完整重扫会重新分析全部照片，耗时较长。可随时停止</string>
+    <string name="organize_scan_full_confirm_title">完整重扫全部照片？</string>
+    <string name="organize_scan_full_confirm_message">完整重扫会重新分析全部照片并补充人物匹配，耗时较长。已有人物名称、手动归属和已有人物小类都会保留，只会清理已删除的媒体。</string>
+    <string name="organize_scan_full_confirm_action">开始完整重扫</string>
+    <string name="organize_people_count">人物 · %1$d 人</string>
+    <string name="organize_person_photo_count">%1$d 张照片 · 点按查看与管理</string>
+    <string name="organize_person_rename">重命名</string>
+    <string name="organize_person_manage">管理</string>
+    <string name="organize_person_rename_title">重命名人物</string>
+    <string name="organize_person_rename_hint">人物名称</string>
+    <string name="organize_person_renamed">已重命名人物</string>
+    <string name="organize_person_rename_failed">人物重命名失败</string>
+    <string name="organize_people_empty_scan">扫描后会建立持久人物小类；首次请使用增量扫描或完整重扫</string>
+    <string name="organize_people_empty_quick">快速扫描不检测人脸，请使用增量扫描或完整重扫</string>
+    <string name="organize_people_empty">暂未发现人物，或人脸太小/质量不足</string>
+    <string name="section_duplicates">重复照片</string>
+    <string name="section_blurry">模糊废片</string>
+    <string name="section_old_screenshots">旧截图</string>
+    <string name="section_large_videos">大视频</string>
+    <string name="organize_best_badge">最佳</string>
+    <string name="organize_keep_best">保留最佳</string>
+    <string name="organize_selected_count">已选 %1$d 项</string>
+    <string name="organize_delete_selected">删除所选</string>
+    <string name="organize_keep_best_confirm">保留这张最佳照片，删除同组其余 %1$d 张？</string>
+    <string name="organize_delete_confirm">删除所选 %1$d 项媒体？</string>
+    <string name="organize_no_suggestions">这一类暂无清理建议</string>
+    <string name="organize_group_title">重复组 · %1$d 张</string>
+    <string name="organize_section_collapse">收起</string>
+    <string name="organize_section_expand">展开</string>
+    <string name="reason_blurry">模糊</string>
+    <string name="reason_duplicate">重复</string>
+    <string name="reason_old_screenshot">旧截图</string>
+    <string name="reason_large_video">大视频</string>
+
+    <!-- 人物详情 -->
+    <string name="person_detail_title">人物</string>
+    <string name="person_detail_rename">重命名</string>
+    <string name="person_detail_selected">已选 %1$d 张</string>
+    <string name="person_detail_move">移动到…</string>
+    <string name="person_detail_remove">移出人物</string>
+    <string name="person_detail_cancel_selection">取消选择</string>
+    <string name="person_detail_move_title">把照片移动到</string>
+    <string name="person_detail_move_new">新建人物</string>
+    <string name="person_detail_move_done">已移动 %1$d 张照片</string>
+    <string name="person_detail_move_failed">移动失败，请重试</string>
+    <string name="person_detail_remove_title">移出人物？</string>
+    <string name="person_detail_remove_message">将所选 %1$d 张照片移出「%2$s」？后续扫描不会自动加回这个人物。</string>
+    <string name="person_detail_remove_done">已移出 %1$d 张照片</string>
+    <string name="person_detail_remove_failed">移出失败，请重试</string>
+    <string name="person_detail_empty">这个人物还没有照片</string>
+    <string name="person_detail_missing">人物不存在或已被删除</string>
+    <string name="person_detail_load_failed">加载人物照片失败</string>
+    <string name="person_detail_selection_hint">长按照片进入选择模式</string>
+    <string name="person_detail_add_external">添加外部照片</string>
+    <string name="person_detail_external_added">已添加 %1$d 张外部照片</string>
+    <string name="person_detail_external_failed">添加外部照片失败</string>
+    <string name="person_detail_external_permission_failed">无法获得照片的持久访问权限，未添加</string>
+    <string name="person_detail_external_partial">%1$d 张照片无法获得持久权限，已跳过</string>
+
+    <!-- 编辑器 -->
+    <string name="editor_title">编辑照片</string>
+    <string name="editor_tab_filter">滤镜</string>
+    <string name="editor_tab_adjust">调色</string>
+    <string name="editor_tab_log">Log 还原</string>
+    <string name="editor_tab_curve">曲线</string>
+    <string name="editor_strength">强度 %1$d%%</string>
+    <string name="editor_import_lut">导入 .cube</string>
+    <string name="editor_auto_grade">自动调色</string>
+    <string name="editor_recipe">配方</string>
+    <string name="editor_saving">正在导出全分辨率副本…</string>
+    <string name="editor_saved">已保存到 Pictures/LumaCraft</string>
+    <string name="editor_save_failed">保存失败：%1$s</string>
+    <string name="editor_load_failed">无法打开这张照片，可能已损坏或没有访问权限</string>
+    <string name="editor_loading">正在加载…</string>
+    <string name="editor_preview_rendering">正在生成预览…</string>
+    <string name="editor_auto_no_result">当前照片没有可用的自动调色建议</string>
+    <string name="editor_auto_confidence">置信度 %1$d%% · %2$s</string>
+    <string name="editor_auto_apply">应用建议</string>
+    <string name="editor_recipe_save">保存当前配方</string>
+    <string name="editor_recipe_load">加载配方</string>
+    <string name="editor_recipe_empty">还没有保存过配方</string>
+    <string name="editor_recipe_name_hint">配方名称</string>
+    <string name="editor_recipe_saved">配方已保存</string>
+    <string name="editor_recipe_loaded">配方已加载</string>
+    <string name="editor_recipe_invalid">配方无效或版本不兼容</string>
+    <string name="editor_lut_import_failed">LUT 导入失败：%1$s</string>
+    <string name="editor_lut_imported">已导入 LUT：%1$s</string>
+    <string name="editor_curve_reset">重置曲线</string>
+    <string name="editor_curve_hint">拖动控制点调整曲线，空白处点按添加控制点</string>
+    <string name="editor_log_strength">还原强度 %1$d%%</string>
+    <string name="editor_beautify">人像美化（肤色掩膜）</string>
+    <string name="editor_oversize_saved">原图过大，已按 %1$d MP 内存上限缩放后导出</string>
+    <string name="editor_export_cancelled">已取消导出</string>
+    <string name="editor_save_lut_missing">所选 LUT 无法加载，已按原样导出</string>
+
+    <!-- 滑块标签 -->
+    <string name="adj_exposure">曝光</string>
+    <string name="adj_contrast">对比度</string>
+    <string name="adj_highlights">高光</string>
+    <string name="adj_shadows">阴影</string>
+    <string name="adj_temperature">色温</string>
+    <string name="adj_tint">色调</string>
+    <string name="adj_saturation">饱和度</string>
+    <string name="adj_vibrance">自然饱和度</string>
+    <string name="adj_clarity">清晰度</string>
+    <string name="adj_vignette">暗角</string>
+    <string name="adj_grain">颗粒</string>
+    <string name="beautify_smooth">柔肤</string>
+    <string name="beautify_brighten">提亮</string>
+    <string name="beautify_warm">暖肤</string>
+
+    <!-- Log -->
+    <string name="log_slog3">S-Log3</string>
+    <string name="log_vlog">V-Log</string>
+    <string name="log_logc">LogC</string>
+    <string name="log_hlg">HLG</string>
+    <string name="log_none">关闭</string>
+    <string name="log_note">近似还原曲线，仅用于风格化，并非厂商官方 Log 管线</string>
+
+    <!-- 曲线通道 -->
+    <string name="curve_luma">亮度</string>
+    <string name="curve_rgb">RGB</string>
+    <string name="curve_red">R</string>
+    <string name="curve_green">G</string>
+    <string name="curve_blue">B</string>
+
+    <!-- 批量 -->
+    <string name="batch_title">批量导出</string>
+    <string name="batch_count">共 %1$d 张照片</string>
+    <string name="batch_option_lut">滤镜</string>
+    <string name="batch_option_strength">滤镜强度</string>
+    <string name="batch_option_long_edge">长边上限</string>
+    <string name="batch_option_format">格式</string>
+    <string name="batch_option_quality">JPEG 质量</string>
+    <string name="batch_option_auto">逐张自动调色</string>
+    <string name="batch_start">开始导出</string>
+    <string name="batch_cancel">取消导出</string>
+    <string name="batch_progress">正在导出 %1$d / %2$d</string>
+    <string name="batch_done">导出完成：成功 %1$d，失败 %2$d</string>
+    <string name="batch_failures">失败明细</string>
+    <string name="batch_cancelled">已取消，已完成的文件会保留</string>
+    <string name="batch_none_selected">没有可导出的图片</string>
+    <string name="batch_output_hint">输出到 Pictures/LumaCraft/Batch</string>
+    <string name="batch_long_edge_original">原图（内存上限内）</string>
+    <string name="batch_long_edge_2048">2048 px</string>
+    <string name="batch_long_edge_4096">4096 px</string>
+    <string name="batch_format_jpeg">JPEG</string>
+    <string name="batch_format_png">PNG</string>
+    <string name="batch_format_webp">WebP</string>
+
+    <!-- 手机 ↔ 电脑配对同步 -->
+    <string name="sync_title">手机同步</string>
+    <string name="sync_entry">手机同步</string>
+    <string name="sync_status_unpaired">未配对</string>
+    <string name="sync_status_unpaired_detail">在电脑端打开 LumaCraft Studio 的「手机同步」窗口，然后扫描电脑或手动输入 IP，输入电脑显示的 6 位配对码完成绑定。</string>
+    <string name="sync_status_connecting">正在连接…</string>
+    <string name="sync_status_saved_detail">已配对：%1$s（%2$s），正在验证连接…</string>
+    <string name="sync_status_connected">已连接：%1$s</string>
+    <string name="sync_status_connected_detail">%1$s · 电脑已接收 %2$d 张\n保存到 %3$s</string>
+    <string name="sync_status_connected_no_status">%1$s · 连接正常，电脑状态暂时未知</string>
+    <string name="sync_status_token_invalid">配对已失效</string>
+    <string name="sync_status_token_invalid_detail">电脑端可能已重置配对。请在电脑端重新打开「手机同步」窗口，再输入新的 6 位配对码。</string>
+    <string name="sync_status_failed">未连接</string>
+    <string name="sync_status_failed_detail">已配对：%1$s（%2$s）\n%3$s</string>
+    <string name="sync_last_sync">上次同步：%1$s</string>
+    <string name="sync_section_computer">电脑</string>
+    <string name="sync_scan">扫描电脑</string>
+    <string name="sync_scan_empty">未发现电脑，请确认电脑与手机连接同一 Wi-Fi，并允许电脑端防火墙入站</string>
+    <string name="sync_scan_found">发现 %1$d 台电脑</string>
+    <string name="sync_device_empty">尚未发现电脑，点击「扫描电脑」开始查找</string>
+    <string name="sync_manual_ip_hint">电脑 IP（可选）</string>
+    <string name="sync_manual_port_hint">端口</string>
+    <string name="sync_manual_connect">连接该 IP</string>
+    <string name="sync_manual_invalid_ip">请输入有效的 IPv4 地址</string>
+    <string name="sync_manual_invalid_port">端口应在 1–65535 之间</string>
+    <string name="sync_manual_found">已连接 %1$s，请输入电脑端显示的配对码</string>
+    <string name="sync_manual_probe_failed">无法连接该电脑：%1$s</string>
+    <string name="sync_section_pair">配对码</string>
+    <string name="sync_pair_code_hint">电脑端显示的 6 位数字</string>
+    <string name="sync_pair_action">配对</string>
+    <string name="sync_pair_need_selection">请先扫描并选择一台电脑</string>
+    <string name="sync_pair_invalid_code">请输入 6 位数字配对码</string>
+    <string name="sync_pair_invalid_code_server">配对码错误或已过期，请查看电脑端最新配对码</string>
+    <string name="sync_pair_failed">配对失败：%1$s</string>
+    <string name="sync_pair_success">配对成功：%1$s</string>
+    <string name="sync_pair_rate_limited">尝试次数过多，请等待 1 分钟后重试</string>
+    <string name="sync_reconnect">重新连接</string>
+    <string name="sync_reconnected">已重新连接：%1$s</string>
+    <string name="sync_section_sync">同步</string>
+    <string name="sync_auto_title">自动同步新照片</string>
+    <string name="sync_auto_hint">开启后，应用运行期间新拍摄的照片会自动上传；不会补传开启前的旧照片。</string>
+    <string name="sync_pick_photos">选择照片同步</string>
+    <string name="sync_need_pair_first">请先配对电脑</string>
+    <string name="sync_pick_limit">一次最多选择 50 张，已截取前 50 张</string>
+    <string name="sync_progress_preparing">准备同步…</string>
+    <string name="sync_progress_item">正在同步 %1$d / %2$d · %3$s</string>
+    <string name="sync_result_success">同步完成：成功 %1$d 张</string>
+    <string name="sync_result_partial">同步完成：成功 %1$d 张，失败 %2$d 张</string>
+    <string name="sync_result_failures_detail">失败明细</string>
+    <string name="sync_result_token_invalid">电脑端已失效本次配对，请重新配对</string>
+    <string name="sync_result_not_paired">请先配对电脑</string>
+    <string name="sync_result_connection_failed">同步失败：%1$s</string>
+    <string name="sync_busy">正在同步，请稍候</string>
+    <string name="sync_unpair">取消配对</string>
+    <string name="sync_unpair_title">取消与电脑的配对？</string>
+    <string name="sync_unpair_message">取消后将停止自动同步并清除保存的 token；已上传到电脑的照片不受影响。</string>
+    <string name="sync_unpair_confirm">取消配对</string>
+    <string name="sync_unpair_keep">保留</string>
+    <string name="sync_unpaired_toast">已取消配对</string>
+    <string name="sync_generic_error">操作失败：%1$s</string>
+    <string name="sync_auto_enabled">自动同步已开启，仅同步开启后的新照片</string>
+    <string name="sync_auto_disabled">自动同步已关闭</string>
+</resources>

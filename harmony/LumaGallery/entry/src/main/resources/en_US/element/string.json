@@ -1,0 +1,208 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "LumaCraft Gallery"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Browse, edit, and organize your photos"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "LumaCraft Gallery"
+    },
+    {
+      "name": "permission_reason_read_media",
+      "value": "Used to show your photos and videos and organize them on-device"
+    },
+    {
+      "name": "permission_reason_camera",
+      "value": "Reserved for future in-app capture; photos are currently taken by the separate LumaCamera app"
+    },
+    {
+      "name": "permission_reason_microphone",
+      "value": "Reserved for audio recording in future in-app video capture/editing; this version does not request the microphone"
+    },
+    {
+      "name": "permission_reason_write_media",
+      "value": "Used only when you confirm deleting selected photos, to move them to the trash"
+    },
+    {
+      "name": "permission_reason_file_access_persist",
+      "value": "Used to persist access to photos you add to a person album via the system photo picker, so they remain viewable after restart"
+    },
+    {
+      "name": "common_close",
+      "value": "Close"
+    },
+    {
+      "name": "common_done",
+      "value": "Done"
+    },
+    {
+      "name": "common_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "common_retry",
+      "value": "Retry"
+    },
+    {
+      "name": "common_back",
+      "value": "Back"
+    },
+    {
+      "name": "editor_title",
+      "value": "Edit"
+    },
+    {
+      "name": "editor_high_quality",
+      "value": "High-res"
+    },
+    {
+      "name": "editor_undo",
+      "value": "Undo"
+    },
+    {
+      "name": "editor_redo",
+      "value": "Redo"
+    },
+    {
+      "name": "editor_hold_original",
+      "value": "Hold to compare"
+    },
+    {
+      "name": "editor_split_compare",
+      "value": "Split compare"
+    },
+    {
+      "name": "editor_export_recipe",
+      "value": "Export recipe"
+    },
+    {
+      "name": "editor_import_recipe",
+      "value": "Import recipe"
+    },
+    {
+      "name": "editor_recipe_exported",
+      "value": "Recipe exported (.lumarecipe.json)"
+    },
+    {
+      "name": "editor_recipe_imported",
+      "value": "Recipe imported (v1)"
+    },
+    {
+      "name": "editor_recipe_failed",
+      "value": "Recipe processing failed"
+    },
+    {
+      "name": "editor_dirty_title",
+      "value": "Save this edit?"
+    },
+    {
+      "name": "editor_dirty_message",
+      "value": "Unsaved adjustments will be lost. Your original is never overwritten; the editor closes only after a copy is saved."
+    },
+    {
+      "name": "editor_discard",
+      "value": "Discard"
+    },
+    {
+      "name": "editor_keep_editing",
+      "value": "Keep editing"
+    },
+    {
+      "name": "editor_save_copy",
+      "value": "Save copy"
+    },
+    {
+      "name": "editor_saving",
+      "value": "Saving, please wait"
+    },
+    {
+      "name": "editor_saved_copy",
+      "value": "Copy saved"
+    },
+    {
+      "name": "editor_save_failed",
+      "value": "Save failed. Check storage and try again"
+    },
+    {
+      "name": "editor_cancel_export",
+      "value": "Cancel export"
+    },
+    {
+      "name": "editor_original_not_modified",
+      "value": "Your original is never overwritten"
+    },
+    {
+      "name": "compare_title",
+      "value": "Compare"
+    },
+    {
+      "name": "compare_title_count",
+      "value": "Compare · %d photos"
+    },
+    {
+      "name": "compare_fit",
+      "value": "Fit"
+    },
+    {
+      "name": "compare_sample_100",
+      "value": "100% sample"
+    },
+    {
+      "name": "compare_sync_zoom",
+      "value": "Sync zoom"
+    },
+    {
+      "name": "compare_invalid",
+      "value": "Cannot compare"
+    },
+    {
+      "name": "compare_loading",
+      "value": "Loading…"
+    },
+    {
+      "name": "batch_title",
+      "value": "Batch export"
+    },
+    {
+      "name": "batch_title_count",
+      "value": "Batch export · %d items"
+    },
+    {
+      "name": "batch_start",
+      "value": "Start export"
+    },
+    {
+      "name": "batch_cancel",
+      "value": "Cancel export"
+    },
+    {
+      "name": "batch_cancelling",
+      "value": "Cancelling…"
+    },
+    {
+      "name": "batch_result",
+      "value": "Export results"
+    },
+    {
+      "name": "batch_cancelled",
+      "value": "Cancelled"
+    },
+    {
+      "name": "batch_running",
+      "value": "Exporting"
+    },
+    {
+      "name": "batch_ignore_video",
+      "value": "Batch export supports images only; videos were ignored"
+    },
+    {
+      "name": "batch_no_items",
+      "value": "No images to export"
+    }
+  ]
+}

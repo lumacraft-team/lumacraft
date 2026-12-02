@@ -1,0 +1,112 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "LumaCraft camera module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "LumaCraft professional camera"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "LumaCraft Camera"
+    },
+    {
+      "name": "permission_CAMERA",
+      "value": "Used for camera preview, autofocus and photo capture"
+    },
+    {
+      "name": "permission_MICROPHONE",
+      "value": "Reserved for audio recording; this release neither declares nor requests the microphone"
+    },
+    {
+      "name": "permission_READ_IMAGEVIDEO",
+      "value": "Used to read the captured photo for gallery thumbnails"
+    },
+    {
+      "name": "common_close",
+      "value": "Close"
+    },
+    {
+      "name": "common_retry",
+      "value": "Retry"
+    },
+    {
+      "name": "camera_settings",
+      "value": "Settings"
+    },
+    {
+      "name": "camera_switch",
+      "value": "Switch"
+    },
+    {
+      "name": "camera_mode_photo",
+      "value": "Photo"
+    },
+    {
+      "name": "camera_mode_video",
+      "value": "Video"
+    },
+    {
+      "name": "camera_mode_pro",
+      "value": "Pro"
+    },
+    {
+      "name": "camera_mode_simple",
+      "value": "Simple"
+    },
+    {
+      "name": "camera_permission_title",
+      "value": "Camera permission needed"
+    },
+    {
+      "name": "camera_permission_desc",
+      "value": "LumaCraft uses the camera for preview and capture. Photo access is requested only when you open the thumbnail. All processing stays on-device."
+    },
+    {
+      "name": "camera_grant",
+      "value": "Grant camera permission"
+    },
+    {
+      "name": "camera_open_settings",
+      "value": "Open system settings"
+    },
+    {
+      "name": "camera_error_title",
+      "value": "Camera unavailable"
+    },
+    {
+      "name": "camera_check_permission",
+      "value": "Check permission"
+    },
+    {
+      "name": "camera_open_gallery",
+      "value": "Open gallery"
+    },
+    {
+      "name": "camera_settings_title",
+      "value": "Camera settings"
+    },
+    {
+      "name": "camera_video_unsupported",
+      "value": "Video recording is not supported in this release"
+    },
+    {
+      "name": "camera_simple_on",
+      "value": "Simple mode on: LUT and overlays are hidden"
+    },
+    {
+      "name": "camera_simple_off",
+      "value": "Simple mode off"
+    },
+    {
+      "name": "camera_permission_denied",
+      "value": "Camera permission denied. Enable it in system settings"
+    },
+    {
+      "name": "camera_media_denied",
+      "value": "Photo access denied: the latest thumbnail is unavailable"
+    }
+  ]
+}

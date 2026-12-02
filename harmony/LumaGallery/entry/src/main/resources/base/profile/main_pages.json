@@ -1,0 +1,12 @@
+{
+  "src": [
+    "pages/Index",
+    "pages/ViewerPage",
+    "pages/EditorPage",
+    "pages/AlbumPage",
+    "pages/PersonDetailPage",
+    "pages/ComparePage",
+    "pages/BatchPage",
+    "pages/SyncPage"
+  ]
+}

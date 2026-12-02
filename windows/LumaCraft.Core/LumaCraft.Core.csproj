@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>LumaCraft.Core</RootNamespace>
+    <AssemblyName>LumaCraft.Core</AssemblyName>
+    <!-- 全托管实现，不启用 unsafe，保证跨平台与可审查性 -->
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 版本按 implementation-plan 固定：CUDA EP + CPU 回退 -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Gpu" Version="1.32.0" />
+    <PackageReference Include="SkiaSharp" Version="4.158.0" />
+    <!-- Apache-2.0：读取 EXIF / GPS / XMP / UserComment，不依赖 Python 或系统组件 -->
+    <PackageReference Include="MetadataExtractor" Version="2.9.3" />
+  </ItemGroup>
+
+</Project>

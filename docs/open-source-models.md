@@ -9,12 +9,16 @@
 
 | 模型 | 用途 | 许可证 | 接入状态 | 说明 |
 | --- | --- | --- | --- | --- |
-| **Real-ESRGAN x4plus** | 超分 | BSD-3-Clause | ✅ 已接入 | FP16 / INT8 ONNX，BSD 干净 |
-| **NAFNet Deblur** | 去模糊 | MIT | ✅ 加入目录 | SachaDee ONNX 转换，MIT |
-| **GFPGAN v1.4** | 人脸修复/增强 | Apache-2.0（上游含 NVIDIA StyleGAN2、DFDNet 非商用组件） | 🟡 可选 | kp-forks/ReActor ONNX，许可需随附说明；不默认推荐商用 |
-| **GPEN-BFR-512** | 人脸修复 | Apache-2.0（上游） | 🟡 可选 | 同上镜像；适合人像增强 |
-| **U²-Net / u2netp** | 主体/人像分割（局部调色掩膜） | Apache-2.0（原始仓库） | 🟡 可选 | ONNX 镜像未标许可证，文档注明上游 |
-| **LaMa** | 物体消除/修复 | Apache-2.0（原始仓库） | ⏳ 二期 | ONNX 镜像可用；先做局部调色，消除后续 |
+| **HEART 4x OTF GAN** | 高质量 4x 超分 | Apache-2.0（训练集 CC0） | ✅ 新增，当前推荐 | 动态 [b,3,H,W]→4x；建议 128/256 分块控制显存 |
+| **Real-ESRGAN x4plus** | 通用 4x 超分/回退 | BSD-3-Clause | ✅ 保留 | FP16 / INT8 ONNX，CPU/CUDA 兼容基线 |
+| **NAFNet-SIDD width64** | 降噪 | MIT | ✅ 新增 | 同尺寸动态输入；约 446 MB，建议分块 |
+| **NAFNet Deblur** | 去模糊 | MIT | ✅ 保留 | 量化 ONNX 仅 512×512 稳定，节点按 512 分块/补边 |
+| **RestoreFormer++** | 人脸修复/增强 | Apache-2.0 代码/权重；**训练集 FFHQ 为 CC BY-NC-SA** | ✅ 新增（合规提示） | 固定 512、[-1,1]、多输出取张量 0；不做人脸检测裁切 |
+| **BiRefNet-lite** | 主体/前景分割 | MIT | ✅ 新增，替换 U²-Net | 固定 1024、ImageNet 归一化、输出 logits 需 sigmoid |
+| **RIFE 4.25 lite** | 视频补帧（40 系+） | MIT | ✅ 保留 | img0/img1/timestep → frame；H/W 需 64 倍数 |
+| **LaMa** | 物体消除/修复 | Apache-2.0（原始仓库） | ⏳ 二期 | 先做局部调色与主体分割，消除后续 |
+| ~~GFPGAN / GPEN~~ | 人脸修复 | 含 NVIDIA/DFDNet 非商用组件或许可证不明 | ❌ 已移除 | 不满足商用硬约束 |
+| ~~U²-Net 当前镜像~~ | 主体分割 | 镜像未标许可证 | ❌ 已移除 | 改用 BiRefNet-lite |
 | ~~CodeFormer~~ | 人脸修复 | NTU S-Lab 1.0（**非商用**） | ❌ 不接入 | 许可证不允许商用分发 |
 | ~~Zero-DCE~~ | 低照增强 | 学术/非商用 | ❌ 不接入 | 许可风险 |
 | ~~MODNet~~ | 人像抠图 | 上游 CC BY-NC-SA（ONNX 镜像标注不一） | ❌ 不接入 | 许可证冲突 |
@@ -23,26 +27,40 @@
 
 ## 2. 具体来源
 
+### HEART 4x OTF GAN（Apache-2.0，训练集 CC0）
+- 上游/ONNX：`https://huggingface.co/Phips/HEART`
+- 文件：`onnx/heart_4x_otf_gan_fp32_op17.onnx`（74,981,175 字节，SHA-256 `19e8700c…12084a7`）
+- 输入 `[b,3,H,W]` RGB 0..1 动态尺寸，输出 4x；建议 128/256 分块，注意 window-32 网格纹。
+- 用于高质量 4x 超分；Real-ESRGAN 继续作为通用/CPU 回退。
+
 ### Real-ESRGAN（BSD-3-Clause）
 - `https://huggingface.co/moonbox-dev/Real-ESRGAN-ONNX`
-- 文件：`fp16/model.onnx`、`int8/model.onnx`
+- 文件：`fp16/model.onnx`（33,748,905 字节）、`int8/model.onnx`（17,166,237 字节），SHA-256 已写入目录。
 - 用于超分节点；CUDA 优先 fp16，CPU 回退 int8。
 
-### NAFNet Deblur（MIT）
-- `https://huggingface.co/SachaDee/nafnetImageDebluring`
-- 文件：`deblurring_nafnet_2025may.onnx`
-- 用于去模糊节点；MIT 许可干净。
+### NAFNet 去噪/去模糊（MIT）
+- 去噪：`https://huggingface.co/hugglyberry/upscale-and-refine-models` → `NAFNet-SIDD-width64.onnx`（467,748,365 字节，SHA-256 `9b8d0cf8…a4d40`）
+- 去模糊：`https://huggingface.co/SachaDee/nafnetImageDebluring` → `deblurring_nafnet_2025may.onnx`（91,736,251 字节，SHA-256 `07263f41…bc9587`）
+- 去模糊量化模型仅 512×512 稳定，节点默认 512 分块/补边；小图也会补边后裁回。
 
-### GFPGAN / GPEN（Apache-2.0，含第三方条款）
-- `https://huggingface.co/kp-forks/ReActor`
-- 文件：`models/facerestore_models/GFPGANv1.4.onnx`、`GPEN-BFR-512.onnx`
-- 上游 GFPGAN 明确列出 NVIDIA StyleGAN2 与 DFDNet（CC BY-NC-SA）组件；**若用于商业发布需法务复核**。
-- 本项目作为可选下载，不随仓库分发权重，并在 UI 展示许可证。
+### RestoreFormer++（Apache-2.0，FFHQ 数据集合规提示）
+- ONNX：`https://huggingface.co/dnnagy/RestoreFormerPlusPlus`
+- 文件：`RestoreFormerPlusPlus.onnx`（298,068,930 字节，SHA-256 `d589614d…da8bd`）
+- 固定输入 [1,3,512,512]，RGB 归一化到 [-1,1]；输出 15 个张量，仅张量 0 的恢复图有效。
+- 代码/权重标 Apache-2.0，但训练集 FFHQ 为 CC BY-NC-SA，商用前必须自行做法务确认；目录已明示。
+- 当前节点不做人脸检测/裁切，而是整图 512 分块，可能修改非人脸区域。
 
-### U²-Net（Apache-2.0）
-- 上游：`https://github.com/xuebinqin/U-2-Net`（Apache-2.0）
-- ONNX 镜像：`https://huggingface.co/vishnusureshperumbavoor/u2net_onnx`（镜像未标许可证，文档注明上游）
-- 用途：电脑端主体掩膜，辅助局部调色；手机端不做重型分割。
+### BiRefNet-lite（MIT）
+- ONNX：`https://huggingface.co/moonbox-dev/BiRefNet_lite-ONNX`（FP16 / INT8）
+- 许可证：`https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE`（MIT）
+- 固定输入 [1,3,1024,1024]，RGB 0..1 + ImageNet mean/std；输出 [1,1,1024,1024] 为 logits，必须 sigmoid 后缩放回原图。
+- 用于主体/前景分割与局部调色掩膜；1024 输入 CPU 内存/时间开销较高。
+
+### RIFE 4.25 lite（MIT）
+- `https://huggingface.co/t9749/rife-4.25-lite-onnx`
+- 文件：`rife_v425lite.onnx`（约 22.7 MB，SHA-256 `702802d0862ab78f2d72133c6bc3768e7e89b81756f7cd51d1055a2fe3d06577`）
+- 输入：`img0`、`img1`（[1,3,H,W]，RGB 0-1，H/W 为 64 倍数）、`timestep`（[1,1,1,1]）；输出：`frame`
+- 用于 40 系+ 视频补帧；上游 Practical-RIFE 为 MIT。
 
 ### LaMa（Apache-2.0，二期）
 - 上游：`https://github.com/advimman/lama`（Apache-2.0）
@@ -73,10 +91,13 @@
 
 ## 5. 参考来源
 
+- [HEART（Hugging Face）](https://huggingface.co/Phips/HEART)
 - [Real-ESRGAN-ONNX（Hugging Face）](https://huggingface.co/moonbox-dev/Real-ESRGAN-ONNX)
+- [NAFNet 去噪模型集合（Hugging Face）](https://huggingface.co/hugglyberry/upscale-and-refine-models)
 - [NAFNet Deblur（Hugging Face）](https://huggingface.co/SachaDee/nafnetImageDebluring)
-- [ReActor 人脸修复 ONNX（Hugging Face）](https://huggingface.co/kp-forks/ReActor)
-- [U²-Net 上游（GitHub）](https://github.com/xuebinqin/U-2-Net)
+- [RestoreFormer++（GitHub）](https://github.com/wzhouxiff/RestoreFormerPlusPlus)
+- [BiRefNet（GitHub）](https://github.com/ZhengPeng7/BiRefNet)
+- [BiRefNet-lite ONNX（Hugging Face）](https://huggingface.co/moonbox-dev/BiRefNet_lite-ONNX)
+- [RIFE 4.25 lite ONNX（Hugging Face）](https://huggingface.co/t9749/rife-4.25-lite-onnx)
 - [LaMa 上游（GitHub）](https://github.com/advimman/lama)
-- [GFPGAN 许可证说明](https://github.com/TencentARC/GFPGAN)
 - [CodeFormer（非商用许可证）](https://github.com/sczhou/CodeFormer)

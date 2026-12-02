@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 深色主题色板：深灰背景 + 青→紫品牌强调色，与桌面端视觉语言保持一致。 -->
+<resources>
+    <color name="background">#0F1115</color>
+    <color name="surface">#171A21</color>
+    <color name="surface_variant">#1F232C</color>
+    <color name="surface_high">#262B36</color>
+    <color name="outline">#323845</color>
+    <color name="text_primary">#F2F4F8</color>
+    <color name="text_secondary">#A6AEBD</color>
+    <color name="text_disabled">#6B7385</color>
+
+    <color name="accent_teal">#2DD4BF</color>
+    <color name="accent_purple">#A78BFA</color>
+    <color name="accent_teal_dim">#1F8F83</color>
+    <color name="accent_purple_dim">#6D5BD0</color>
+
+    <color name="danger">#F87171</color>
+    <color name="warning">#FBBF24</color>
+    <color name="success">#34D399</color>
+    <color name="scrim">#B3000000</color>
+    <color name="transparent">#00000000</color>
+
+    <color name="ic_launcher_background">#12151C</color>
+    <color name="placeholder">#1F232C</color>
+</resources>

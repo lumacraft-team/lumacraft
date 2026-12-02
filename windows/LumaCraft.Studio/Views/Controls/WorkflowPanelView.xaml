@@ -1,0 +1,439 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Controls.WorkflowPanelView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LumaCraft.Studio.Views.Controls"
+             xmlns:conv="clr-namespace:LumaCraft.Studio.Converters"
+             Focusable="False"
+             UseLayoutRounding="True">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <conv:InverseBoolToVisibilityConverter x:Key="InvBoolToVis" />
+
+        <Style x:Key="ParamTextBox" TargetType="TextBox" BasedOn="{StaticResource LumaTextBox}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsInvalid}" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource Token.DangerBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ParamErrorText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource Token.DangerBrush}" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,4,0,0" />
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsInvalid}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <DataTemplate x:Key="TextParameterTemplate">
+            <StackPanel Margin="0,0,0,9">
+                <Grid>
+                    <TextBlock Text="{Binding Label}" Style="{StaticResource LabelText}" />
+                    <TextBlock Text="{Binding EditorHint}"
+                               Style="{StaticResource CaptionText}"
+                               HorizontalAlignment="Right"
+                               MaxWidth="170"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding EditorHint}" />
+                </Grid>
+                <TextBox Style="{StaticResource ParamTextBox}"
+                         Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
+                         FontFamily="{StaticResource MonoFont}"
+                         FontSize="12"
+                         Margin="0,4,0,0"
+                         ToolTip="{Binding EditorHint}" />
+                <TextBlock Text="{Binding ValidationError}" Style="{StaticResource ParamErrorText}" />
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="BoolParameterTemplate">
+            <StackPanel Margin="0,0,0,9">
+                <CheckBox Style="{StaticResource LumaCheckBox}"
+                          IsChecked="{Binding BoolValue, Mode=TwoWay}"
+                          Content="{Binding Label}" />
+                <TextBlock Text="{Binding EditorHint}"
+                           Style="{StaticResource CaptionText}"
+                           Margin="26,3,0,0"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="ChoiceParameterTemplate">
+            <StackPanel Margin="0,0,0,9">
+                <TextBlock Text="{Binding Label}" Style="{StaticResource LabelText}" />
+                <ComboBox Style="{StaticResource LumaComboBox}"
+                          ItemsSource="{Binding Options}"
+                          SelectedItem="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                          Margin="0,4,0,0"
+                          ToolTip="{Binding EditorHint}" />
+                <TextBlock Text="{Binding EditorHint}"
+                           Style="{StaticResource CaptionText}"
+                           Margin="0,3,0,0"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </DataTemplate>
+
+        <controls:ParameterTemplateSelector x:Key="ParameterSelector"
+                                            TextTemplate="{StaticResource TextParameterTemplate}"
+                                            BoolTemplate="{StaticResource BoolParameterTemplate}"
+                                            ChoiceTemplate="{StaticResource ChoiceParameterTemplate}" />
+    </UserControl.Resources>
+
+    <Grid Background="{DynamicResource Token.PanelGradientBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="14,14,10,8">
+            <StackPanel>
+                <!-- 标题与保存 -->
+                <Grid Margin="0,0,0,8">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="工作流" Style="{StaticResource H2Text}" VerticalAlignment="Center" />
+                        <Border Background="{DynamicResource Token.BgSurfaceBrush}"
+                                CornerRadius="5"
+                                Padding="6,1"
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding Canvas.IsDirty, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="未保存" FontSize="9.5" Foreground="{DynamicResource Token.WarningBrush}" />
+                        </Border>
+                    </StackPanel>
+                    <Button Content="保存"
+                            Style="{StaticResource LinkButton}"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center"
+                            Command="{Binding SaveWorkflowCommand}"
+                            ToolTip="保存到 %LOCALAPPDATA%\LumaCraft\workflows（Ctrl+S）" />
+                </Grid>
+
+                <TextBox Style="{StaticResource LumaTextBox}"
+                         Text="{Binding Canvas.Name, UpdateSourceTrigger=PropertyChanged}"
+                         ToolTip="工作流名称" />
+                <TextBox Style="{StaticResource LumaTextBox}"
+                         Text="{Binding Canvas.Description, UpdateSourceTrigger=PropertyChanged}"
+                         Margin="0,6,0,0"
+                         MinHeight="46"
+                         MaxHeight="86"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto"
+                         ToolTip="工作流描述（写入保存的 JSON）" />
+
+                <!-- 预设 -->
+                <TextBlock Text="预设工作流" Style="{StaticResource LabelText}" Margin="0,12,0,4" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ComboBox Style="{StaticResource LumaComboBox}"
+                              ItemsSource="{Binding Presets}"
+                              SelectedItem="{Binding SelectedPreset, Mode=TwoWay}"
+                              ToolTip="内置预设只读；保存后生成用户工作流">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    <Border Background="{DynamicResource Token.BgSurfaceBrush}"
+                                            CornerRadius="4"
+                                            Padding="5,1"
+                                            Margin="6,0,0,0"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding OriginText}" FontSize="9" Foreground="{DynamicResource Token.TextTertiaryBrush}" />
+                                    </Border>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button Grid.Column="1"
+                            Content="加载"
+                            Style="{StaticResource SecondaryButton}"
+                            Height="32"
+                            Margin="8,0,0,0"
+                            Command="{Binding LoadPresetCommand}" />
+                </Grid>
+
+                <!-- 添加节点 -->
+                <TextBlock Text="节点" Style="{StaticResource LabelText}" Margin="0,12,0,4" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ComboBox Style="{StaticResource LumaComboBox}"
+                              ItemsSource="{Binding NodeTypes}"
+                              SelectedValuePath="Type"
+                              SelectedValue="{Binding SelectedAddNodeType, Mode=TwoWay}"
+                              ToolTip="选择节点类型后添加到画布">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding Glyph}"
+                                               FontFamily="{StaticResource IconFont}"
+                                               FontSize="11"
+                                               Foreground="{Binding AccentColor}"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button Grid.Column="1"
+                            Content="+ 添加"
+                            Style="{StaticResource SecondaryButton}"
+                            Height="32"
+                            Margin="8,0,0,0"
+                            Command="{Binding AddNodeCommand}" />
+                </Grid>
+
+                <!-- 节点列表 -->
+                <ListBox Style="{StaticResource LumaListBox}"
+                         ItemsSource="{Binding Canvas.Nodes}"
+                         SelectedItem="{Binding Canvas.SelectedNode, Mode=TwoWay}"
+                         MaxHeight="132"
+                         Margin="0,8,0,0">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid AutomationProperties.Name="{Binding DisplayName}"
+                                  AutomationProperties.HelpText="{Binding Id}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Glyph}"
+                                           FontFamily="{StaticResource IconFont}"
+                                           FontSize="12"
+                                           Foreground="{Binding AccentColor}"
+                                           VerticalAlignment="Center"
+                                           Margin="1,0,8,0" />
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="{Binding DisplayName}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Summary}" Style="{StaticResource CaptionText}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <!-- 参数 -->
+                <Grid Margin="0,10,0,6">
+                    <TextBlock Text="参数" Style="{StaticResource LabelText}" VerticalAlignment="Center" />
+                    <Button Content="删除节点"
+                            Style="{StaticResource LinkButton}"
+                            Foreground="{DynamicResource Token.DangerBrush}"
+                            HorizontalAlignment="Right"
+                            Command="{Binding DeleteNodeCommand}" />
+                </Grid>
+
+                <Border Style="{StaticResource InsetBorder}" Padding="12" MinHeight="120">
+                    <Grid>
+                        <ContentControl Content="{Binding Canvas.SelectedNode}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate>
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Grid Width="34" Height="34">
+                                                <Border CornerRadius="9" Background="{Binding AccentColor}" Opacity="0.16" />
+                                                <Border CornerRadius="9" BorderBrush="{Binding AccentColor}" BorderThickness="1" Opacity="0.5" />
+                                                <TextBlock Text="{Binding Glyph}"
+                                                           FontFamily="{StaticResource IconFont}"
+                                                           FontSize="15"
+                                                           Foreground="{Binding AccentColor}"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding DisplayName}" Style="{StaticResource SectionTitle}" />
+                                                <TextBlock Text="{Binding Id}" Style="{StaticResource CaptionText}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Description}"
+                                                   Style="{StaticResource SecondaryText}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,9,0,10" />
+                                        <ItemsControl ItemsSource="{Binding Parameters}"
+                                                      ItemTemplateSelector="{StaticResource ParameterSelector}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
+                        <TextBlock Text="在画布中选择节点，即可编辑它的参数"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Canvas.SelectedNode}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                </Border>
+
+                <!-- 队列 / 日志：与底部运行条同源，展示真实引擎日志 -->
+                <TextBlock Text="队列 / 日志" Style="{StaticResource LabelText}" Margin="0,12,0,4" />
+                <Border Style="{StaticResource InsetBorder}" Padding="10">
+                    <StackPanel>
+                        <Grid>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Canvas.RunStateText}"
+                                           FontSize="10.5"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
+                                            <Setter Property="Foreground" Value="{DynamicResource Token.TextTertiaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Canvas.RunStateText}" Value="准备中">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Token.WarningBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Canvas.RunStateText}" Value="运行中">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Token.AccentBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Canvas.RunStateText}" Value="完成">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Token.SuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Canvas.RunStateText}" Value="失败">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Token.DangerBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Canvas.RunStateText}" Value="已取消">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Token.WarningBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding Canvas.RunElapsedText}"
+                                           Style="{StaticResource MonoText}"
+                                           FontSize="10"
+                                           Margin="8,0,0,0"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Style="{StaticResource LinkButton}"
+                                        Content="完整日志"
+                                        Command="{Binding ToggleLogCommand}" />
+                                <Button Style="{StaticResource LinkButton}"
+                                        Content="清空"
+                                        Margin="8,0,0,0"
+                                        Click="ClearRunLogs_Click" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="{Binding Canvas.CurrentNodeText}"
+                                   Style="{StaticResource CaptionText}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,3,0,4" />
+
+                        <ItemsControl ItemsSource="{Binding Canvas.RunLogTail}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,1,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="48" />
+                                            <ColumnDefinition Width="30" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding TimeText}"
+                                                   Style="{StaticResource MonoText}"
+                                                   FontSize="9" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding LevelText}"
+                                                   FontSize="9"
+                                                   FontWeight="SemiBold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Token.TextTertiaryBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding LevelText}" Value="WRN">
+                                                            <Setter Property="Foreground" Value="{DynamicResource Token.WarningBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding LevelText}" Value="ERR">
+                                                            <Setter Property="Foreground" Value="{DynamicResource Token.DangerBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Grid.Column="2"
+                                                   Text="{Binding Message}"
+                                                   Style="{StaticResource CaptionText}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding Message}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Text="尚无运行日志。"
+                                   Style="{StaticResource CaptionText}"
+                                   Visibility="{Binding Canvas.HasRunLogs, Converter={StaticResource InvBoolToVis}}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- 运行区 -->
+        <Border Grid.Row="1"
+                Background="{DynamicResource Token.BgInsetBrush}"
+                BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="14,12">
+            <StackPanel>
+                <Grid>
+                    <Button Style="{StaticResource PrimaryButton}"
+                            Command="{Binding RunCommand}"
+                            HorizontalAlignment="Stretch"
+                            Margin="0,0,96,0"
+                            AutomationProperties.Name="运行工作流">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE768;"
+                                       FontFamily="{StaticResource IconFont}"
+                                       FontSize="11"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="运行工作流 (F5)" Margin="7,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource DangerButton}"
+                            Command="{Binding CancelCommand}"
+                            HorizontalAlignment="Right"
+                            Width="88"
+                            Content="取消 (Esc)"
+                            AutomationProperties.Name="取消执行"
+                            Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}" />
+                </Grid>
+
+                <ProgressBar Style="{StaticResource LumaProgressBar}"
+                             Value="{Binding ProgressPercent, Mode=OneWay}"
+                             Margin="0,9,0,0"
+                             Visibility="{Binding IsProgressVisible, Converter={StaticResource BoolToVis}}" />
+
+                <Grid Margin="0,6,0,0">
+                    <TextBlock Text="{Binding StatusText}"
+                               Style="{StaticResource CaptionText}"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="0,0,48,0" />
+                    <TextBlock Text="{Binding ProgressPercent, StringFormat={}{0:0}%}"
+                               Style="{StaticResource CaptionText}"
+                               HorizontalAlignment="Right"
+                               Visibility="{Binding IsProgressVisible, Converter={StaticResource BoolToVis}}" />
+                </Grid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

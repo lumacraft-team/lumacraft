@@ -1,0 +1,253 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Luma 相机</string>
+
+    <!-- 无障碍描述 -->
+    <string name="cd_settings">设置</string>
+    <string name="cd_flash">闪光灯</string>
+    <string name="cd_timer">定时拍摄</string>
+    <string name="cd_switch_camera">切换镜头</string>
+    <string name="cd_gallery">打开相册</string>
+    <string name="cd_shutter_photo">拍照</string>
+    <string name="cd_shutter_record">开始录像</string>
+    <string name="cd_shutter_stop">停止录像</string>
+    <string name="cd_pro">专家模式</string>
+    <string name="cd_close">关闭</string>
+    <string name="cd_retry">重试</string>
+    <string name="cd_cancel">取消</string>
+    <string name="cd_favorite">收藏</string>
+    <string name="cd_favorite_on">已收藏</string>
+    <string name="cd_favorite_off">未收藏</string>
+
+    <!-- 权限 -->
+    <string name="permission_title">需要相机权限</string>
+    <string name="permission_message">Luma 相机只在本机拍摄与处理照片，不上传原图。\n相机权限用于实时预览与拍摄；媒体读取权限仅用于底部最近照片缩略图。</string>
+    <string name="permission_grant">授予相机权限</string>
+    <string name="permission_open_settings">前往系统设置</string>
+    <string name="permission_denied">未授予相机权限，无法启动相机</string>
+    <string name="permission_settings_hint">若权限被永久拒绝，请在系统设置中手动开启</string>
+
+    <!-- 错误页 -->
+    <string name="error_title">相机不可用</string>
+    <string name="error_retry">重试</string>
+    <string name="error_open_settings">打开设置</string>
+    <string name="error_permission_title">相机权限被拒绝</string>
+    <string name="error_permission_message">请在系统设置中允许 Luma 相机使用相机权限。</string>
+    <string name="error_camera_in_use_title">相机被占用</string>
+    <string name="error_camera_in_use_message">另一个应用正在使用相机。请关闭其他相机应用后重试。</string>
+    <string name="error_camera_disabled_title">相机被系统禁用</string>
+    <string name="error_camera_disabled_message">相机已被设备管理策略禁用，请检查系统设置或联系设备管理员。</string>
+    <string name="error_camera_fatal_title">相机硬件错误</string>
+    <string name="error_camera_fatal_message">相机硬件报告了不可恢复的错误。请重启应用或设备后重试。</string>
+    <string name="error_stream_config_title">相机流配置失败</string>
+    <string name="error_stream_config_message">当前设备的相机无法提供所需的分辨率组合，请重试或改用较低分辨率。</string>
+    <string name="error_camera_unknown_title">相机发生未知错误</string>
+    <string name="error_camera_unknown_message">相机启动失败，请重试。若问题持续存在，请重启设备。</string>
+    <string name="error_no_camera_title">未找到相机</string>
+    <string name="error_no_camera_message">设备未报告可用相机，或相机服务暂时不可用。</string>
+    <string name="error_bind_title">相机用例启动失败</string>
+    <string name="error_bind_message">相机预览与拍照组合无法建立，已尝试逐级降级仍失败。</string>
+    <string name="error_storage_message">无法创建保存文件，请检查存储空间与权限。</string>
+
+    <!-- 模式与拍摄 -->
+    <string name="mode_photo">照片</string>
+    <string name="mode_video">视频</string>
+    <string name="flash_mode_off">闪光灯关闭</string>
+    <string name="flash_mode_auto">闪光灯自动</string>
+    <string name="flash_mode_on">闪光灯开启</string>
+    <string name="torch_on">常亮灯开启</string>
+    <string name="flash_unavailable">该设备没有闪光灯</string>
+    <string name="timer_off">定时关闭</string>
+    <string name="timer_seconds">定时 %1$d 秒</string>
+    <string name="capture_timer_toast">%1$d 秒后拍摄</string>
+    <string name="capture_in_progress">正在拍摄…</string>
+    <string name="countdown_go">拍摄</string>
+    <string name="photo_saved">照片已保存</string>
+    <string name="photo_capture_failed">拍照失败：%1$s</string>
+    <string name="photo_storage_error">无法创建保存文件，请检查存储空间与权限</string>
+    <string name="storage_permission_needed">需要存储权限才能保存照片</string>
+
+    <!-- LUT -->
+    <string name="lut_strength_title">LUT 强度</string>
+    <string name="lut_strength_percent">%1$d%%</string>
+    <string name="lut_panel_title">滤镜</string>
+    <string name="cd_lut_collapse">收起滤镜面板</string>
+    <string name="cd_lut_expand">展开滤镜面板</string>
+    <string name="lut_panel_original">原始</string>
+    <string name="lut_panel_summary">%1$s · %2$d%%</string>
+    <string name="cd_stealth">隐藏界面</string>
+    <string name="stealth_mode_on">隐藏模式：仅保留快门，双击空白处退出</string>
+    <string name="stealth_mode_off">已退出隐藏模式</string>
+    <string name="zoom_format">%1$.1fx</string>
+    <string name="focus_locked">已锁定对焦/曝光，轻点画面解锁</string>
+    <string name="cd_ev_hide">隐藏曝光补偿条</string>
+    <string name="settings_show_ev">显示曝光补偿条</string>
+    <string name="lut_category_hot">热门</string>
+    <string name="lut_category_portrait">人像</string>
+    <string name="lut_category_landscape">风光</string>
+    <string name="lut_category_film">胶片</string>
+    <string name="lut_category_night">夜景</string>
+    <string name="lut_category_food">美食</string>
+    <string name="lut_category_mono">黑白</string>
+    <string name="lut_category_movie">电影</string>
+    <string name="lut_category_trend">潮流</string>
+    <string name="lut_category_log_restore">Log 还原</string>
+    <string name="lut_category_favorites">收藏</string>
+    <string name="lut_favorites_empty">暂无收藏：长按 LUT 即可收藏</string>
+    <string name="lut_restore_hint">Log 还原为近似公式模拟，非厂商官方 Log 管线；建议在设置中开启「平化预览（Log 模拟）」后再选用还原工具</string>
+    <string name="lut_restore_disclaimer">模拟 Log：近似还原曲线，非厂商官方 Log 管线</string>
+    <string name="lut_realtime_unavailable_badge">实时 LUT 不可用（设备限制）· LUT 仍可保存为照片副本</string>
+    <string name="lut_runtime_fallback">实时 LUT 初始化失败，已切换标准预览；LUT 仍可保存为照片副本</string>
+    <string name="lut_selected">已选择 %1$s</string>
+    <string name="lut_bake_title">LUT 副本</string>
+    <string name="lut_bake_progress">正在生成 LUT 副本（最长边 4096）%1$d%%</string>
+    <string name="lut_bake_cancel">取消</string>
+    <string name="lut_bake_saved">LUT 副本已保存</string>
+    <string name="lut_bake_failed">LUT 副本生成失败：%1$s</string>
+    <string name="lut_bake_cancelled">已取消 LUT 副本</string>
+    <string name="lut_bake_busy">上一张 LUT 副本仍在生成，本次仅保存原图</string>
+    <string name="lut_copy_requires_lut">请先选择一个非「原始」的 LUT</string>
+
+    <!-- 设置 -->
+    <string name="settings_title">设置</string>
+    <string name="settings_section_display">显示与辅助</string>
+    <string name="settings_grid">网格线</string>
+    <string name="settings_level">水平仪</string>
+    <string name="settings_histogram">直方图</string>
+    <string name="settings_simple">简单模式</string>
+    <string name="settings_simple_hint">隐藏专家面板、LUT 与辅助控件</string>
+    <string name="settings_simple_on">简单模式已开启，LUT 与辅助功能已隐藏</string>
+    <string name="settings_simple_off">已退出简单模式</string>
+    <string name="settings_simple_locked">关闭简单模式后可调整</string>
+    <string name="settings_peaking">峰值对焦</string>
+    <string name="settings_zebra">斑马纹</string>
+    <string name="settings_flatten">平化预览（Log 模拟）</string>
+    <string name="settings_flatten_hint">按所选曲线降低对比，配合还原 LUT 使用；非厂商 Log 采集</string>
+    <string name="settings_log_profile">模拟 Log 曲线</string>
+    <string name="settings_log_profile_hint">平化预览与还原工具共用同一近似公式；非官方 Log，不承诺厂商色彩科学</string>
+    <string name="settings_log_profile_requires_flatten">开启平化预览后可选择模拟曲线</string>
+    <string name="settings_section_capture">拍摄</string>
+    <string name="settings_save_lut_copy">同时保存 LUT 副本</string>
+    <string name="settings_save_lut_copy_hint">后台生成，可取消；副本最长边 4096</string>
+    <string name="settings_auto_grade">拍摄后自动调色建议</string>
+    <string name="settings_auto_grade_hint">端侧分析拍摄结果并展示 3 条启发式建议；不上传原图，可关闭以省电</string>
+    <string name="settings_photo_resolution">照片分辨率</string>
+    <string name="settings_video_quality">视频分辨率</string>
+    <string name="settings_section_stabilize">防抖与数据</string>
+    <string name="settings_video_stabilization">视频硬件防抖</string>
+    <string name="settings_gyro_record">记录陀螺仪数据</string>
+    <string name="settings_gyro_hint">录像时按时间戳写入 CSV（t_ns, gx, gy, gz, qx, qy, qz, qw）</string>
+    <string name="settings_antibanding">抗闪烁</string>
+    <string name="settings_section_about">关于</string>
+    <string name="settings_about_hint">LumaCamera 1.0 · 原创程序化 LUT · 端侧处理，不上传原图</string>
+    <string name="settings_unsupported">该设备不支持</string>
+    <string name="settings_no_accelerometer">未检测到加速度传感器</string>
+    <string name="settings_no_gyroscope">未检测到陀螺仪</string>
+    <string name="settings_histogram_requires_gl">直方图依赖实时 GL 预览</string>
+    <string name="settings_video_only_hint">仅录像时生效</string>
+    <string name="settings_value_highest">最高</string>
+    <string name="settings_value_1080p">1080p</string>
+    <string name="settings_value_4k">4K</string>
+    <string name="settings_value_off">关闭</string>
+    <string name="settings_photo_resolution_dialog">选择照片分辨率</string>
+    <string name="settings_photo_aspect">拍摄比例</string>
+    <string name="photo_aspect_original">原画（最高）</string>
+    <string name="photo_aspect_4_3">4:3</string>
+    <string name="photo_aspect_16_9">16:9</string>
+    <string name="photo_aspect_1_1">1:1</string>
+    <string name="photo_aspect_3_2">3:2</string>
+    <string name="photo_aspect_unavailable">该设备没有此比例的照片尺寸</string>
+    <string name="photo_aspect_selected">照片比例：%1$s</string>
+    <string name="resolution_pill_original">原画 · 最高</string>
+    <string name="resolution_pill_format">%1$s · %2$s</string>
+    <string name="resolution_pill_mp">%1$d MP</string>
+    <string name="cd_resolution_pill">当前拍摄分辨率：%1$s，点击打开拍摄设置</string>
+    <string name="settings_resolution_highest">最高（默认）</string>
+    <string name="settings_resolution_size">%1$d × %2$d</string>
+    <string name="antibanding_auto">自动</string>
+    <string name="antibanding_50hz">50Hz</string>
+    <string name="antibanding_60hz">60Hz</string>
+    <string name="antibanding_off">关闭</string>
+    <string name="antibanding_unsupported">该设备不支持抗闪烁调节</string>
+    <string name="video_quality_unavailable">该设备不支持 4K 录像</string>
+
+    <!-- 专业面板 -->
+    <string name="pro_title">专家参数</string>
+    <string name="pro_exposure">手动曝光（ISO / 快门）</string>
+    <string name="pro_iso">ISO</string>
+    <string name="pro_shutter">快门</string>
+    <string name="pro_wb">手动白平衡</string>
+    <string name="pro_focus">手动对焦</string>
+    <string name="pro_ev">曝光补偿</string>
+    <string name="pro_hint">参数范围来自设备能力，超出范围会自动钳制</string>
+    <string name="pro_unsupported_exposure">该设备不支持手动 ISO/快门</string>
+    <string name="pro_unsupported_wb">该设备不支持手动白平衡</string>
+    <string name="pro_unsupported_focus">该设备不支持手动对焦</string>
+    <string name="pro_focus_infinity">∞</string>
+    <string name="pro_focus_meters">%1$s m</string>
+    <string name="pro_iso_format">ISO %1$d</string>
+    <string name="pro_wb_format">%1$d K</string>
+    <string name="pro_ev_format">%1$s EV</string>
+    <string name="manual_blocked">当前相机组合不支持手动参数，已保持自动模式</string>
+    <string name="manual_clamped">部分参数超出设备范围，已自动钳制</string>
+    <string name="focus_manual_hint">手动对焦中，点击对焦已忽略</string>
+    <string name="focus_failed">对焦失败</string>
+
+    <!-- 录像 -->
+    <string name="recording_started">开始录像</string>
+    <string name="recording_stopped">录像已保存</string>
+    <string name="recording_failed">录像失败：%1$s</string>
+    <string name="recording_no_audio">未授予麦克风权限，将无声录像</string>
+    <string name="recording_audio_denied">麦克风权限被拒绝，录像将无声音</string>
+    <string name="recording_timer_format">● %1$s</string>
+    <string name="recording_timer_cd">录像时间码</string>
+    <string name="recording_busy">正在录像，请先停止</string>
+    <string name="gyro_record_note">陀螺仪 CSV 位于应用外部文件目录，与视频时间戳对应</string>
+
+    <!-- 相机状态 -->
+    <string name="camera_starting">正在启动相机…</string>
+    <string name="camera_switching">正在切换镜头…</string>
+    <string name="camera_ready">相机已就绪</string>
+    <string name="camera_switch_failed">镜头切换失败，已回退主摄</string>
+    <string name="camera_manual_fallback">该设备不支持手动参数组合，已回退自动模式</string>
+    <string name="camera_frame_drop">预览帧率偏低，已降低预览分辨率</string>
+    <string name="camera_degraded">相机已以降级模式运行</string>
+    <string name="camera_preview_only">当前仅预览模式可用：相机用例组合失败</string>
+    <string name="camera_busy_hint">请稍候，相机正在处理…</string>
+    <string name="camera_lens_switch_unavailable">当前设备只有一个可用镜头</string>
+
+    <!-- 拍摄后自动调色建议 -->
+    <string name="auto_grade_title">端侧智能建议</string>
+    <string name="auto_grade_note">端侧启发式分析 · 建议仅供参考</string>
+    <string name="auto_grade_loading">正在端侧分析拍摄结果…</string>
+    <string name="auto_grade_empty">当前照片没有明显可应用的建议</string>
+    <string name="auto_grade_failed">分析失败，可在相册中手动调色</string>
+    <string name="auto_grade_timeout">分析超时，可稍后在相册中使用自动调色</string>
+    <string name="auto_grade_confidence">置信度 %1$d%%</string>
+    <string name="auto_grade_reason_join">%1$s；%2$s</string>
+    <string name="auto_grade_open_gallery">去相册调整</string>
+    <string name="cd_auto_grade_card">%1$s，%2$s</string>
+
+    <!-- 相册 -->
+    <string name="gallery_empty">暂无照片</string>
+    <string name="gallery_unavailable">未找到可用的相册应用</string>
+    <string name="camera_front_unavailable">未找到前置摄像头，已使用主摄</string>
+    <string name="photo_camera_closed">相机已关闭，请重试</string>
+    <string name="photo_error_unknown">未知错误</string>
+    <string name="video_error_encoding">视频编码失败</string>
+    <string name="video_error_no_data">没有写入有效的视频数据</string>
+    <string name="video_error_unknown">未知录像错误</string>
+    <string name="settings_peaking_threshold">峰值对焦阈值</string>
+    <string name="settings_zebra_threshold">斑马纹阈值</string>
+    <string name="favorite_added">已收藏 %1$s</string>
+    <string name="favorite_removed">已取消收藏 %1$s</string>
+    <string name="lut_video_preview_only_hint">实时 LUT 仅用于预览，录像不会烧录 LUT</string>
+    <string name="lut_identity_no_copy">当前为「原始」LUT，不会生成副本</string>
+    <string name="settings_button_value">%1$s · %2$s</string>
+    <string name="settings_value_auto">自动</string>
+    <string name="settings_peaking_threshold_value">峰值对焦阈值 · %1$d%%</string>
+    <string name="settings_zebra_threshold_value">斑马纹阈值 · %1$d%%</string>
+    <string name="settings_requires_gl">该功能需要实时 GL 预览</string>
+    <string name="camera_back_unavailable">未找到后置摄像头，已使用前摄</string>
+    <string name="lut_preview_upload_failed">实时 LUT 上传失败：%1$s</string>
+</resources>

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 空状态插画：相框 + 星点，纯矢量绘制，不依赖位图资源。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp"
+    android:height="140dp"
+    android:viewportWidth="180"
+    android:viewportHeight="140">
+    <path
+        android:fillColor="#1F232C"
+        android:pathData="M34,42h112a14,14 0,0 1,14 14v58a14,14 0,0 1,-14 14H34a14,14 0,0 1,-14 -14V56a14,14 0,0 1,14 -14z" />
+    <path
+        android:fillColor="#262B36"
+        android:pathData="M40,54h100a8,8 0,0 1,8 8v48a8,8 0,0 1,-8 8H40a8,8 0,0 1,-8 -8V62a8,8 0,0 1,8 -8z" />
+    <path
+        android:fillColor="#2DD4BF"
+        android:pathData="M44,104l22,-26 18,20 14,-15 24,27H44z" />
+    <path
+        android:fillColor="#A78BFA"
+        android:pathData="M118,66a9,9 0,1 1,0 18a9,9 0,0 1,0 -18z" />
+    <path
+        android:fillColor="#2DD4BF"
+        android:pathData="M152,20l3,7 7,3 -7,3 -3,7 -3,-7 -7,-3 7,-3z" />
+    <path
+        android:fillColor="#A78BFA"
+        android:pathData="M24,18l2.4,5.6 5.6,2.4 -5.6,2.4L24,34l-2.4,-5.6L16,26l5.6,-2.4z" />
+</vector>

@@ -1,0 +1,281 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Controls.CompareView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="clr-namespace:LumaCraft.Studio.Converters"
+             Focusable="False"
+             UseLayoutRounding="True">
+    <UserControl.Resources>
+        <conv:InverseBoolToVisibilityConverter x:Key="InvBoolToVis" />
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <!-- 参数化的“效果未生成”提示：原图存在但尚未运行 -->
+        <Style x:Key="AfterHintStyle" TargetType="Border">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding HasBeforeImage}" Value="True" />
+                        <Condition Binding="{Binding HasAfterImage}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="46" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 工具条 -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource Token.BgElevatedBrush}"
+                BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                BorderThickness="0,0,0,1">
+            <Grid Margin="14,0">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="前后对比" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <ToggleButton x:Name="BeforeModeButton"
+                                  Style="{StaticResource SegmentToggle}"
+                                  Content="原图"
+                                  IsChecked="True"
+                                  Click="BeforeMode_Click"
+                                  ToolTip="仅显示原图（C 循环切换）" />
+                    <ToggleButton x:Name="SplitModeButton"
+                                  Style="{StaticResource SegmentToggle}"
+                                  Content="对比"
+                                  Click="SplitMode_Click"
+                                  Margin="6,0,0,0"
+                                  ToolTip="分割线对比（可拖动）" />
+                    <ToggleButton x:Name="AfterModeButton"
+                                  Style="{StaticResource SegmentToggle}"
+                                  Content="效果"
+                                  Click="AfterMode_Click"
+                                  Margin="6,0,0,0"
+                                  ToolTip="仅显示工作流效果" />
+                    <Border Width="1" Height="18" Background="{DynamicResource Token.BorderSubtleBrush}" Margin="12,0" />
+                    <Button Content="适应"
+                            Style="{StaticResource GhostButton}"
+                            Click="Fit_Click"
+                            ToolTip="适应窗口" />
+                    <Button Content="1:1"
+                            Style="{StaticResource GhostButton}"
+                            Click="Actual_Click"
+                            Margin="4,0,0,0"
+                            ToolTip="按原图像素 1:1 显示" />
+                    <TextBlock x:Name="ZoomText"
+                               Text="100%"
+                               Style="{StaticResource CaptionText}"
+                               VerticalAlignment="Center"
+                               Margin="8,0,0,0"
+                               MinWidth="44" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 预览区 -->
+        <Grid Grid.Row="1">
+            <Grid x:Name="Viewport"
+                  ClipToBounds="True"
+                  Background="{DynamicResource Token.CanvasRadialBrush}"
+                  SizeChanged="Viewport_SizeChanged"
+                  MouseWheel="Viewport_MouseWheel"
+                  MouseLeftButtonDown="Viewport_MouseLeftButtonDown"
+                  MouseMove="Viewport_MouseMove"
+                  MouseLeftButtonUp="Viewport_MouseLeftButtonUp">
+                <Grid x:Name="Stage"
+                      HorizontalAlignment="Left"
+                      VerticalAlignment="Top"
+                      RenderTransformOrigin="0,0">
+                    <Grid.RenderTransform>
+                        <TransformGroup>
+                            <ScaleTransform x:Name="StageScale" ScaleX="1" ScaleY="1" />
+                            <TranslateTransform x:Name="StageTranslate" X="0" Y="0" />
+                        </TransformGroup>
+                    </Grid.RenderTransform>
+
+                    <Image x:Name="BeforeImageControl"
+                           Source="{Binding BeforeImage, NotifyOnTargetUpdated=True}"
+                           TargetUpdated="Image_TargetUpdated"
+                           Stretch="Uniform"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <Image x:Name="AfterImageControl"
+                           Source="{Binding AfterImage, NotifyOnTargetUpdated=True}"
+                           TargetUpdated="Image_TargetUpdated"
+                           Stretch="Uniform"
+                           Visibility="Collapsed"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+
+                    <!-- 分割线（在 Stage 内，随缩放/平移一起变换） -->
+                    <Canvas x:Name="DividerCanvas"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Top"
+                            Visibility="Collapsed">
+                        <Border x:Name="DividerLine"
+                                Width="2"
+                                Background="{DynamicResource Token.CompareDividerBrush}"
+                                IsHitTestVisible="False" />
+                        <Border x:Name="DividerGrip"
+                                Width="30"
+                                Height="30"
+                                CornerRadius="15"
+                                Background="{DynamicResource Token.BgElevatedBrush}"
+                                BorderBrush="{DynamicResource Token.AccentGradientBrush}"
+                                BorderThickness="2"
+                                Cursor="SizeWE"
+                                MouseLeftButtonDown="Grip_MouseLeftButtonDown"
+                                AutomationProperties.Name="拖动分割线"
+                                ToolTip="拖动分割线对比前后效果">
+                            <Grid>
+                                <TextBlock Text="&#xE76B;"
+                                           FontFamily="{StaticResource IconFont}"
+                                           FontSize="9"
+                                           Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                                           HorizontalAlignment="Left"
+                                           VerticalAlignment="Center"
+                                           Margin="4,0,0,0" />
+                                <TextBlock Text="&#xE76C;"
+                                           FontFamily="{StaticResource IconFont}"
+                                           FontSize="9"
+                                           Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                                           HorizontalAlignment="Right"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,4,0" />
+                            </Grid>
+                        </Border>
+                    </Canvas>
+                </Grid>
+
+                <!-- 空状态：XAML 矢量插画 -->
+                <Grid x:Name="EmptyState"
+                      Visibility="{Binding HasBeforeImage, Converter={StaticResource InvBoolToVis}}"
+                      IsHitTestVisible="False">
+                    <Viewbox Stretch="Uniform"
+                             MaxWidth="340"
+                             MaxHeight="330"
+                             Margin="20"
+                             HorizontalAlignment="Center"
+                             VerticalAlignment="Center">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Canvas Width="280" Height="188">
+                            <Ellipse Width="206" Height="128"
+                                     Canvas.Left="37" Canvas.Top="22"
+                                     Stroke="{DynamicResource Token.AccentBrush}" Opacity="0.18" StrokeThickness="1"
+                                     StrokeDashArray="2 5"
+                                     Fill="Transparent" />
+                            <Ellipse Width="216" Height="34"
+                                     Canvas.Left="32" Canvas.Top="142"
+                                     Fill="{DynamicResource Token.AccentGlowBrush}"
+                                     Opacity="0.8" />
+
+                            <Border Width="176" Height="112"
+                                    Canvas.Left="52" Canvas.Top="38"
+                                    CornerRadius="14"
+                                    Background="{DynamicResource Token.BgElevatedBrush}"
+                                    BorderBrush="{DynamicResource Token.AccentGradientBrush}"
+                                    BorderThickness="1.4">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.35" Color="#000000" />
+                                </Border.Effect>
+                                <Canvas Width="174" Height="110" ClipToBounds="True">
+                                    <Ellipse Width="24" Height="24"
+                                             Canvas.Left="116" Canvas.Top="20"
+                                             Fill="{DynamicResource Token.AccentGradientBrush}"
+                                             Opacity="0.9" />
+                                    <Path Data="M -12 96 L 38 42 L 70 74 L 96 50 L 188 112 L 188 124 L -12 124 Z"
+                                          Fill="{DynamicResource Token.AccentSoftBrush}" />
+                                    <Path Data="M -12 96 L 38 42 L 70 74 L 96 50 L 188 112"
+                                          Stroke="{DynamicResource Token.AccentGradientBrush}"
+                                          StrokeThickness="2.2"
+                                          StrokeLineJoin="Round" />
+                                    <Path Data="M 18 94 L 158 94"
+                                          Stroke="{DynamicResource Token.AccentBrush}" Opacity="0.33"
+                                          StrokeThickness="1" />
+                                    <Path Data="M 22 26 L 22 18 L 30 18"
+                                          Stroke="{DynamicResource Token.AccentBrush}" Opacity="0.5" StrokeThickness="1.4" />
+                                    <Path Data="M 152 26 L 160 26 L 160 34"
+                                          Stroke="{DynamicResource Token.AccentSecondaryBrush}" Opacity="0.5" StrokeThickness="1.4" />
+                                </Canvas>
+                            </Border>
+
+                            <!-- 强调光点 -->
+                            <Path Data="M 0 6 L 6 0 L 12 6 L 6 12 Z" Fill="{DynamicResource Token.AccentBrush}" Opacity="0.9" Canvas.Left="30" Canvas.Top="42" />
+                            <Path Data="M 0 4 L 4 0 L 8 4 L 4 8 Z" Fill="{DynamicResource Token.AccentSecondaryBrush}" Opacity="0.85" Canvas.Left="238" Canvas.Top="58" />
+                            <Path Data="M 0 3 L 3 0 L 6 3 L 3 6 Z" Fill="{DynamicResource Token.InfoBrush}" Opacity="0.8" Canvas.Left="220" Canvas.Top="148" />
+                            <Path Data="M 0 3 L 3 0 L 6 3 L 3 6 Z" Fill="{DynamicResource Token.AccentBrush}" Opacity="0.6" Canvas.Left="44" Canvas.Top="136" />
+                        </Canvas>
+
+                        <TextBlock Text="拖拽图片到左侧，或按 Ctrl+O 打开"
+                                   Style="{StaticResource SecondaryText}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,4,0,0" />
+                        <TextBlock Text="导入后可运行工作流，拖动分割线查看前后对比"
+                                   Style="{StaticResource CaptionText}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,5,0,0" />
+                        </StackPanel>
+                    </Viewbox>
+                </Grid>
+
+                <!-- 解码加载提示 -->
+                <Border Background="{DynamicResource Token.OverlayPanelBrush}"
+                        BorderBrush="{DynamicResource Token.OverlayPanelBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="22,16"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding IsPreviewLoading, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <TextBlock Text="正在解码图片…" Style="{StaticResource SecondaryText}" HorizontalAlignment="Center" />
+                        <ProgressBar Style="{StaticResource LumaProgressBar}"
+                                     Width="170"
+                                     Margin="0,10,0,0"
+                                     IsIndeterminate="True" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 底部信息胶囊 -->
+                <Border HorizontalAlignment="Left"
+                        VerticalAlignment="Bottom"
+                        Margin="12"
+                        Padding="10,5"
+                        CornerRadius="8"
+                        Background="{DynamicResource Token.OverlayChipBrush}"
+                        BorderBrush="{DynamicResource Token.OverlayChipBorderBrush}"
+                        BorderThickness="1"
+                        IsHitTestVisible="False"
+                        Visibility="{Binding HasBeforeImage, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding BeforeInfoText}" Style="{StaticResource CaptionText}" />
+                </Border>
+                <Border HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Margin="12"
+                        Padding="10,5"
+                        CornerRadius="8"
+                        Background="{DynamicResource Token.OverlayChipBrush}"
+                        BorderBrush="{DynamicResource Token.OverlayChipBorderBrush}"
+                        BorderThickness="1"
+                        IsHitTestVisible="False"
+                        Visibility="{Binding HasAfterImage, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding AfterInfoText}" Style="{StaticResource CaptionText}" />
+                </Border>
+
+                <Border VerticalAlignment="Bottom"
+                        HorizontalAlignment="Center"
+                        Margin="0,0,0,14"
+                        Padding="12,6"
+                        CornerRadius="8"
+                        Background="{DynamicResource Token.OverlayChipBrush}"
+                        BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                        BorderThickness="1"
+                        IsHitTestVisible="False"
+                        Style="{StaticResource AfterHintStyle}">
+                    <TextBlock Text="运行工作流（F5）后，此处显示处理效果" Style="{StaticResource CaptionText}" />
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -1,0 +1,237 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Controls.CompareWorkspaceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False"
+             UseLayoutRounding="True"
+             SizeChanged="Workspace_SizeChanged">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <Style x:Key="PaneBorder" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Token.BgSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Token.BorderSubtleBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Margin" Value="4" />
+        </Style>
+
+        <Style x:Key="PaneLetter" TargetType="Border">
+            <Setter Property="Width" Value="20" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Background" Value="{DynamicResource Token.AccentSoftBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Token.AccentBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Background="{DynamicResource Token.BgBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="76" />
+        </Grid.RowDefinitions>
+
+        <!-- 对比工具条 -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource Token.BgElevatedBrush}"
+                BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,0">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource GhostButton}" Content="1×2" Click="Layout2_Click"
+                            ToolTip="两张横排" AutomationProperties.Name="1×2 布局" />
+                    <Button Style="{StaticResource GhostButton}" Content="2×2" Click="Layout4_Click" Margin="4,0,0,0"
+                            ToolTip="四宫格" AutomationProperties.Name="2×2 布局" />
+                    <Button Style="{StaticResource GhostButton}" Content="主 + 辅" Click="LayoutMain_Click" Margin="4,0,0,0"
+                            ToolTip="一张主图 + 三张辅图" AutomationProperties.Name="主辅布局" />
+                    <Border Width="1" Height="18" Margin="10,0" Background="{DynamicResource Token.BorderSubtleBrush}" />
+                    <TextBlock Text="模式" Style="{StaticResource SectionLabel}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox x:Name="ModeCombo" Style="{StaticResource LumaComboBox}" Width="96"
+                              SelectedIndex="0" SelectionChanged="ModeCombo_SelectionChanged"
+                              AutomationProperties.Name="对比模式">
+                        <ComboBoxItem Content="并排" />
+                        <ComboBoxItem Content="分割" />
+                        <ComboBoxItem Content="差值" />
+                        <ComboBoxItem Content="混合" />
+                    </ComboBox>
+                </StackPanel>
+
+                <StackPanel x:Name="ToolbarRight" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <ToggleButton Style="{StaticResource SegmentToggle}" Content="同步缩放" IsChecked="True" />
+                    <ToggleButton Style="{StaticResource SegmentToggle}" Content="同步平移" IsChecked="True" Margin="4,0,0,0" />
+                    <TextBlock Text="参考" Style="{StaticResource SectionLabel}" Margin="10,0,4,0" VerticalAlignment="Center" />
+                    <ComboBox x:Name="ReferenceCombo" Style="{StaticResource LumaComboBox}" Width="62"
+                              SelectedIndex="0" AutomationProperties.Name="参考图">
+                        <ComboBoxItem Content="A" />
+                        <ComboBoxItem Content="B" />
+                        <ComboBoxItem Content="C" />
+                        <ComboBoxItem Content="D" />
+                    </ComboBox>
+                    <ToggleButton x:Name="LockReferenceToggle" Style="{StaticResource SegmentToggle}" Content="锁定" Margin="4,0,0,0"
+                                  ToolTip="锁定参考图后其他窗格同步到参考坐标（骨架）" />
+                    <Button Style="{StaticResource GhostButton}" Content="导出截图" IsEnabled="False" Margin="8,0,0,0"
+                            ToolTip="对比截图导出待接入" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 窗格容器：行/列定义在代码中按布局重建，避免四套 XAML 重复 -->
+        <Grid Grid.Row="1" x:Name="PaneGrid" Margin="8" ClipToBounds="True">
+            <Border x:Name="PaneA" Style="{StaticResource PaneBorder}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="30" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="26" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Orientation="Horizontal" Margin="9,0" VerticalAlignment="Center">
+                        <Border Style="{StaticResource PaneLetter}">
+                            <TextBlock Text="A" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Token.AccentBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock x:Name="NameA" Text="参考图"
+                                   Style="{StaticResource CaptionText}" Margin="7,1,0,0" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                    </StackPanel>
+                    <Grid Grid.Row="1" Background="{DynamicResource Token.BgInsetBrush}">
+                        <Image x:Name="ImageA" Stretch="Uniform" />
+                        <TextBlock x:Name="HintA" Text="等待选择图片" Style="{StaticResource EmptyStateText}"
+                                   VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    </Grid>
+                    <TextBlock x:Name="InfoA" Grid.Row="2" Text="—"
+                               Style="{StaticResource CaptionText}" Margin="9,0" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <Border x:Name="PaneB" Style="{StaticResource PaneBorder}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="30" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="26" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Orientation="Horizontal" Margin="9,0" VerticalAlignment="Center">
+                        <Border Style="{StaticResource PaneLetter}">
+                            <TextBlock Text="B" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Token.AccentBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock x:Name="NameB" Text="—" Style="{StaticResource CaptionText}" Margin="7,1,0,0"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                    </StackPanel>
+                    <Grid Grid.Row="1" Background="{DynamicResource Token.BgInsetBrush}">
+                        <Image x:Name="ImageB" Stretch="Uniform" />
+                        <TextBlock x:Name="HintB" Text="等待选择图片" Style="{StaticResource EmptyStateText}"
+                                   VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    </Grid>
+                    <TextBlock x:Name="InfoB" Grid.Row="2" Text="—" Style="{StaticResource CaptionText}"
+                               Margin="9,0" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <Border x:Name="PaneC" Style="{StaticResource PaneBorder}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="30" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="26" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Orientation="Horizontal" Margin="9,0" VerticalAlignment="Center">
+                        <Border Style="{StaticResource PaneLetter}">
+                            <TextBlock Text="C" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Token.AccentBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock x:Name="NameC" Text="—" Style="{StaticResource CaptionText}" Margin="7,1,0,0"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                    </StackPanel>
+                    <Grid Grid.Row="1" Background="{DynamicResource Token.BgInsetBrush}">
+                        <Image x:Name="ImageC" Stretch="Uniform" />
+                        <TextBlock x:Name="HintC" Text="添加图片" Style="{StaticResource EmptyStateText}"
+                                   VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    </Grid>
+                    <TextBlock x:Name="InfoC" Grid.Row="2" Text="—" Style="{StaticResource CaptionText}"
+                               Margin="9,0" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <Border x:Name="PaneD" Style="{StaticResource PaneBorder}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="30" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="26" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Orientation="Horizontal" Margin="9,0" VerticalAlignment="Center">
+                        <Border Style="{StaticResource PaneLetter}">
+                            <TextBlock Text="D" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Token.AccentBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock x:Name="NameD" Text="—" Style="{StaticResource CaptionText}" Margin="7,1,0,0"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="220" />
+                    </StackPanel>
+                    <Grid Grid.Row="1" Background="{DynamicResource Token.BgInsetBrush}">
+                        <Image x:Name="ImageD" Stretch="Uniform" />
+                        <TextBlock x:Name="HintD" Text="添加图片" Style="{StaticResource EmptyStateText}"
+                                   VerticalAlignment="Center" HorizontalAlignment="Center" />
+                    </Grid>
+                    <TextBlock x:Name="InfoD" Grid.Row="2" Text="—" Style="{StaticResource CaptionText}"
+                               Margin="9,0" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <!-- 少于 2 张时的空状态 -->
+            <Border x:Name="EmptyState"
+                    Background="{DynamicResource Token.OverlayPanelBrush}"
+                    CornerRadius="10"
+                    Visibility="Visible">
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <TextBlock Text="&#xE8B9;"
+                               FontFamily="{StaticResource IconFont}"
+                               FontSize="30"
+                               Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="至少选择 2 张图片进行比较" Style="{StaticResource EmptyStateText}" Margin="0,10,0,0" />
+                    <TextBlock Text="在左栏按住 Ctrl/Shift 多选 2–4 张，随后按 C 进入对比"
+                               Style="{StaticResource CaptionText}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- 底部胶片条骨架 -->
+        <Border Grid.Row="2"
+                Background="{DynamicResource Token.BgElevatedBrush}"
+                BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="12,0">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="胶片条" Style="{StaticResource SectionLabel}" Margin="0,0,10,0" />
+                    <Border Style="{StaticResource WarningBadge}" Margin="0,0,10,0">
+                        <TextBlock Text="同步缩放/差值/混合/截图待接入" Style="{StaticResource StateBadgeText}" />
+                    </Border>
+                    <TextBlock x:Name="StatusText" Text="布局：1×2 · 模式：并排 · 同步缩放/平移"
+                               Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <TextBlock Text="A" Style="{StaticResource CaptionText}" Margin="0,0,4,0" />
+                    <TextBlock x:Name="FilmA" Text="—" Style="{StaticResource CaptionText}" MaxWidth="120"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="B" Style="{StaticResource CaptionText}" Margin="12,0,4,0" />
+                    <TextBlock x:Name="FilmB" Text="—" Style="{StaticResource CaptionText}" MaxWidth="120"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="C" Style="{StaticResource CaptionText}" Margin="12,0,4,0" />
+                    <TextBlock x:Name="FilmC" Text="—" Style="{StaticResource CaptionText}" MaxWidth="120"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="D" Style="{StaticResource CaptionText}" Margin="12,0,4,0" />
+                    <TextBlock x:Name="FilmD" Text="—" Style="{StaticResource CaptionText}" MaxWidth="120"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

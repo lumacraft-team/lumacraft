@@ -1,0 +1,208 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "LumaCraft 智能相册"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "浏览、编辑与自动整理照片"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "LumaCraft 相册"
+    },
+    {
+      "name": "permission_reason_read_media",
+      "value": "用于读取并展示您的照片与视频，在设备本地完成智能整理"
+    },
+    {
+      "name": "permission_reason_camera",
+      "value": "预留应用内拍摄能力；当前拍照由独立的 LumaCamera 相机应用完成"
+    },
+    {
+      "name": "permission_reason_microphone",
+      "value": "预留后续应用内视频拍摄/编辑的录音能力；当前版本不请求麦克风权限"
+    },
+    {
+      "name": "permission_reason_write_media",
+      "value": "仅在你确认删除所选照片时使用写入权限，用于把媒体移入回收站"
+    },
+    {
+      "name": "permission_reason_file_access_persist",
+      "value": "用于把你通过系统照片选择器加入人物小类的照片访问权限持久化，重启后仍可查看"
+    },
+    {
+      "name": "common_close",
+      "value": "关闭"
+    },
+    {
+      "name": "common_done",
+      "value": "完成"
+    },
+    {
+      "name": "common_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "common_retry",
+      "value": "重试"
+    },
+    {
+      "name": "common_back",
+      "value": "返回"
+    },
+    {
+      "name": "editor_title",
+      "value": "编辑"
+    },
+    {
+      "name": "editor_high_quality",
+      "value": "高清"
+    },
+    {
+      "name": "editor_undo",
+      "value": "撤销"
+    },
+    {
+      "name": "editor_redo",
+      "value": "重做"
+    },
+    {
+      "name": "editor_hold_original",
+      "value": "按住看原图"
+    },
+    {
+      "name": "editor_split_compare",
+      "value": "分屏对比"
+    },
+    {
+      "name": "editor_export_recipe",
+      "value": "导出配方"
+    },
+    {
+      "name": "editor_import_recipe",
+      "value": "导入配方"
+    },
+    {
+      "name": "editor_recipe_exported",
+      "value": "配方已导出（.lumarecipe.json）"
+    },
+    {
+      "name": "editor_recipe_imported",
+      "value": "配方已导入（v1）"
+    },
+    {
+      "name": "editor_recipe_failed",
+      "value": "配方处理失败"
+    },
+    {
+      "name": "editor_dirty_title",
+      "value": "保存这次编辑？"
+    },
+    {
+      "name": "editor_dirty_message",
+      "value": "关闭后未保存的参数会丢失。原图不会被修改；保存副本成功后才会退出。"
+    },
+    {
+      "name": "editor_discard",
+      "value": "放弃修改"
+    },
+    {
+      "name": "editor_keep_editing",
+      "value": "继续编辑"
+    },
+    {
+      "name": "editor_save_copy",
+      "value": "保存副本"
+    },
+    {
+      "name": "editor_saving",
+      "value": "正在保存，请稍候"
+    },
+    {
+      "name": "editor_saved_copy",
+      "value": "已保存副本"
+    },
+    {
+      "name": "editor_save_failed",
+      "value": "保存失败，请检查存储空间后重试"
+    },
+    {
+      "name": "editor_cancel_export",
+      "value": "取消导出"
+    },
+    {
+      "name": "editor_original_not_modified",
+      "value": "原图不会被修改"
+    },
+    {
+      "name": "compare_title",
+      "value": "对比"
+    },
+    {
+      "name": "compare_title_count",
+      "value": "对比 · %d 张"
+    },
+    {
+      "name": "compare_fit",
+      "value": "适应"
+    },
+    {
+      "name": "compare_sample_100",
+      "value": "100% 采样"
+    },
+    {
+      "name": "compare_sync_zoom",
+      "value": "同步缩放"
+    },
+    {
+      "name": "compare_invalid",
+      "value": "无法对比"
+    },
+    {
+      "name": "compare_loading",
+      "value": "正在加载…"
+    },
+    {
+      "name": "batch_title",
+      "value": "批量导出"
+    },
+    {
+      "name": "batch_title_count",
+      "value": "批量导出 · %d 项"
+    },
+    {
+      "name": "batch_start",
+      "value": "开始导出"
+    },
+    {
+      "name": "batch_cancel",
+      "value": "取消导出"
+    },
+    {
+      "name": "batch_cancelling",
+      "value": "取消中…"
+    },
+    {
+      "name": "batch_result",
+      "value": "导出结果"
+    },
+    {
+      "name": "batch_cancelled",
+      "value": "已取消"
+    },
+    {
+      "name": "batch_running",
+      "value": "正在导出"
+    },
+    {
+      "name": "batch_ignore_video",
+      "value": "批量导出仅支持图片，已忽略视频"
+    },
+    {
+      "name": "batch_no_items",
+      "value": "没有可导出的图片"
+    }
+  ]
+}

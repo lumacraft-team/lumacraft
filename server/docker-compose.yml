@@ -1,0 +1,96 @@
+# LumaCraft 后端本地联调栈：server + MySQL 8 + Redis 7
+# 使用：docker compose up --build
+# 生产环境请使用华为云 RDS / DCS / OBS，步骤见 DEPLOY-HUAWEI-CLOUD.md
+#
+# 说明：
+# - MySQL/Redis 端口只绑定 127.0.0.1，避免暴露到局域网；
+# - server 以 NODE_ENV=production 运行，ALLOW_MEMORY_FALLBACK=false，
+#   OBS/MaaS 未配置时对应接口返回 503（不伪造结果）；
+# - 如需在本机体验本地上传通道，请直接以开发模式运行 node src/index.js（见 README）。
+
+name: lumacraft-server
+
+services:
+  mysql:
+    image: mysql:8
+    container_name: lumacraft-mysql
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-lumacraft_root_dev}"
+      MYSQL_DATABASE: "${MYSQL_DATABASE:-lumacraft}"
+      MYSQL_USER: "${MYSQL_USER:-lumacraft}"
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:-lumacraft_dev}"
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u\"$$MYSQL_USER\" -p\"$$MYSQL_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  redis:
+    image: redis:7
+    container_name: lumacraft-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-lumacraft_redis_dev}"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a '${REDIS_PASSWORD:-lumacraft_redis_dev}' --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: lumacraft-server
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 15s
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8080"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      ALLOW_MEMORY_FALLBACK: "false"
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_USER: "${MYSQL_USER:-lumacraft}"
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:-lumacraft_dev}"
+      MYSQL_DATABASE: "${MYSQL_DATABASE:-lumacraft}"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-lumacraft_redis_dev}"
+      REDIS_DB: "0"
+      OBS_AK: "${OBS_AK:-}"
+      OBS_SK: "${OBS_SK:-}"
+      OBS_ENDPOINT: "${OBS_ENDPOINT:-}"
+      OBS_BUCKET: "${OBS_BUCKET:-}"
+      MAAS_API_URL: "${MAAS_API_URL:-}"
+      MAAS_API_KEY: "${MAAS_API_KEY:-}"
+      MAAS_MODEL: "${MAAS_MODEL:-}"
+    ports:
+      - "8080:8080"
+    volumes:
+      - local-storage:/app/.local-storage
+
+volumes:
+  mysql-data:
+  redis-data:
+  local-storage:

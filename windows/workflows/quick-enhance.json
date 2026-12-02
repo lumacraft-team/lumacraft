@@ -1,0 +1,41 @@
+{
+  "name": "快速增强",
+  "description": "4x 超分 + 轻微锐化，适合低分辨率照片的一键增强。运行前由调用方为 load 节点填入 path。",
+  "nodes": [
+    {
+      "id": "load",
+      "type": "load",
+      "params": {}
+    },
+    {
+      "id": "upscale",
+      "type": "upscale",
+      "params": {
+        "model": "realesrgan-x4plus-fp16",
+        "scale": 4,
+        "tileSize": 256,
+        "tileOverlap": 16
+      }
+    },
+    {
+      "id": "sharpen",
+      "type": "sharpen",
+      "params": {
+        "amount": 0.8
+      }
+    },
+    {
+      "id": "save",
+      "type": "save",
+      "params": {
+        "format": "png",
+        "suffix": "_enhanced"
+      }
+    }
+  ],
+  "edges": [
+    ["load", "upscale"],
+    ["upscale", "sharpen"],
+    ["sharpen", "save"]
+  ]
+}

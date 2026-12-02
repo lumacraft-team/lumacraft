@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    shared 为纯库模块：不声明组件、不申请权限。
+    媒体读取权限由 app-camera / app-gallery 各自在清单中声明，
+    避免库合并时把权限强加给两个上层应用。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

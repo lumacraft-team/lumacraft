@@ -1,0 +1,278 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Pages.ModelsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LumaCraft.Studio.Views.Controls"
+             xmlns:conv="clr-namespace:LumaCraft.Studio.Converters"
+             Focusable="False"
+             UseLayoutRounding="True"
+             SizeChanged="Page_SizeChanged">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <conv:InverseBoolToVisibilityConverter x:Key="InvBoolToVis" />
+
+        <!-- 模型卡片：状态徽章 + 许可证/大小 + 操作按钮；所有动作为真实 ModelManager 命令 -->
+        <DataTemplate x:Key="ModelCardTemplate">
+            <Border Style="{StaticResource PanelCard}" Padding="15,13" Margin="0,0,0,10">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding DisplayName}"
+                                       FontSize="13.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Token.TextPrimaryBrush}"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"
+                                       MaxWidth="420" />
+                            <Border Background="{DynamicResource Token.AccentSecondarySoftBrush}"
+                                    BorderBrush="{DynamicResource Token.AccentSecondarySoftBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="8,2"
+                                    Margin="9,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Visibility="{Binding HasQualityTier, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding QualityTier}" FontSize="10"
+                                           Foreground="{DynamicResource Token.AccentSecondaryBrush}" />
+                            </Border>
+                            <Border CornerRadius="6" Padding="8,2" Margin="6,0,0,0" VerticalAlignment="Center">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{DynamicResource Token.BgHoverBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource Token.AccentSoftBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsError}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource Token.BgInsetBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding StatusText}" FontSize="10">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource Token.TextSecondaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Token.AccentBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Token.SuccessBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsError}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Token.DangerBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                            <Border Background="{DynamicResource Token.BgInsetBrush}"
+                                    BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="8,2"
+                                    Margin="6,0,0,0"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SizeText}" FontSize="10"
+                                           Foreground="{DynamicResource Token.TextSecondaryBrush}" />
+                            </Border>
+                            <Border Background="{DynamicResource Token.BgInsetBrush}"
+                                    BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="8,2"
+                                    Margin="6,0,0,0"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding License}" FontSize="10"
+                                           Foreground="{DynamicResource Token.TextSecondaryBrush}"
+                                           MaxWidth="300"
+                                           TextWrapping="Wrap"
+                                           ToolTip="{Binding License}" />
+                            </Border>
+                        </StackPanel>
+
+                        <TextBlock Text="{Binding Description}"
+                                   Style="{StaticResource SecondaryText}"
+                                   TextWrapping="Wrap"
+                                   MaxHeight="40"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Description}"
+                                   Margin="0,7,0,0" />
+
+                        <TextBlock Text="{Binding DetailText}"
+                                   Style="{StaticResource CaptionText}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,6,0,0" />
+
+                        <ProgressBar Style="{StaticResource LumaProgressBar}"
+                                     Height="4"
+                                     Width="180"
+                                     HorizontalAlignment="Left"
+                                     Value="{Binding ProgressPercent, Mode=OneWay}"
+                                     Margin="0,7,0,0"
+                                     Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+
+                        <TextBlock Text="{Binding ShaText}"
+                                   Style="{StaticResource MonoText}"
+                                   FontSize="10"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding ShaText}"
+                                   Margin="0,5,0,0" />
+
+                        <TextBlock Text="{Binding ErrorText}"
+                                   Foreground="{DynamicResource Token.DangerBrush}"
+                                   FontSize="11"
+                                   TextWrapping="Wrap"
+                                   MaxHeight="44"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,5,0,0"
+                                   Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Width="132" Margin="14,0,0,0" VerticalAlignment="Center">
+                        <Button Style="{StaticResource PrimaryButton}"
+                                Height="28"
+                                FontSize="11"
+                                Padding="8,0"
+                                Content="安装"
+                                Command="{Binding InstallCommand}"
+                                Visibility="{Binding IsInstalled, Converter={StaticResource InvBoolToVis}}" />
+                        <Button Style="{StaticResource SecondaryButton}"
+                                Height="27"
+                                FontSize="11"
+                                Padding="8,0"
+                                Content="取消下载"
+                                Command="{Binding CancelCommand}"
+                                Margin="0,5,0,0"
+                                Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                        <Button Style="{StaticResource SecondaryButton}"
+                                Height="27"
+                                FontSize="11"
+                                Padding="8,0"
+                                Content="本地导入 .onnx"
+                                Margin="0,5,0,0"
+                                Click="Import_Click" />
+                        <Button Style="{StaticResource GhostButton}"
+                                Height="27"
+                                FontSize="11"
+                                Content="校验 SHA256"
+                                Command="{Binding VerifyCommand}"
+                                Margin="0,4,0,0"
+                                Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVis}}" />
+                        <Button Style="{StaticResource DangerButton}"
+                                Height="27"
+                                FontSize="11"
+                                Content="删除"
+                                Command="{Binding DeleteCommand}"
+                                Margin="0,4,0,0"
+                                Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Background="{DynamicResource Token.BgBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Border Style="{StaticResource PageToolbar}">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="模型管理" Style="{StaticResource PageTitle}" />
+                    <TextBlock Text="{Binding ModelManager.InstalledSummary}" Style="{StaticResource PageSubtitle}" Margin="10,1,0,0" />
+                    <Border Style="{StaticResource AccentBadge}" Margin="9,0,0,0">
+                        <TextBlock Text="真实目录" Style="{StaticResource StateBadgeText}" />
+                    </Border>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <TextBox x:Name="SearchBox"
+                             Style="{StaticResource LumaTextBox}"
+                             Width="190"
+                             Height="30"
+                             VerticalContentAlignment="Center"
+                             Padding="9,0"
+                             TextChanged="Search_TextChanged"
+                             ToolTip="按名称、文件名、许可证、质量档位或 ID 搜索"
+                             AutomationProperties.Name="搜索模型" />
+                    <Button Style="{StaticResource GhostButton}" Content="刷新" Margin="6,0,0,0"
+                            Click="Refresh_Click" ToolTip="重新读取磁盘状态（Ctrl+R）" />
+                    <Button Style="{StaticResource GhostButton}" Content="打开模型目录" Margin="4,0,0,0"
+                            Command="{Binding ModelManager.OpenModelsFolderCommand}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <controls:BannerView Grid.Row="1"
+                             DataContext="{Binding ModelManager.Banner}"
+                             Margin="16,10,16,0" />
+
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="16,12,16,8">
+            <Grid>
+                <ItemsControl x:Name="ModelList"
+                              ItemTemplate="{StaticResource ModelCardTemplate}" />
+
+                <!-- 搜索无结果与目录为空是两种不同状态 -->
+                <StackPanel x:Name="SearchEmpty"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            Margin="0,50,0,0"
+                            Visibility="Collapsed">
+                    <TextBlock Text="没有匹配的模型"
+                               Style="{StaticResource EmptyStateText}"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="按名称、文件名、许可证、质量档位或 ID 搜索；清除搜索可恢复全部卡片。"
+                               Style="{StaticResource CaptionText}"
+                               HorizontalAlignment="Center"
+                               Margin="0,5,0,0" />
+                    <Button Style="{StaticResource LinkButton}"
+                            Content="清除搜索"
+                            HorizontalAlignment="Center"
+                            Margin="0,8,0,0"
+                            Click="ClearSearch_Click" />
+                </StackPanel>
+
+                <StackPanel VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            Margin="0,50,0,0"
+                            Visibility="{Binding ModelManager.HasModels, Converter={StaticResource InvBoolToVis}}">
+                    <TextBlock Text="&#xE896;"
+                               FontFamily="{StaticResource IconFont}"
+                               FontSize="32"
+                               Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="模型目录为空或不可用"
+                               Style="{StaticResource EmptyStateText}"
+                               HorizontalAlignment="Center"
+                               Margin="0,10,0,0" />
+                    <TextBlock Text="{Binding ModelManager.CatalogPath}"
+                               Style="{StaticResource CaptionText}"
+                               HorizontalAlignment="Center"
+                               Margin="0,6,0,0"
+                               TextTrimming="CharacterEllipsis"
+                               MaxWidth="620" />
+                    <TextBlock Text="修复 models/catalog.json 后点击“刷新”；不使用目录之外的伪造条目。"
+                               Style="{StaticResource CaptionText}"
+                               HorizontalAlignment="Center"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+
+        <TextBlock Grid.Row="3"
+                   Text="下载使用 .part 临时文件并支持断点续传/取消；SHA256 为显式校验动作，不在未验证时写成“已验证”。"
+                   Style="{StaticResource CaptionText}"
+                   Margin="18,4,18,10"
+                   TextWrapping="Wrap" />
+    </Grid>
+</UserControl>

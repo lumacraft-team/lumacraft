@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="lc_margin">16dp</dimen>
+    <dimen name="lc_margin_small">8dp</dimen>
+    <dimen name="lc_control_size">44dp</dimen>
+    <dimen name="lc_shutter_size">84dp</dimen>
+    <dimen name="lc_gallery_size">56dp</dimen>
+    <dimen name="lc_corner">24dp</dimen>
+    <dimen name="lc_text_title">20sp</dimen>
+    <dimen name="lc_text_body">14sp</dimen>
+    <dimen name="lc_text_caption">12sp</dimen>
+    <dimen name="lc_pro_panel_height">300dp</dimen>
+    <dimen name="lc_lut_item_width">76dp</dimen>
+    <dimen name="lc_lut_swatch">56dp</dimen>
+</resources>

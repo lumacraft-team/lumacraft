@@ -1,0 +1,4 @@
+# 混淆规则（首版 release 构建默认关闭混淆，保留规则文件以保证工程结构完整）
+# 如果后续开启混淆，禁止重命名 ArkUI 入口、EntryAbility 与 want 契约相关常量。
+-keep-global-name
+-keep-property-name

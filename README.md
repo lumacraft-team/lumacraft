@@ -2,7 +2,7 @@
 
 > **拍得专业 · 理得智能 · 修得强大**
 > Android + HarmonyOS 双端「相机 + 相册」互通双应用，Windows 本地 CUDA 模型链工作台，华为云后端。
-> 华为 ICT 大赛创新赛参赛作品 · 初步代码开发中
+> 华为 ICT 大赛创新赛参赛作品 · 1.0.0 Release
 
 <p>
   <img alt="platform" src="https://img.shields.io/badge/platform-Android%20%C2%B7%20HarmonyOS%20%C2%B7%20Windows-4B5563">
@@ -31,18 +31,30 @@ LumaCraft 打通「**拍摄 → 整理 → 桌面增强 → 剪辑**」的影像
 | 硬件自适应 | 按硬件等级 A/B/C 三档自动调整预览分辨率、LUT 路径与 Pro 功能，低端机也不崩溃 |
 | 智能相册 | 时间线、相册、查看器、一键 LUT；重复 / 模糊 / 截图 / 事件聚类自动整理与清理建议 |
 | 专业调色 | 曝光/对比/高光/阴影/WB/饱和度/曲线/暗角/颗粒；Log 还原（S-Log3/V-Log/LogC/HLG） |
+| 调色盘 | 电脑：四向色轮/主调色/曲线/HSL 限定器/示波器/Log 色轮/节点；手机：三向色轮/曲线/直方图（近似实现，非 DaVinci 克隆） |
 | 滤镜库 | 24-30 款原创程序化 LUT，分类/热门/收藏，支持 `.cube` 导入；桌面版 30+ 风格 |
 | 自动调色 | 手机建议版（3 个风格建议 + 理由/置信度，一键轻度调色）；Windows 强化版（更多风格、批量、工作流） |
 | 拍摄信息 | 相机记录 ISO/快门/WB/焦距/EV/闪光/LUT 等，写入 EXIF 供调色与复现使用 |
-| 批量处理 | 多选批量套用调色/Log 配方并导出，进度可取消、失败汇总 |
+| 批量处理 | 手机：多选套用调色/Log 配方并导出；电脑：选中照片或整个文件夹，选择本地工作流批量执行（递归/过滤/去重、输出命名冲突、失败重试、进度可取消） |
 | 局部调色 | 径向/线性/亮度/颜色范围掩膜，局部曝光/对比/饱和度/WB；按住/分屏对比原图 |
-| 主题自定义 | 电脑强化：照片背景 + 透明度 + 模糊 + 强调色；手机深/浅/系统 + 强调色 |
+| 主题自定义 | 电脑 12 套预设（深/浅/系统/AMOLED/暖纸/青橙/胶片/冷夜/莫兰迪/赛博/森林/海盐）+ 照片背景透明度；手机深/浅/系统/AMOLED/暖纸 + 强调色 |
 | 双应用互通 | 相机与相册独立安装，通过系统媒体库与显式跳转无缝衔接 |
 | 鸿蒙原生 | 两个独立 DevEco 工程（不同 bundleName），Camera Kit + PhotoAccessHelper |
-| 桌面模型链 | 模型自动下载（断点续传 + SHA256）、CUDA 优先 / CPU 回退、分块超分 |
-| 动态工作流 | JSON DAG：加载 → 分块 → 超分 → LUT → 锐化 → 导出，可视化节点画布可编辑 |
+| 桌面模型链 | HEART / Real-ESRGAN / NAFNet 降噪去模糊 / RestoreFormer++ / BiRefNet-lite / RIFE 按需下载（断点续传 + SHA256）、CUDA 优先 / CPU 回退、分块推理 |
+| 动态工作流 | ComfyUI 风格：左侧节点库/搜索、中央端口连线画布、右侧参数检查器、运行队列/日志；JSON DAG 兼容旧工作流 |
 | CV 工具箱 | FFmpeg 独立进程：视频转帧序列、转码、图片格式转换、元数据 CSV、数据集目录导出，无 Python |
-| 精美界面 | 深色主题、渐变强调、节点动画、前后对比滑块、模型卡片与环形进度 |
+| GPU 分档 | 30 系+ CUDA 超分、40 系+ RIFE 视频补帧、50 系最高质量路径；DLSS 5 为 NVIDIA 专有游戏技术，明确不提供官方实现 |
+| 实验滤镜 | 可选外部 `video2dlssnr`（用户自装、不内置）作为图片 DLSS NR 滤镜，默认关闭并标注非官方/许可证 |
+| 可配置目录 | 模型 / FFmpeg / 导出 / 工作流 / 日志 / 临时目录可改；模型迁移、自定义 ONNX 注册、磁盘空间校验 |
+| 清爽界面 | 顶部栏 + 可折叠左库 + 中间标签页 + 右侧检查器 + 底部状态栏；日志默认隐藏，Ctrl+L 展开 |
+| 双击打开 | 图库双击缩略图进入编辑；Windows 按用户关联图片格式，`--open` 命令行；手机双击缩放 |
+| 工作流自定义 | 节点参数 schema 自动生成 UI；端口拖拽连线/选中边删除；画布缩放平移、F 适配、小地图；导入导出 `.lumawf.json` |
+| 手机同步 | 手机 ↔ 电脑同一 Wi-Fi 配对码绑定；配对后免配对重连；手动选图与自动同步；电脑端接收目录可配置 |
+| 退出保护 | 工作流未保存关闭时提示「保存/不保存/取消」，可勾选「下次不再询问」并记住选择 |
+| DLSS 多层 | 实验性 DLSS NR 节点支持完整参数（style/intensity/detail/color 等），最多 **3 层**独立叠加 |
+| 面板自由 | 图库/预览/检查器/工作流/示波器/日志可停靠或浮动、调整大小、布局预设与重启恢复 |
+| 全局对比 | 2-4 图同步缩放/平移，并排/分割/差值/混合，锁定参考图，全局胶片条 |
+| 精美界面 | 12 套主题、渐变强调、自定义照片背景（覆盖全部窗口与组件，可调暗化/模糊）、节点动画、前后对比滑块 |
 | 华为云 | RDS/Redis 连接池与缓存、健康检查、优雅停机、CodeArts 一键部署文档 |
 | 高鲁棒性 | 校验、超时、取消、重试、资源释放、内存上限、降级、失败路径测试 |
 
@@ -96,7 +108,7 @@ lumacraft/
 
 **LumaCamera（相机）**
 - Live LUT：GLES 3.0 + 3D LUT 纹理实时预览，强度可调；
-- Pro 控制：ISO / 快门 / 白平衡 / 对焦 / 曝光补偿，按设备能力启用；
+- 专家控制（原 Pro）：ISO / 快门（曝光时间）/ 白平衡 / 对焦 / 曝光补偿，按设备能力启用；支持原画（最高 JPEG）与 4:3 / 16:9 / 1:1 / 3:2 拍摄比例；
 - 曝光参考：直方图、峰值对焦、斑马纹、抗闪烁、水平仪、网格（对标飓风相机）；
 - Log 工作流：平化 profile 模拟预览 + S-Log3/V-Log/LogC 还原 LUT（近似，非真 Log）；
 - 拍摄：拍照写入系统媒体库，可选同时保存 LUT 版本；录像按设备支持 1080p/4K；简单模式与时间码；
@@ -122,8 +134,18 @@ lumacraft/
 - **CUDA 优先**：CUDA EP 失败自动回退 CPU，并在界面明示；
 - **动态工作流**：JSON DAG + 可视化节点画布，节点可增删、连线、调参、保存预设；
 - **精美可视化**：深色主题、渐变强调、节点脉冲动画、前后对比分割线、模型卡片；
+- **布局总设计**：Windows 与手机端并行由设计子代理产出 `docs/ui-layout-spec.md`、`docs/mobile-ui-layout-spec.md`（壳层/页面地图/主题/组件/画布缩放/安全区/性能/验收清单），再由布局、功能与 UI 优化子代理分阶段落地；
+- **工作流批量处理**：选中照片或整个文件夹（递归/扩展名过滤/去重/后台扫描），选择当前画布或本地 `.lumawf.json` 工作流批量执行；输出命名冲突策略、逐张进度、失败重试、取消；
 - **CV 工具箱**：FFmpeg 独立进程完成视频→帧序列、转码、图片格式转换、元数据 CSV 与数据集目录导出；
 - **自动调色（强化版）**：13+ 风格分析推荐、EXIF 感知校正、批量自动调色、`autograde`/`beautify` 工作流节点；
+- **达芬奇风格调色页**：四向色轮、主调色、曲线、HSL 限定器、Power Window、波形/RGB Parade/矢量/直方图、Log 色轮、节点调色、分屏对比；
+- **GPU 分档**：检测 NVIDIA 型号（30/40/50 系），30 系+ 超分、40 系+ 视频补帧、50 系最高质量；DLSS 5 为专有技术，不实现、不冒充；
+- **工作流自定义**：节点参数 schema 自动生成控件、每节点强度/绕过、复制/重排、导入导出、本地保存；
+- **界面重构**：日志默认隐藏（Ctrl+L 展开）、可折叠图库、标签页预览/对比/工作流、独立设置；
+- **面板自由**：图库/预览/检查器/工作流/示波器/日志可停靠或浮动、自由调整大小、布局预设与重启恢复；
+- **全局对比**：多选 2-4 图，同步缩放/平移，并排/分割/差值/混合，锁定参考图；
+- **双击打开**：图库双击进入编辑；安装/开关后可在资源管理器“打开方式”中选择 LumaCraft（不静默改默认）；
+- **目录可配置**：模型、FFmpeg、导出、工作流、日志、临时目录均可修改；支持模型迁移与自定义 ONNX 注册；
 - **剪映衔接**：导出目录 + 打开目录 + 复制路径（不注入剪映进程）。
 
 ## 7. 华为云后端
@@ -139,13 +161,17 @@ lumacraft/
 | --- | --- | --- |
 | Android | `cd android && ./gradlew :shared:test :app-camera:assembleDebug :app-gallery:assembleDebug` | JDK 17 + Android SDK 34 |
 | Windows | `cd windows && dotnet build LumaCraft.sln && dotnet test` | .NET SDK |
+| Windows 安装包 | `windows/scripts/publish-windows.ps1` → `windows/scripts/build-installer.ps1` | Inno Setup 6（可选，多 DLL setup.exe） |
 | 后端 | `cd server && npm install && npm start` | Node.js 20+ |
-| HarmonyOS | DevEco Studio 打开 `harmony/LumaCamera`、`harmony/LumaGallery` | DevEco Studio 5+ / API 12+ |
+| HarmonyOS | DevEco Studio 打开 `harmony/LumaCamera`、`harmony/LumaGallery`；或使用项目内 CLT：`.buildtools/harmony/command-line-tools/bin/hvigorw` | DevEco Studio 5+ / API 12+ / CLT 5.0.5.200 |
+
+> 所有构建工具（JDK 17、Gradle、NuGet、Inno Setup、HarmonyOS CLT、便携 MySQL/Redis）都在项目 `.buildtools/`，不安装到 C 盘；详见 [本地工具链](docs/local-toolchain.md)。
 
 ### 验证状态
 
 - **后端真实端到端已通过**：本地 MySQL 8.4 + Redis + HTTP（health=ok、POST 201、落库、缓存命中），脚本 `server/scripts/e2e-local.cjs`；
-- Windows Core：构建成功，91 个单元/集成测试通过；
+- 鸿蒙：项目内 Command Line Tools 5.0.5.200 实际构建 LumaCamera / LumaGallery 通过（unsigned HAP，需签名后才能安装真机）；
+- Windows Core：构建成功，91 个单元/集成测试通过；Studio Release 构建通过，工作流画布支持滚轮/Ctrl+滚轮与「−」「+」/百分比复位/适应/快捷键缩放；已加入「批量处理文件夹」入口（递归默认关闭、格式过滤、去重、后台扫描、当前工作流执行）与单张/多张路由；
 - Android shared：57 个单元测试通过；
 - 后端：36 个单元/集成测试通过；
 - 相机/相册/Studio/鸿蒙的构建与 UI 冒烟持续完善中，详见 [测试说明](docs/testing.md)。
@@ -156,6 +182,8 @@ lumacraft/
 - [系统架构设计](docs/architecture.md)
 - [实施计划与验收](docs/implementation-plan.md)
 - [GPT 研究报告研读](docs/gpt-report-analysis.md)
+- [Windows Studio 前端布局规范](docs/ui-layout-spec.md)
+- [手机端布局规范](docs/mobile-ui-layout-spec.md)
 
 ## 10. 团队与许可
 

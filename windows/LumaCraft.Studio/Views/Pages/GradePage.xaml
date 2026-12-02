@@ -1,0 +1,55 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Pages.GradePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LumaCraft.Studio.Views.Controls"
+             Focusable="False"
+             UseLayoutRounding="True">
+    <Grid Background="{DynamicResource Token.BgBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border Style="{StaticResource PageToolbar}">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="调色" Style="{StaticResource PageTitle}" />
+                    <TextBlock Text="{Binding SelectedImage.FileName, FallbackValue=未选择图片, TargetNullValue=未选择图片}"
+                               Style="{StaticResource PageSubtitle}"
+                               Margin="10,1,0,0" />
+                    <Border Style="{StaticResource WarningBadge}" Margin="10,0,0,0">
+                        <TextBlock Text="Core 调色 API 门控" Style="{StaticResource StateBadgeText}" />
+                    </Border>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Style="{StaticResource GhostButton}" Content="自动" IsEnabled="False"
+                            ToolTip="自动调色建议待接入 Core AutoGrade 页面" />
+                    <Button Style="{StaticResource GhostButton}" Content="重置" IsEnabled="False" Margin="4,0,0,0"
+                            ToolTip="调色配方重置待接入" />
+                    <Button Style="{StaticResource GhostButton}" Content="示波器" IsEnabled="False" Margin="4,0,0,0"
+                            ToolTip="波形/矢量/直方图采样待接入" />
+                    <Button Style="{StaticResource GhostButton}" Content="节点" IsEnabled="False" Margin="4,0,0,0"
+                            ToolTip="节点式调色待接入" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 单图前后对比沿用现有 CompareView；多图对比见“对比”标签页 -->
+        <Grid Grid.Row="1">
+            <controls:CompareView x:Name="CompareViewElement" />
+
+            <Border HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    Margin="12"
+                    Padding="10,6"
+                    CornerRadius="8"
+                    Background="{DynamicResource Token.BgElevatedBrush}"
+                    BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                    BorderThickness="1"
+                    IsHitTestVisible="False">
+                <TextBlock Text="调色页骨架：四向色轮 / 曲线 / 限定器 / 窗口 / 示波器 / Log 等待 Core 能力接入"
+                           Style="{StaticResource CaptionText}" />
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

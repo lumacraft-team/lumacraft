@@ -1,0 +1,112 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "LumaCraft 相机主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "LumaCraft 专业相机"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "LumaCraft 相机"
+    },
+    {
+      "name": "permission_CAMERA",
+      "value": "用于相机实时取景、自动对焦与拍照"
+    },
+    {
+      "name": "permission_MICROPHONE",
+      "value": "预留录像收音；首版不声明、不请求麦克风权限"
+    },
+    {
+      "name": "permission_READ_IMAGEVIDEO",
+      "value": "用于读取刚拍摄的照片以生成相册缩略图"
+    },
+    {
+      "name": "common_close",
+      "value": "关闭"
+    },
+    {
+      "name": "common_retry",
+      "value": "重试"
+    },
+    {
+      "name": "camera_settings",
+      "value": "设置"
+    },
+    {
+      "name": "camera_switch",
+      "value": "切换"
+    },
+    {
+      "name": "camera_mode_photo",
+      "value": "拍照"
+    },
+    {
+      "name": "camera_mode_video",
+      "value": "录像"
+    },
+    {
+      "name": "camera_mode_pro",
+      "value": "专业"
+    },
+    {
+      "name": "camera_mode_simple",
+      "value": "简易"
+    },
+    {
+      "name": "camera_permission_title",
+      "value": "需要相机权限"
+    },
+    {
+      "name": "camera_permission_desc",
+      "value": "LumaCraft 使用相机完成取景与拍照；相册读取权限只在你打开缩略图时按需请求。所有处理均在设备本地完成。"
+    },
+    {
+      "name": "camera_grant",
+      "value": "授予相机权限"
+    },
+    {
+      "name": "camera_open_settings",
+      "value": "打开系统设置"
+    },
+    {
+      "name": "camera_error_title",
+      "value": "相机暂时不可用"
+    },
+    {
+      "name": "camera_check_permission",
+      "value": "检查权限"
+    },
+    {
+      "name": "camera_open_gallery",
+      "value": "打开相册"
+    },
+    {
+      "name": "camera_settings_title",
+      "value": "相机设置"
+    },
+    {
+      "name": "camera_video_unsupported",
+      "value": "当前版本暂不支持录像"
+    },
+    {
+      "name": "camera_simple_on",
+      "value": "简易模式已开启，LUT 与辅助功能已隐藏"
+    },
+    {
+      "name": "camera_simple_off",
+      "value": "已退出简易模式"
+    },
+    {
+      "name": "camera_permission_denied",
+      "value": "相机权限未授予，请在系统设置中开启"
+    },
+    {
+      "name": "camera_media_denied",
+      "value": "未授予相册读取权限：最新缩略图不可用"
+    }
+  ]
+}

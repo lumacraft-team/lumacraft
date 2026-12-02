@@ -1,0 +1,85 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Pages.CvPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False"
+             UseLayoutRounding="True">
+    <Grid Background="{DynamicResource Token.BgBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border Style="{StaticResource PageToolbar}">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="CV 工具箱" Style="{StaticResource PageTitle}" />
+                    <TextBlock Text="视频转帧 · 转码 · 图片转换 · 元数据 · 数据集" Style="{StaticResource PageSubtitle}" Margin="10,1,0,0" />
+                    <Border Style="{StaticResource WarningBadge}" Margin="10,0,0,0">
+                        <TextBlock Text="UI 骨架 · 任务配置待接入" Style="{StaticResource StateBadgeText}" />
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="16,14">
+            <StackPanel>
+                <Border Style="{StaticResource UnavailableBanner}" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="当前状态" Style="{StaticResource SectionLabel}" />
+                        <TextBlock Text="Core 已提供 FFmpeg 定位/参数构建/进度解析/取消（外部进程、白名单参数），但本页的任务表单、队列与日志面板尚未接入；未提供“可运行”的假按钮。"
+                                   Style="{StaticResource SecondaryText}"
+                                   TextWrapping="Wrap" Margin="0,5,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Style="{StaticResource PanelCard}">
+                        <StackPanel>
+                            <TextBlock Text="视频 → 帧序列" Style="{StaticResource SectionLabel}" />
+                            <TextBlock Text="FPS / 起止时间 / 尺寸 / PNG·JPG" Style="{StaticResource CaptionText}" Margin="0,5,0,10" />
+                            <Button Style="{StaticResource GhostButton}" Content="配置任务" IsEnabled="False"
+                                    ToolTip="任务表单待接入" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" Style="{StaticResource PanelCard}">
+                        <StackPanel>
+                            <TextBlock Text="图片批量转换" Style="{StaticResource SectionLabel}" />
+                            <TextBlock Text="PNG / JPG / WebP / TIFF / BMP + 缩放" Style="{StaticResource CaptionText}" Margin="0,5,0,10" />
+                            <Button Style="{StaticResource GhostButton}" Content="配置任务" IsEnabled="False"
+                                    ToolTip="任务表单待接入" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="4" Style="{StaticResource PanelCard}">
+                        <StackPanel>
+                            <TextBlock Text="元数据 CSV / 数据集" Style="{StaticResource SectionLabel}" />
+                            <TextBlock Text="EXIF 汇总 · images/ + metadata.csv" Style="{StaticResource CaptionText}" Margin="0,5,0,10" />
+                            <Button Style="{StaticResource GhostButton}" Content="配置任务" IsEnabled="False"
+                                    ToolTip="任务表单待接入" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <Border Style="{StaticResource PanelCard}" Margin="0,12,0,0">
+                    <StackPanel>
+                        <TextBlock Text="队列" Style="{StaticResource SectionLabel}" />
+                        <Border Style="{StaticResource SkeletonBlock}" Height="100" Margin="0,10,0,0">
+                            <TextBlock Text="队列 / 进度 / 取消 / 日志（默认隐藏，Ctrl+L）"
+                                       Style="{StaticResource CaptionText}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

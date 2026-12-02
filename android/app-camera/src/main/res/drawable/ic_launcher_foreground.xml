@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 自适应图标前景：青紫渐变相机轮廓，位于安全区内。 -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FF22D3EE"
+        android:strokeWidth="3"
+        android:pathData="M36,44h6l4,-5h16l4,5h6a5,5 0,0 1,5 5v18a5,5 0,0 1,-5 5h-36a5,5 0,0 1,-5 -5v-18a5,5 0,0 1,5 -5z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFA855F7"
+        android:strokeWidth="3"
+        android:pathData="M54,51a9,9 0,1 0,0 18a9,9 0,1 0,0 -18" />
+    <path
+        android:fillColor="#FFA855F7"
+        android:pathData="M70,49.5a2.5,2.5 0,1 0,0 5a2.5,2.5 0,1 0,0 -5" />
+</vector>

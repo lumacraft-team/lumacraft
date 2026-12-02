@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.lumacraft.gallery.ui.SquareFrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:padding="@dimen/grid_spacing">
+
+    <ImageView
+        android:id="@+id/thumb"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/surface_variant"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop" />
+
+    <ImageView
+        android:id="@+id/videoBadge"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
+        android:layout_gravity="start|top"
+        android:layout_margin="6dp"
+        android:background="@drawable/bg_badge_dark"
+        android:contentDescription="@string/album_videos"
+        android:padding="3dp"
+        android:src="@drawable/ic_play"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/favoriteBadge"
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:layout_gravity="end|top"
+        android:layout_margin="6dp"
+        android:contentDescription="@string/action_favorite"
+        android:src="@drawable/ic_favorite"
+        android:visibility="gone"
+        app:tint="@color/accent_teal" />
+
+    <View
+        android:id="@+id/selectionScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#7A000000"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/selectionCheck"
+        android:layout_width="26dp"
+        android:layout_height="26dp"
+        android:layout_gravity="end|bottom"
+        android:layout_margin="6dp"
+        android:background="@drawable/bg_badge_dark"
+        android:contentDescription="@string/action_confirm"
+        android:padding="2dp"
+        android:src="@drawable/ic_check_circle"
+        android:visibility="gone"
+        app:tint="@color/accent_teal" />
+
+</com.lumacraft.gallery.ui.SquareFrameLayout>

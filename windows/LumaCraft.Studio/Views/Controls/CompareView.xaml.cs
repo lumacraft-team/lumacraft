@@ -1,0 +1,373 @@
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using LumaCraft.Studio.ViewModels;
+
+namespace LumaCraft.Studio.Views.Controls;
+
+/// <summary>
+/// 前后对比视图：
+/// - 图像以 Uniform 方式适配窗口，Stage 尺寸等于视口，缩放/平移通过 RenderTransform 实现；
+/// - 效果图用矩形裁剪到分割线右侧，拖动分割线即时更新；
+/// - 鼠标滚轮围绕光标缩放，拖动空白平移，适应/1:1 快捷复位；
+/// - 对 SkiaSharp → WriteableBitmap 的结果做 200ms 淡入，切换图片时先清空效果避免错位。
+/// </summary>
+public partial class CompareView : UserControl
+{
+    private enum CompareMode
+    {
+        BeforeOnly,
+        Split,
+        AfterOnly
+    }
+
+    private CompareMode _mode = CompareMode.BeforeOnly;
+    private double _splitFraction = 0.5;
+    private bool _draggingDivider;
+    private bool _isPanning;
+    private Point _panStart;
+    private double _panStartX;
+    private double _panStartY;
+    private double _stageScale = 1.0;
+    private MainViewModel? _viewModel;
+
+    public CompareView()
+    {
+        InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            HookViewModel();
+            UpdateStageSize();
+            UpdateVisualMode();
+        };
+        Unloaded += (_, _) => UnhookViewModel();
+        DataContextChanged += (_, _) =>
+        {
+            UnhookViewModel();
+            HookViewModel();
+            UpdateVisualMode();
+        };
+    }
+
+    /// <summary>键盘快捷键 C：在原图 / 对比 / 效果之间循环。</summary>
+    public void CycleCompareMode()
+    {
+        if (_viewModel?.HasAfterImage != true)
+        {
+            SetMode(CompareMode.BeforeOnly);
+            return;
+        }
+
+        SetMode(_mode switch
+        {
+            CompareMode.BeforeOnly => CompareMode.Split,
+            CompareMode.Split => CompareMode.AfterOnly,
+            _ => CompareMode.BeforeOnly
+        });
+    }
+
+    private void HookViewModel()
+    {
+        if (DataContext is MainViewModel viewModel && !ReferenceEquals(viewModel, _viewModel))
+        {
+            _viewModel = viewModel;
+            viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        }
+    }
+
+    private void UnhookViewModel()
+    {
+        if (_viewModel is not null)
+        {
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel = null;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainViewModel.AfterImage)
+            or nameof(MainViewModel.BeforeImage)
+            or nameof(MainViewModel.HasAfterImage)
+            or nameof(MainViewModel.HasBeforeImage))
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                // 新效果产生时自动切到对比模式，便于立即看到差异
+                if (_viewModel?.HasAfterImage == true && _mode == CompareMode.BeforeOnly)
+                {
+                    _mode = CompareMode.Split;
+                }
+
+                UpdateStageSize();
+                UpdateVisualMode();
+            }), DispatcherPriority.Render);
+        }
+    }
+
+    private void UpdateStageSize()
+    {
+        double width = Math.Max(1, Viewport.ActualWidth);
+        double height = Math.Max(1, Viewport.ActualHeight);
+
+        if (double.IsNaN(Stage.Width) ||
+            Math.Abs(Stage.Width - width) > 0.5 ||
+            Math.Abs(Stage.Height - height) > 0.5)
+        {
+            Stage.Width = width;
+            Stage.Height = height;
+            DividerCanvas.Width = width;
+            DividerCanvas.Height = height;
+        }
+
+        ApplyDividerClip();
+    }
+
+    private void UpdateVisualMode()
+    {
+        MainViewModel? viewModel = _viewModel;
+        bool hasBefore = viewModel?.HasBeforeImage == true;
+        bool hasAfter = viewModel?.HasAfterImage == true;
+
+        if (!hasAfter && _mode != CompareMode.BeforeOnly)
+        {
+            _mode = CompareMode.BeforeOnly;
+        }
+
+        if (!hasBefore && hasAfter)
+        {
+            _mode = CompareMode.AfterOnly;
+        }
+
+        if (!hasBefore && !hasAfter)
+        {
+            _mode = CompareMode.BeforeOnly;
+        }
+
+        BeforeImageControl.Visibility =
+            hasBefore && (_mode != CompareMode.AfterOnly || !hasAfter)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        AfterImageControl.Visibility =
+            hasAfter && _mode != CompareMode.BeforeOnly ? Visibility.Visible : Visibility.Collapsed;
+        DividerCanvas.Visibility =
+            hasAfter && _mode == CompareMode.Split ? Visibility.Visible : Visibility.Collapsed;
+
+        SplitModeButton.IsEnabled = hasAfter;
+        AfterModeButton.IsEnabled = hasAfter;
+        BeforeModeButton.IsEnabled = hasBefore || hasAfter;
+
+        BeforeModeButton.IsChecked = _mode == CompareMode.BeforeOnly;
+        SplitModeButton.IsChecked = _mode == CompareMode.Split;
+        AfterModeButton.IsChecked = _mode == CompareMode.AfterOnly;
+
+        ApplyDividerClip();
+    }
+
+    private void SetMode(CompareMode mode)
+    {
+        _mode = mode;
+        UpdateVisualMode();
+    }
+
+    private void ApplyDividerClip()
+    {
+        double width = Stage.ActualWidth > 0 ? Stage.ActualWidth : Math.Max(1, Viewport.ActualWidth);
+        double height = Stage.ActualHeight > 0 ? Stage.ActualHeight : Math.Max(1, Viewport.ActualHeight);
+        double splitX = Math.Clamp(_splitFraction, 0.02, 0.98) * width;
+
+        if (AfterImageControl.Visibility == Visibility.Visible)
+        {
+            AfterImageControl.Clip = new RectangleGeometry(
+                new Rect(splitX, 0, Math.Max(0, width - splitX), height));
+        }
+        else
+        {
+            AfterImageControl.Clip = null;
+        }
+
+        DividerLine.Height = Math.Max(1, height);
+        Canvas.SetLeft(DividerLine, splitX - 1);
+        Canvas.SetTop(DividerLine, 0);
+        Canvas.SetLeft(DividerGrip, splitX - 15);
+        Canvas.SetTop(DividerGrip, Math.Max(0, height / 2 - 15));
+    }
+
+    private void Viewport_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateStageSize();
+    }
+
+    private void Viewport_MouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Delta == 0)
+        {
+            return;
+        }
+
+        Point position = e.GetPosition(Viewport);
+        double factor = e.Delta > 0 ? 1.12 : 1 / 1.12;
+        double newScale = Math.Clamp(_stageScale * factor, 0.2, 12);
+        if (Math.Abs(newScale - _stageScale) < 0.0001)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        double worldX = (position.X - StageTranslate.X) / _stageScale;
+        double worldY = (position.Y - StageTranslate.Y) / _stageScale;
+        ApplyTransform(newScale, position.X - worldX * newScale, position.Y - worldY * newScale);
+        e.Handled = true;
+    }
+
+    private void Viewport_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left || _draggingDivider)
+        {
+            return;
+        }
+
+        _isPanning = true;
+        _panStart = e.GetPosition(Viewport);
+        _panStartX = StageTranslate.X;
+        _panStartY = StageTranslate.Y;
+        Viewport.CaptureMouse();
+        Viewport.Cursor = Cursors.SizeAll;
+        e.Handled = true;
+    }
+
+    private void Viewport_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (_draggingDivider)
+        {
+            double width = Stage.ActualWidth;
+            if (width <= 0)
+            {
+                return;
+            }
+
+            Point position = e.GetPosition(Stage);
+            _splitFraction = Math.Clamp(position.X / width, 0.02, 0.98);
+            ApplyDividerClip();
+            e.Handled = true;
+            return;
+        }
+
+        if (_isPanning)
+        {
+            Point current = e.GetPosition(Viewport);
+            StageTranslate.X = _panStartX + (current.X - _panStart.X);
+            StageTranslate.Y = _panStartY + (current.Y - _panStart.Y);
+            e.Handled = true;
+        }
+    }
+
+    private void Viewport_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_draggingDivider)
+        {
+            _draggingDivider = false;
+            DividerGrip.ReleaseMouseCapture();
+        }
+
+        if (_isPanning)
+        {
+            _isPanning = false;
+            Viewport.ReleaseMouseCapture();
+            Viewport.Cursor = Cursors.Arrow;
+        }
+    }
+
+    private void Grip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left)
+        {
+            return;
+        }
+
+        _draggingDivider = true;
+        DividerGrip.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void BeforeMode_Click(object sender, RoutedEventArgs e)
+    {
+        SetMode(CompareMode.BeforeOnly);
+    }
+
+    private void SplitMode_Click(object sender, RoutedEventArgs e)
+    {
+        SetMode(CompareMode.Split);
+    }
+
+    private void AfterMode_Click(object sender, RoutedEventArgs e)
+    {
+        SetMode(CompareMode.AfterOnly);
+    }
+
+    private void Fit_Click(object sender, RoutedEventArgs e)
+    {
+        ApplyTransform(1, 0, 0);
+    }
+
+    private void Actual_Click(object sender, RoutedEventArgs e)
+    {
+        MainViewModel? viewModel = _viewModel;
+        if (viewModel is null)
+        {
+            return;
+        }
+
+        int sourceWidth = _mode == CompareMode.AfterOnly && viewModel.AfterSourceWidth > 0
+            ? viewModel.AfterSourceWidth
+            : viewModel.BeforeSourceWidth;
+        int sourceHeight = _mode == CompareMode.AfterOnly && viewModel.AfterSourceHeight > 0
+            ? viewModel.AfterSourceHeight
+            : viewModel.BeforeSourceHeight;
+
+        double viewWidth = Viewport.ActualWidth;
+        double viewHeight = Viewport.ActualHeight;
+        if (sourceWidth <= 0 || sourceHeight <= 0 || viewWidth <= 0 || viewHeight <= 0)
+        {
+            return;
+        }
+
+        double fit = Math.Min(viewWidth / sourceWidth, viewHeight / sourceHeight);
+        if (!double.IsFinite(fit) || fit <= 0)
+        {
+            return;
+        }
+
+        double scale = Math.Clamp(1 / fit, 0.05, 30);
+        double panX = viewWidth / 2 * (1 - scale);
+        double panY = viewHeight / 2 * (1 - scale);
+        ApplyTransform(scale, panX, panY);
+    }
+
+    private void ApplyTransform(double scale, double panX, double panY)
+    {
+        _stageScale = Math.Clamp(scale, 0.05, 30);
+        StageScale.ScaleX = _stageScale;
+        StageScale.ScaleY = _stageScale;
+        StageTranslate.X = panX;
+        StageTranslate.Y = panY;
+        ZoomText.Text = $"{_stageScale * 100:0}%";
+    }
+
+    private void Image_TargetUpdated(object sender, DataTransferEventArgs e)
+    {
+        if (sender is Image image && image.Source is not null)
+        {
+            var animation = new DoubleAnimation(0.4, 1.0, TimeSpan.FromMilliseconds(200))
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            };
+            image.BeginAnimation(OpacityProperty, animation, HandoffBehavior.SnapshotAndReplace);
+        }
+    }
+}

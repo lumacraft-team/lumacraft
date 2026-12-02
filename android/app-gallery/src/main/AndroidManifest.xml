@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    LumaGallery 相册应用清单。
+
+    权限策略：
+    - Android 13（API 33）：READ_MEDIA_IMAGES / READ_MEDIA_VIDEO；
+    - Android 14（API 34）：额外声明 READ_MEDIA_VISUAL_USER_SELECTED 支持"部分照片"授权；
+    - Android 12L 及以下：READ_EXTERNAL_STORAGE（maxSdkVersion=32）；
+    - Android 9 及以下保存副本还需要 WRITE_EXTERNAL_STORAGE（maxSdkVersion=28）。
+    清单中不申请任何 GMS / Google Play Services 权限。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+
+    <!-- 手机同步：局域网 HTTP 上传与 UDP 广播发现。广播不需要定位权限。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:name=".GalleryApplication"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.LumaGallery"
+        android:usesCleartextTraffic="true">
+
+        <activity
+            android:name=".GalleryActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- 相机 App 通过 ACTION_VIEW + 显式组件打开相册查看刚拍的媒体。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+            <!-- 相机缩略图入口：打开最新照片。 -->
+            <intent-filter>
+                <action android:name="com.lumacraft.action.OPEN_LATEST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- 相机编辑入口：直接进入编辑器（携带 content Uri）。 -->
+            <intent-filter>
+                <action android:name="com.lumacraft.action.EDIT_MEDIA" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".viewer.PhotoViewerActivity"
+            android:exported="false" />
+        <activity
+            android:name=".editor.EditorActivity"
+            android:exported="false"
+            android:theme="@style/Theme.LumaGallery.Editor" />
+        <activity
+            android:name=".albums.AlbumDetailActivity"
+            android:exported="false" />
+        <activity
+            android:name=".organize.PersonDetailActivity"
+            android:exported="false" />
+        <activity
+            android:name=".batch.BatchActivity"
+            android:exported="false" />
+        <activity
+            android:name=".sync.SyncActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+
+</manifest>

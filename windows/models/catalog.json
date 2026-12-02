@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "id": "heart-4x-otf-gan-fp32",
+      "displayName": "HEART 4x OTF GAN 超分（FP32 · 当前推荐）",
+      "fileName": "heart-4x-otf-gan/heart_4x_otf_gan_fp32_op17.onnx",
+      "url": "https://huggingface.co/Phips/HEART/resolve/main/onnx/heart_4x_otf_gan_fp32_op17.onnx",
+      "sha256": "19e8700ce947bca61e5c6f1bbb7f12a3e8b2ca7ed13af7e5c801937df12084a7",
+      "sizeBytes": 74981175,
+      "license": "Apache-2.0",
+      "description": "HEART 4x OTF GAN 通用超分模型（Apache-2.0，来源 Phips/HEART）。输入 [b,3,H,W] RGB 0..1 动态尺寸，输出 4x；建议分块推理以控制显存。研究评测认为其属于 HAT 级高质量方案，本目录标记“当前推荐”，不宣称绝对 SOTA。已知 HEART OTF 在平滑渐变上可能出现轻微 window-32 网格纹，建议保留分块重叠。可选下载，不随仓库分发权重。"
+    },
+    {
+      "id": "realesrgan-x4plus-fp16",
+      "displayName": "Real-ESRGAN x4plus（FP16 · CUDA）",
+      "fileName": "fp16/model.onnx",
+      "url": "https://huggingface.co/moonbox-dev/Real-ESRGAN-ONNX/resolve/main/fp16/model.onnx",
+      "sha256": "50eedabe29b4ce798e663359e86678dac07fe75323829eaf9bcb19c3e435e7be",
+      "sizeBytes": 33748905,
+      "license": "BSD-3-Clause",
+      "description": "Real-ESRGAN x4plus 通用超分模型，4x 放大；FP16 版本适合 CUDA 推理。来源 moonbox-dev/Real-ESRGAN-ONNX（Hugging Face），许可证 BSD-3-Clause。大小 33,748,905 字节（约 32.2 MB），SHA-256 已记录。可选下载，不随仓库分发权重。"
+    },
+    {
+      "id": "realesrgan-x4plus-int8",
+      "displayName": "Real-ESRGAN x4plus（INT8 · CPU）",
+      "fileName": "int8/model.onnx",
+      "url": "https://huggingface.co/moonbox-dev/Real-ESRGAN-ONNX/resolve/main/int8/model.onnx",
+      "sha256": "f2c1fb815ce1a3b6a2ba66aca1d56c2dfa96464ee95da0264c49137003ce5c5b",
+      "sizeBytes": 17166237,
+      "license": "BSD-3-Clause",
+      "description": "Real-ESRGAN x4plus 4x 超分的 INT8 量化版本，适合无 CUDA 时的 CPU 回退推理。来源 moonbox-dev/Real-ESRGAN-ONNX（Hugging Face），许可证 BSD-3-Clause。大小 17,166,237 字节（约 16.4 MB），SHA-256 已记录。可选下载，不随仓库分发权重。"
+    },
+    {
+      "id": "nafnet-denoise-sidd-w64",
+      "displayName": "NAFNet-SIDD width64 降噪（高质量）",
+      "fileName": "nafnet-denoise-sidd-w64/NAFNet-SIDD-width64.onnx",
+      "url": "https://huggingface.co/hugglyberry/upscale-and-refine-models/resolve/main/NAFNet-SIDD-width64.onnx",
+      "sha256": "9b8d0cf8a9563b04213e0253c6d7bf595beb49d77824bfed8facee7c59ba4d40",
+      "sizeBytes": 467748365,
+      "license": "MIT",
+      "description": "NAFNet-SIDD-width64 图像降噪模型（MIT，来源 hugglyberry/upscale-and-refine-models）。输入 [b,3,H,W] RGB 0..1 动态尺寸，输出同尺寸；适合 SIDD 类传感器噪声与高 ISO 照片。模型约 446 MB，CPU 推理较慢，建议分块与足够内存。属于高质量/当前推荐档，不宣称绝对 SOTA。可选下载，不随仓库分发权重。"
+    },
+    {
+      "id": "nafnet-deblur",
+      "displayName": "NAFNet 去模糊（512 分块）",
+      "fileName": "nafnet-deblur/deblurring_nafnet_2025may.onnx",
+      "url": "https://huggingface.co/SachaDee/nafnetImageDebluring/resolve/main/deblurring_nafnet_2025may.onnx",
+      "sha256": "07263f416febecce10193dd648e950b22e397cf521eedab1a114ef77b2bc9587",
+      "sizeBytes": 91736251,
+      "license": "MIT",
+      "description": "NAFNet 去模糊模型（SachaDee 的 ONNX 转换，2025-05 版本；上游 MIT）。该量化模型在 256×256 或 384×256 输入上会因内部零尺寸 padding 推理失败，节点固定按 512×512 分块并补边运行（tileSize 默认 512），再裁回有效区域。来源 SachaDee/nafnetImageDebluring（Hugging Face）。大小 91,736,251 字节，SHA-256 已记录。可选下载，不随仓库分发权重。"
+    },
+    {
+      "id": "restoreformerpp-512",
+      "displayName": "RestoreFormer++ 人脸修复（512 · 数据集合规提示）",
+      "fileName": "restoreformerpp-512/RestoreFormerPlusPlus.onnx",
+      "url": "https://huggingface.co/dnnagy/RestoreFormerPlusPlus/resolve/main/RestoreFormerPlusPlus.onnx",
+      "sha256": "d589614d059c0fdc43083690c7eeb67b229c0452abf78e084e12c03214fda8bd",
+      "sizeBytes": 298068930,
+      "license": "Apache-2.0；FFHQ 数据集 CC BY-NC-SA（非商用/相同方式共享）",
+      "description": "RestoreFormer++ 人脸修复模型，固定输入 [1,3,512,512] RGB，数值归一化到 [-1,1]，输出 15 个张量，仅张量 0 的 [1,3,512,512] 恢复图有效（需从 [-1,1] 转回 [0,1]）。来源 dnnagy/RestoreFormerPlusPlus（Hugging Face），代码/权重为 Apache-2.0，但训练数据 FFHQ 为 CC BY-NC-SA，存在非商用/相同方式共享限制，商用前请自行评估合规性。注意：当前节点不做人脸检测/裁切，而是把整图按 512 分块送入模型；这不是人脸区域自动识别。可选下载，不随仓库分发权重。"
+    },
+    {
+      "id": "birefnet-lite-fp16",
+      "displayName": "BiRefNet-lite 主体分割（FP16 · 当前推荐）",
+      "fileName": "birefnet-lite-fp16/model.onnx",
+      "url": "https://huggingface.co/moonbox-dev/BiRefNet_lite-ONNX/resolve/main/fp16/model.onnx",
+      "sha256": "311cfd8088ee71224ba0687b00dfad1ed28fc05aae0ce64e87965cc3d4b29d6a",
+      "sizeBytes": 114538787,
+      "license": "MIT",
+      "description": "BiRefNet-lite 高质量二值主体分割模型（MIT，来源 moonbox-dev/BiRefNet_lite-ONNX）。固定输入 [1,3,1024,1024]，RGB 0..1 并使用 ImageNet 均值/方差归一化；输出 [1,1,1024,1024] 为 logits（图中无 sigmoid），需先 sigmoid 再把掩膜缩放回原图。1024 输入在 CPU 上内存/时间开销明显（约数 GB 峰值内存）；缺失或失败时节点回退原图。可选下载，不随仓库分发权重。"
+    },
+    {
+      "id": "birefnet-lite-int8",
+      "displayName": "BiRefNet-lite 主体分割（INT8 · 轻量）",
+      "fileName": "birefnet-lite-int8/model.onnx",
+      "url": "https://huggingface.co/moonbox-dev/BiRefNet_lite-ONNX/resolve/main/int8/model.onnx",
+      "sha256": "97dd832a68fe8e637ce679bf2e66f6e0e04e66338da62b2894659a18c1040d9d",
+      "sizeBytes": 91738399,
+      "license": "MIT",
+      "description": "BiRefNet-lite 主体分割的 INT8 量化版本（MIT，来源 moonbox-dev/BiRefNet_lite-ONNX），适合无 CUDA 或希望降低模型体积/内存时使用。固定输入 [1,3,1024,1024]，RGB 0..1 并使用 ImageNet 均值/方差归一化；输出 logits 需 sigmoid 后缩放回原图。量化版与 FP16 掩膜一致性高，但仍需约 1024 输入的推理内存。可选下载，不随仓库分发权重。"
+    },
+    {
+      "id": "rife-v425-lite",
+      "displayName": "RIFE 4.25 Lite 视频补帧（ONNX）",
+      "fileName": "rife-v425-lite/rife_v425lite.onnx",
+      "url": "https://huggingface.co/t9749/rife-4.25-lite-onnx/resolve/main/rife_v425lite.onnx",
+      "sha256": "702802d0862ab78f2d72133c6bc3768e7e89b81756f7cd51d1055a2fe3d06577",
+      "sizeBytes": 22677513,
+      "license": "MIT",
+      "description": "RIFE 4.25 Lite 帧插值 ONNX 模型，用于视频 2x/4x 补帧；输入 img0/img1 [1,3,H,W]（RGB 0-1，H/W 为 64 倍数，不足填充后裁回）与 timestep [1,1,1,1]，输出 frame。来源 t9749/rife-4.25-lite-onnx（Hugging Face），上游 RIFE 为 MIT 许可证。大小 22,677,513 字节（约 21.6 MB），SHA-256 已记录（702802d0…d06577）。可选下载，不随仓库分发权重；40 系及以上默认启用，低档位需手动尝试并接受性能风险。"
+    }
+  ]
+}

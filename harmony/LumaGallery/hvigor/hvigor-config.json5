@@ -1,0 +1,23 @@
+{
+  "modelVersion": "5.0.2",
+  "hvigorVersion": "5.10.3",
+  "dependencies": {
+    "@ohos/hvigor-ohos-plugin": "5.10.3"
+  },
+  "execution": {
+    "analyze": "normal",
+    "daemon": false,
+    "incremental": true,
+    "parallel": true,
+    "typeCheck": false
+  },
+  "logging": {
+    "level": "info"
+  },
+  "debugging": {
+    "stacktrace": false
+  },
+  "nodeOptions": {
+    "maxOldSpaceSize": 8192
+  }
+}

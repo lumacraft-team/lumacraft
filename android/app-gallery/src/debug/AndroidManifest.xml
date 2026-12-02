@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 仅 debug 构建包含：用于无 UI/锁屏状态下驱动整理扫描与人物库验收。 -->
+    <application>
+        <activity
+            android:name=".debug.DebugScanActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+    </application>
+</manifest>

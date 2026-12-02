@@ -1,0 +1,147 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Pages.GalleryPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LumaCraft.Studio.Views.Controls"
+             xmlns:conv="clr-namespace:LumaCraft.Studio.Converters"
+             Focusable="False"
+             UseLayoutRounding="True"
+             SizeChanged="Page_SizeChanged">
+    <UserControl.Resources>
+        <conv:InverseBoolToVisibilityConverter x:Key="InvBoolToVis" />
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <Style x:Key="ContactSheetListBox" TargetType="ListBox" BasedOn="{StaticResource LumaListBox}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="14,12" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Background="{DynamicResource Token.BgBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 页面工具栏：骨架阶段提供筛选/排序的可见结构，行为接入留待后续 -->
+        <Border Style="{StaticResource PageToolbar}">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="图库" Style="{StaticResource PageTitle}" />
+                    <TextBlock Text="全部图片" Style="{StaticResource PageSubtitle}" Margin="12,1,0,0" />
+                    <TextBlock Text="{Binding ImageCountText}" Style="{StaticResource PageSubtitle}" Margin="8,1,0,0" />
+                </StackPanel>
+                <StackPanel x:Name="ToolbarSecondary"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center">
+                    <TextBlock Text="已选图片双击进入调色；多选 2–4 张按 C 进入对比"
+                               Style="{StaticResource PageSubtitle}"
+                               Margin="0,0,10,0" />
+                    <Button Style="{StaticResource GhostButton}" Content="筛选" IsEnabled="False"
+                            ToolTip="筛选器骨架：评分/颜色标签/日期筛选待接入" />
+                    <Button Style="{StaticResource GhostButton}" Content="网格 / 列表" IsEnabled="False"
+                            Margin="4,0,0,0" ToolTip="视图切换待接入" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 虚拟化接触表：只生成视口内卡片，500 张图库也不会一次性创建全部视觉树 -->
+        <Grid Grid.Row="1">
+            <ListBox x:Name="ContactSheet"
+                     Style="{StaticResource ContactSheetListBox}"
+                     ItemsSource="{Binding Images}"
+                     SelectionMode="Extended"
+                     ScrollViewer.CanContentScroll="True"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling"
+                     SelectionChanged="ContactSheet_SelectionChanged"
+                     MouseDoubleClick="ContactSheet_MouseDoubleClick">
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <!-- 卡片 190×182 + 10 DIP 间距 = 200×192，与 DataTemplate 外框一致 -->
+                        <controls:VirtualizingWrapPanel ItemWidth="200" ItemHeight="192" />
+                    </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource LumaListBoxItem}">
+                        <Setter Property="Margin" Value="0,0,10,10" />
+                        <Setter Property="Padding" Value="0" />
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Border Width="190"
+                                Height="182"
+                                Background="{DynamicResource Token.BgSurfaceBrush}"
+                                BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                AutomationProperties.Name="{Binding FileName}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="130" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Grid>
+                                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                    <TextBlock Text="&#xE8B9;"
+                                               FontFamily="{StaticResource IconFont}"
+                                               FontSize="26"
+                                               Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                                <StackPanel Grid.Row="1" Margin="10,7,10,8">
+                                    <TextBlock Text="{Binding FileName}"
+                                               FontSize="12"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding ToolTipText}" />
+                                    <TextBlock Text="{Binding DetailText}"
+                                               Style="{StaticResource CaptionText}"
+                                               Margin="0,2,0,0"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <!-- 空状态 -->
+            <StackPanel VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        IsHitTestVisible="False"
+                        Visibility="{Binding HasImages, Converter={StaticResource InvBoolToVis}}">
+                <TextBlock Text="&#xE8B9;"
+                           FontFamily="{StaticResource IconFont}"
+                           FontSize="34"
+                           Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                           HorizontalAlignment="Center" />
+                <TextBlock Text="图库为空"
+                           Style="{StaticResource EmptyStateText}"
+                           Margin="0,10,0,0" />
+                <TextBlock Text="按 Ctrl+O 打开图片，或把文件/文件夹拖入左栏"
+                           Style="{StaticResource CaptionText}"
+                           HorizontalAlignment="Center"
+                           Margin="0,4,0,0" />
+                <TextBlock Text="导入后缩略图在后台逐张生成，不阻塞界面"
+                           Style="{StaticResource CaptionText}"
+                           HorizontalAlignment="Center"
+                           Margin="0,2,0,0"
+                           Opacity="0.75" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

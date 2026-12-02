@@ -1,0 +1,31 @@
+{
+  "name": "胶片风格",
+  "description": "内置 film LUT（强度 0.85）一键出片，保留原始分辨率。运行前由调用方为 load 节点填入 path。",
+  "nodes": [
+    {
+      "id": "load",
+      "type": "load",
+      "params": {}
+    },
+    {
+      "id": "lut",
+      "type": "lut",
+      "params": {
+        "lut": "film",
+        "strength": 0.85
+      }
+    },
+    {
+      "id": "save",
+      "type": "save",
+      "params": {
+        "format": "png",
+        "suffix": "_film"
+      }
+    }
+  ],
+  "edges": [
+    ["load", "lut"],
+    ["lut", "save"]
+  ]
+}

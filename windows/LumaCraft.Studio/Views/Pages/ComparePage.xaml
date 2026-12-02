@@ -1,0 +1,32 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Pages.ComparePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LumaCraft.Studio.Views.Controls"
+             Focusable="False"
+             UseLayoutRounding="True"
+             SizeChanged="Page_SizeChanged">
+    <Grid Background="{DynamicResource Token.BgBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border Style="{StaticResource PageToolbar}">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="对比" Style="{StaticResource PageTitle}" />
+                    <TextBlock Text="2–4 图 · 1×2 / 2×2 / 主+辅" Style="{StaticResource PageSubtitle}" Margin="10,1,0,0" />
+                    <Border Style="{StaticResource WarningBadge}" Margin="10,0,0,0">
+                        <TextBlock Text="布局骨架 · 同步变换待接入" Style="{StaticResource StateBadgeText}" />
+                    </Border>
+                </StackPanel>
+                <TextBlock x:Name="CompareHint"
+                           Text="在左栏 Ctrl/Shift 多选 2–4 张，按 C 进入对比"
+                           Style="{StaticResource PageSubtitle}"
+                           HorizontalAlignment="Right" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <controls:CompareWorkspaceView x:Name="Workspace" Grid.Row="1" />
+    </Grid>
+</UserControl>

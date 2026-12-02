@@ -1,0 +1,12 @@
+# 构建上下文排除项，避免把本机依赖/密钥/测试产物送进 Docker daemon
+node_modules
+npm-debug.log*
+.env
+.env.*
+.local-storage
+coverage
+*.log
+tests
+scripts
+README.md
+DEPLOY-HUAWEI-CLOUD.md

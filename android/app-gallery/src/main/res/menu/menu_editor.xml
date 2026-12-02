@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_auto"
+        android:icon="@drawable/ic_auto_awesome"
+        android:title="@string/editor_auto_grade"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/action_recipe"
+        android:icon="@drawable/ic_recipe"
+        android:title="@string/editor_recipe"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/action_save"
+        android:icon="@drawable/ic_save"
+        android:title="@string/action_save"
+        app:showAsAction="always" />
+</menu>

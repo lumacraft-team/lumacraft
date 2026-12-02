@@ -1,0 +1,123 @@
+<Window x:Class="LumaCraft.Studio.Views.Dialogs.ShortcutHelpWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="快捷键总表"
+        Width="720"
+        Height="680"
+        MinWidth="560"
+        MinHeight="480"
+        ShowInTaskbar="False"
+        WindowStyle="None"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource Token.WindowBackgroundBrush}"
+        FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display"
+        KeyDown="Window_KeyDown">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0"
+                            ResizeBorderThickness="6"
+                            CornerRadius="0"
+                            GlassFrameThickness="0"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
+
+    <Border Background="{DynamicResource Token.BgElevatedBrush}"
+            BorderBrush="{DynamicResource Token.BorderStrongBrush}"
+            BorderThickness="1"
+            CornerRadius="12">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="48" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0"
+                    BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                    BorderThickness="0,0,0,1"
+                    MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+                <Grid Margin="16,0,8,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="&#xE7BA;"
+                                   FontFamily="{StaticResource IconFont}"
+                                   FontSize="14"
+                                   Foreground="{DynamicResource Token.AccentBrush}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="快捷键总表"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Token.TextPrimaryBrush}"
+                                   Margin="9,0,0,0"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="F1"
+                                   Style="{StaticResource CaptionText}"
+                                   Margin="10,1,0,0"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button Style="{StaticResource TitleBarButton}"
+                            Tag="Close"
+                            Content="&#xE8BB;"
+                            HorizontalAlignment="Right"
+                            Click="Close_Click"
+                            AutomationProperties.Name="关闭快捷键总表"
+                            ToolTip="关闭（Esc）" />
+                </Grid>
+            </Border>
+
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,14,20,10">
+                <ItemsControl x:Name="ShortcutList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="230" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="KeyText"
+                                           Text="{Binding Keys}"
+                                           Style="{StaticResource MonoText}"
+                                           FontSize="11.5"
+                                           TextWrapping="Wrap" />
+                                <TextBlock x:Name="ActionText"
+                                           Grid.Column="1"
+                                           Text="{Binding Action}"
+                                           Style="{StaticResource SecondaryText}"
+                                           TextWrapping="Wrap" />
+                            </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsSection}" Value="True">
+                                    <Setter TargetName="KeyText" Property="FontFamily" Value="{StaticResource UiFont}" />
+                                    <Setter TargetName="KeyText" Property="FontSize" Value="12" />
+                                    <Setter TargetName="KeyText" Property="FontWeight" Value="SemiBold" />
+                                    <Setter TargetName="KeyText" Property="Foreground" Value="{DynamicResource Token.AccentBrush}" />
+                                    <Setter TargetName="ActionText" Property="Text" Value="" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <Border Grid.Row="2"
+                    BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="20,10">
+                <Grid>
+                    <TextBlock Text="文本编辑框内的无修饰键不会触发全局快捷键；画布快捷键仅在画布获得焦点时生效。"
+                               Style="{StaticResource CaptionText}"
+                               TextWrapping="Wrap"
+                               Margin="0,0,110,0"
+                               VerticalAlignment="Center" />
+                    <Button Style="{StaticResource SecondaryButton}"
+                            Content="关闭"
+                            Width="88"
+                            HorizontalAlignment="Right"
+                            Click="Close_Click"
+                            AutomationProperties.Name="关闭" />
+                </Grid>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

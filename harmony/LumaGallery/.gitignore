@@ -1,0 +1,11 @@
+# DevEco / hvigor 构建产物
+/build
+/entry/build
+/.hvigor
+/.idea
+/oh_modules
+/entry/oh_modules
+*.hap
+*.hsp
+*.app
+local.properties

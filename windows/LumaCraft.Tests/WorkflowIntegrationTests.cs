@@ -1,0 +1,118 @@
+using System.Text.Json;
+using LumaCraft.Core.Imaging;
+using LumaCraft.Core.Workflow;
+using SkiaSharp;
+using Xunit;
+
+namespace LumaCraft.Tests;
+
+/// <summary>使用真实节点（不含 ONNX 推理）跑通工作流链路，验证节点、引擎与编解码协作。</summary>
+public sealed class WorkflowIntegrationTests
+{
+    private static string CreateInputPng(TempDirectory temp, int width, int height)
+    {
+        using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(new SKColor(120, 80, 40, 255));
+        }
+
+        string path = Path.Combine(temp.Path, "input.png");
+        SkiaImageCodec.Save(bitmap, path);
+        return path;
+    }
+
+    [Fact]
+    public async Task FilmLookChain_LoadLutSave_ProducesRealFile()
+    {
+        using var temp = new TempDirectory();
+        string inputPath = CreateInputPng(temp, 4, 4);
+
+        string json = ("""
+            {
+              "name": "胶片集成测试",
+              "nodes": [
+                {"id":"load","type":"load","params":{"path":__INPUT_JSON__}},
+                {"id":"lut","type":"lut","params":{"lut":"film","strength":0.8}},
+                {"id":"save","type":"save","params":{"format":"png","suffix":"_film","overwrite":true,"directory":__DIR_JSON__}}
+              ],
+              "edges": [["load","lut"],["lut","save"]]
+            }
+            """)
+            .Replace("__INPUT_JSON__", JsonSerializer.Serialize(inputPath), StringComparison.Ordinal)
+            .Replace("__DIR_JSON__", JsonSerializer.Serialize(temp.Path), StringComparison.Ordinal);
+
+        NodeRegistry registry = NodeRegistry.CreateDefault();
+        WorkflowGraph graph = WorkflowGraph.FromJson(json, registry);
+        var engine = new WorkflowEngine(registry);
+
+        using WorkflowExecutionResult result = await engine.ExecuteAsync(graph);
+
+        Assert.Single(result.SavedFiles);
+        Assert.True(File.Exists(result.SavedFiles[0]));
+        Assert.EndsWith("input_film.png", result.SavedFiles[0], StringComparison.OrdinalIgnoreCase);
+
+        using SKBitmap output = SkiaImageCodec.DecodeFile(result.SavedFiles[0]);
+        Assert.Equal(4, output.Width);
+        Assert.Equal(4, output.Height);
+        Assert.Equal(255, output.GetPixel(0, 0).Alpha);
+    }
+
+    [Fact]
+    public async Task ResizeSharpenChain_AdjustsDimensionsAndSaves()
+    {
+        using var temp = new TempDirectory();
+        string inputPath = CreateInputPng(temp, 4, 4);
+
+        string json = ("""
+            {
+              "name": "缩放锐化集成测试",
+              "nodes": [
+                {"id":"load","type":"load","params":{"path":__INPUT_JSON__}},
+                {"id":"resize","type":"resize","params":{"width":8,"height":8}},
+                {"id":"sharpen","type":"sharpen","params":{"amount":1.0}},
+                {"id":"save","type":"save","params":{"format":"png","suffix":"_large","overwrite":true,"directory":__DIR_JSON__}}
+              ],
+              "edges": [["load","resize"],["resize","sharpen"],["sharpen","save"]]
+            }
+            """)
+            .Replace("__INPUT_JSON__", JsonSerializer.Serialize(inputPath), StringComparison.Ordinal)
+            .Replace("__DIR_JSON__", JsonSerializer.Serialize(temp.Path), StringComparison.Ordinal);
+
+        NodeRegistry registry = NodeRegistry.CreateDefault();
+        WorkflowGraph graph = WorkflowGraph.FromJson(json, registry);
+        var engine = new WorkflowEngine(registry);
+
+        using WorkflowExecutionResult result = await engine.ExecuteAsync(graph);
+
+        Assert.Single(result.SavedFiles);
+        using SKBitmap output = SkiaImageCodec.DecodeFile(result.SavedFiles[0]);
+        Assert.Equal(8, output.Width);
+        Assert.Equal(8, output.Height);
+    }
+
+    [Fact]
+    public async Task LoadNode_MissingPath_ReportsReadableError()
+    {
+        string json = """
+            {
+              "name": "缺少输入路径",
+              "nodes": [
+                {"id":"load","type":"load","params":{}},
+                {"id":"save","type":"save","params":{"format":"png"}}
+              ],
+              "edges": [["load","save"]]
+            }
+            """;
+
+        NodeRegistry registry = NodeRegistry.CreateDefault();
+        WorkflowGraph graph = WorkflowGraph.FromJson(json, registry);
+        var engine = new WorkflowEngine(registry);
+
+        WorkflowNodeException ex = await Assert.ThrowsAsync<WorkflowNodeException>(
+            () => engine.ExecuteAsync(graph));
+
+        Assert.Equal("load", ex.NodeId);
+        Assert.Contains("path", ex.Message);
+    }
+}

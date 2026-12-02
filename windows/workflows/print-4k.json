@@ -1,0 +1,42 @@
+{
+  "name": "印刷 4K",
+  "description": "4x 超分 + 青橙 LUT（强度 0.4），输出适合大幅打印的高分辨率成片。运行前由调用方为 load 节点填入 path。",
+  "nodes": [
+    {
+      "id": "load",
+      "type": "load",
+      "params": {}
+    },
+    {
+      "id": "upscale",
+      "type": "upscale",
+      "params": {
+        "model": "realesrgan-x4plus-fp16",
+        "scale": 4,
+        "tileSize": 256,
+        "tileOverlap": 16
+      }
+    },
+    {
+      "id": "lut",
+      "type": "lut",
+      "params": {
+        "lut": "teal-orange",
+        "strength": 0.4
+      }
+    },
+    {
+      "id": "save",
+      "type": "save",
+      "params": {
+        "format": "png",
+        "suffix": "_4k"
+      }
+    }
+  ],
+  "edges": [
+    ["load", "upscale"],
+    ["upscale", "lut"],
+    ["lut", "save"]
+  ]
+}

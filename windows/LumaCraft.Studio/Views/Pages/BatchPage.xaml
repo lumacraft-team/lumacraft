@@ -1,0 +1,100 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Pages.BatchPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False"
+             UseLayoutRounding="True"
+             SizeChanged="Page_SizeChanged">
+    <Grid Background="{DynamicResource Token.BgBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border Style="{StaticResource PageToolbar}">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="批量" Style="{StaticResource PageTitle}" />
+                    <TextBlock x:Name="BatchSubtitle" Text="文件夹扫描 · 图库选中 · 冲突策略" Style="{StaticResource PageSubtitle}" Margin="10,1,0,0" />
+                    <Border x:Name="BatchBadge" Style="{StaticResource WarningBadge}" Margin="10,0,0,0">
+                        <TextBlock Text="标签页骨架" Style="{StaticResource StateBadgeText}" />
+                    </Border>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Style="{StaticResource SecondaryButton}" Content="打开批量窗口（当前实现）"
+                            Click="OpenBatch_Click"
+                            ToolTip="打开现有模态批量窗口；标签页内的完整来源/冲突策略/逐项重试待接入" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="16,14">
+            <StackPanel>
+                <Border Style="{StaticResource UnavailableBanner}" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="批量页骨架说明" Style="{StaticResource SectionLabel}" />
+                        <TextBlock Text="当前可用的批量能力仍在模态窗口中：文件夹扫描（递归默认关、跳过 ReparsePoint、5000 上限）、当前画布工作流、顺序执行/取消。页面内的图库/文件夹混合来源、输出冲突策略、预检、逐项重试与失败状态机为后续项，未在此伪造。"
+                                   Style="{StaticResource SecondaryText}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,5,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Style="{StaticResource PanelCard}">
+                        <StackPanel>
+                            <TextBlock Text="来源" Style="{StaticResource SectionLabel}" />
+                            <TextBlock Text="图库选中 / 图库全部 / 文件夹扫描" Style="{StaticResource CaptionText}" Margin="0,6,0,12" />
+                            <Border Style="{StaticResource SkeletonBlock}" Height="34" Margin="0,0,0,8">
+                                <TextBlock Text="来源分段控件（待接入）" Style="{StaticResource CaptionText}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <Border Style="{StaticResource SkeletonBlock}" Height="90">
+                                <TextBlock Text="扫描配置：递归 / 隐藏项 / 扩展名 / 去重 / 取消"
+                                           Style="{StaticResource CaptionText}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" Style="{StaticResource PanelCard}">
+                        <StackPanel>
+                            <TextBlock Text="工作流与输出" Style="{StaticResource SectionLabel}" />
+                            <TextBlock Text="当前画布快照 / 本地 .lumawf.json / 输出冲突策略" Style="{StaticResource CaptionText}" Margin="0,6,0,12" />
+                            <Border Style="{StaticResource SkeletonBlock}" Height="34" Margin="0,0,0,8">
+                                <TextBlock Text="工作流来源下拉（待接入）" Style="{StaticResource CaptionText}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <Border Style="{StaticResource SkeletonBlock}" Height="90">
+                                <TextBlock Text="输出目录 / _out / 跳过 / 覆盖确认 / 时间戳"
+                                           Style="{StaticResource CaptionText}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <Border Style="{StaticResource PanelCard}" Margin="0,12,0,0">
+                    <StackPanel>
+                        <Grid>
+                            <TextBlock Text="队列" Style="{StaticResource SectionLabel}" />
+                            <Border Style="{StaticResource AccentBadge}" HorizontalAlignment="Right">
+                                <TextBlock Text="0 项" Style="{StaticResource StateBadgeText}" />
+                            </Border>
+                        </Grid>
+                        <Border Style="{StaticResource SkeletonBlock}" Height="120" Margin="0,10,0,0">
+                            <TextBlock Text="队列骨架：状态 / 进度 / 失败原因 / 重试"
+                                       Style="{StaticResource CaptionText}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <com.lumacraft.gallery.viewer.ZoomableImageView
+        android:id="@+id/zoomImage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="matrix" />
+
+    <ImageView
+        android:id="@+id/playIcon"
+        android:layout_width="56dp"
+        android:layout_height="56dp"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_badge_dark"
+        android:contentDescription="@string/album_videos"
+        android:padding="12dp"
+        android:src="@drawable/ic_play"
+        android:visibility="gone" />
+
+    <ProgressBar
+        android:id="@+id/imageProgress"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_gravity="center"
+        android:indeterminateTint="@color/accent_teal" />
+</FrameLayout>
