@@ -2,7 +2,8 @@
 
 发布日期：2026-12-02  
 版本号：**1.1.0**（Windows / Android / HarmonyOS 统一）  
-Tag：`v1.1.0`
+Tag：`v1.1.0`  
+Release：https://github.com/lumacraft-team/lumacraft/releases/tag/v1.1.0
 
 ## 亮点
 
