@@ -7,7 +7,8 @@ import {
   SyncRelayConfig,
   SYNC_HTTP_PORT,
   SYNC_P2P_PORT,
-  SYNC_RELAY_PORT
+  SYNC_RELAY_PORT,
+  isValidIpHost
 } from './SyncProtocol';
 
 /**
@@ -37,6 +38,7 @@ const KEY_SYNCED_URIS: string = 'syncedUris';
 const KEY_NEEDS_REPAIR: string = 'needsRepair';
 const KEY_P2P_KEY: string = 'p2pKey';
 const KEY_P2P_PORT: string = 'p2pPort';
+const KEY_P2P_HOSTS: string = 'p2pHosts';
 const KEY_RELAY_HOST: string = 'relayHost';
 const KEY_RELAY_PORT: string = 'relayPort';
 const KEY_RELAY_ROOM: string = 'relayRoom';
@@ -63,6 +65,7 @@ class SyncStoreSnapshot {
   needsRepair: boolean = false;
   p2pKey: string = '';
   p2pPort: number = SYNC_P2P_PORT;
+  p2pHostsJson: string = '[]';
   relayHost: string = '';
   relayPort: number = SYNC_RELAY_PORT;
   relayRoom: string = '';
@@ -87,6 +90,7 @@ export class SyncStore {
   private needsRepairValue: boolean = false;
   private p2pKeyValue: string = '';
   private p2pPortValue: number = SYNC_P2P_PORT;
+  private p2pHostsValue: string[] = [];
   private relayHostValue: string = '';
   private relayPortValue: number = SYNC_RELAY_PORT;
   private relayRoomValue: string = '';
@@ -119,6 +123,8 @@ export class SyncStore {
     this.p2pKeyValue = isValidP2pKeyValue(rawP2pKey) ? rawP2pKey.toLowerCase() : '';
     const rawP2pPort = await this.readNumber(prefs, KEY_P2P_PORT, SYNC_P2P_PORT);
     this.p2pPortValue = isValidPortValue(rawP2pPort) ? Math.floor(rawP2pPort) : SYNC_P2P_PORT;
+    const rawHosts = await this.readString(prefs, KEY_P2P_HOSTS, '[]');
+    this.p2pHostsValue = parseHostList(rawHosts);
     this.relayHostValue = await this.readString(prefs, KEY_RELAY_HOST, '');
     const rawRelayPort = await this.readNumber(prefs, KEY_RELAY_PORT, SYNC_RELAY_PORT);
     this.relayPortValue = isValidPortValue(rawRelayPort)
@@ -192,6 +198,22 @@ export class SyncStore {
 
   get p2pPort(): number {
     return this.p2pPortValue;
+  }
+
+  /** 直连候选（就近原则）：保存的电脑 IPv4 优先，其次是电脑上报的公网/IPv6。 */
+  get p2pHosts(): string[] {
+    const result: string[] = [];
+    if (this.ipValue.length > 0 && isValidIpHost(this.ipValue)) {
+      result.push(this.ipValue);
+    }
+    for (let i = 0; i < this.p2pHostsValue.length; i++) {
+      const host = this.p2pHostsValue[i];
+      if (isValidIpHost(host) &&
+        !result.some((value: string): boolean => value.toLowerCase() === host.toLowerCase())) {
+        result.push(host);
+      }
+    }
+    return result;
   }
 
   get relayHost(): string {
@@ -304,7 +326,7 @@ export class SyncStore {
    */
   savePairing(ip: string, port: number, token: string, computerName: string,
     p2pKey: string = '', p2pPort: number = SYNC_P2P_PORT,
-    relay: SyncRelayConfig | null = null): void {
+    relay: SyncRelayConfig | null = null, p2pHosts: string[] = []): void {
     this.ipValue = ip.trim();
     this.portValue = Math.floor(port);
     this.tokenValue = token.trim();
@@ -313,6 +335,15 @@ export class SyncStore {
     const normalizedKey = p2pKey.trim().toLowerCase();
     this.p2pKeyValue = isValidP2pKeyValue(normalizedKey) ? normalizedKey : '';
     this.p2pPortValue = isValidPortValue(p2pPort) ? Math.floor(p2pPort) : SYNC_P2P_PORT;
+    const hosts: string[] = [];
+    for (let i = 0; i < p2pHosts.length; i++) {
+      const host = p2pHosts[i].trim();
+      if (host.length > 0 && isValidIpHost(host) &&
+        !hosts.some((value: string): boolean => value.toLowerCase() === host.toLowerCase())) {
+        hosts.push(host);
+      }
+    }
+    this.p2pHostsValue = hosts;
     if (relay !== null && relay !== undefined && relay.isValid()) {
       this.relayHostValue = relay.host;
       this.relayPortValue = relay.port;
@@ -348,6 +379,7 @@ export class SyncStore {
     this.needsRepairValue = false;
     this.p2pKeyValue = '';
     this.p2pPortValue = SYNC_P2P_PORT;
+    this.p2pHostsValue = [];
     this.relayHostValue = '';
     this.relayPortValue = SYNC_RELAY_PORT;
     this.relayRoomValue = '';
@@ -428,6 +460,7 @@ export class SyncStore {
     snap.needsRepair = this.needsRepairValue;
     snap.p2pKey = this.p2pKeyValue;
     snap.p2pPort = this.p2pPortValue;
+    snap.p2pHostsJson = JSON.stringify(this.p2pHostsValue);
     snap.relayHost = this.relayHostValue;
     snap.relayPort = this.relayPortValue;
     snap.relayRoom = this.relayRoomValue;
@@ -463,6 +496,7 @@ export class SyncStore {
     await prefs.put(KEY_NEEDS_REPAIR, snapshot.needsRepair);
     await prefs.put(KEY_P2P_KEY, snapshot.p2pKey);
     await prefs.put(KEY_P2P_PORT, snapshot.p2pPort);
+    await prefs.put(KEY_P2P_HOSTS, snapshot.p2pHostsJson);
     await prefs.put(KEY_RELAY_HOST, snapshot.relayHost);
     await prefs.put(KEY_RELAY_PORT, snapshot.relayPort);
     await prefs.put(KEY_RELAY_ROOM, snapshot.relayRoom);
@@ -530,6 +564,29 @@ function isValidP2pKeyValue(value: string): boolean {
     }
   }
   return true;
+}
+
+function parseHostList(raw: string): string[] {
+  const result: string[] = [];
+  if (raw.length === 0) {
+    return result;
+  }
+  try {
+    const parsed = JSON.parse(raw) as string[];
+    if (!Array.isArray(parsed)) {
+      return result;
+    }
+    for (let i = 0; i < parsed.length; i++) {
+      const host = typeof parsed[i] === 'string' ? parsed[i].trim() : '';
+      if (host.length > 0 && isValidIpHost(host) &&
+        !result.some((value: string): boolean => value.toLowerCase() === host.toLowerCase())) {
+        result.push(host);
+      }
+    }
+  } catch (err) {
+    return result;
+  }
+  return result;
 }
 
 function isValidDeviceIdValue(value: string): boolean {

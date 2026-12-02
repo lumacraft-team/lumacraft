@@ -771,6 +771,7 @@ public sealed partial class PhoneSyncServer : IDisposable
         string relayHost;
         int relayPort;
         string relayRoom;
+        string[] p2pHosts;
         lock (_sync)
         {
             serverName = _settings.ServerName;
@@ -785,6 +786,7 @@ public sealed partial class PhoneSyncServer : IDisposable
             ApplyCodeToSettingsLocked();
             SaveSettingsLocked();
             p2pPort = GetP2PPortForResponseLocked();
+            p2pHosts = GetP2PHostsForResponseLocked();
             (relayHost, relayPort, relayRoom) = GetRelayInfoLocked();
             SyncPairingBeaconLocked();
         }
@@ -800,6 +802,7 @@ public sealed partial class PhoneSyncServer : IDisposable
                 serverName,
                 p2pKey,
                 p2pPort,
+                p2pHosts,
                 relay = new { host = relayHost, port = relayPort, room = relayRoom },
             },
             cancellationToken).ConfigureAwait(false);

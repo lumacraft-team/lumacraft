@@ -18,6 +18,7 @@
 | [windows-inline-ux-plan.md](windows-inline-ux-plan.md) | Windows 内联选项优化清单：批量/导入/设置/导出/模型，保留对话框与验收标准 | 前端/测试 |
 | [mobile-inline-ux-plan.md](mobile-inline-ux-plan.md) | Android/HarmonyOS 内联选项优化清单：相机分辨率、编辑器建议/配方/保存进度、批量结果 | 移动端/测试 |
 | [p2p-v2.md](p2p-v2.md) | 加密 P2P v2：配对密钥、LCP2 帧、分片续传、BLE 免码配对、远程中继、电脑处理回传 | 三端开发/测试/答辩 |
+| [p2p-v3.md](p2p-v3.md) | P2P v3：就近直连（LAN IPv4 → IPv6）、无自建服务器、公共 STUN/信令打洞规划与限制 | 三端开发/测试 |
 | [manual-grading.md](manual-grading.md) | Windows 手动调色：色轮/曲线/LUT/细节/AI 增强、撤销历史、手动步骤→工作流节点 | 前端/算法/测试 |
 | [cinematic-look.md](cinematic-look.md) | 电影质感调教：色彩管线、拍摄参数、现场配方、与飓风相机差距及 P0/P1 顺序 | 相机/算法/答辩 |
 | [photo-auto-optimize.md](photo-auto-optimize.md) | 手机拍照本地自动优化：内参/EXIF 来源、畸变/噪声/色调/WB/锐化/水平校正链、降级与验证 | 相机/算法/测试 |

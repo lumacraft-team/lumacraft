@@ -4,6 +4,7 @@ import { connection, socket } from '@kit.NetworkKit';
 import { CancelToken, OperationCancelledError } from './Async';
 import { Logger } from './Logger';
 import {
+  isValidIpHost,
   isValidIpv4,
   isValidPort,
   sanitizeResultFilename,
@@ -93,6 +94,8 @@ const MAX_RELAY_LINE_BYTES: number = 128;
 /** P2P 连接参数。relay 有效时走中继，否则局域网直连。 */
 export class P2pConnectConfig {
   host: string = '';
+  /** 直连候选（局域网 IPv4 → 公网 IPv6）；为空时退回 host。 */
+  hosts: string[] = [];
   port: number = P2P_DEFAULT_PORT;
   p2pKeyHex: string = '';
   deviceName: string = 'LumaGallery HarmonyOS';
@@ -234,14 +237,15 @@ class P2pSocket {
       // 部分设备不支持 keepAlive，不影响传输。
     }
     // 客户端连接通常由系统自动绑定；显式 bind 失败时继续尝试 connect。
+    const isIpv6 = host.indexOf(':') >= 0;
     try {
-      await tcp.bind({ address: '0.0.0.0', family: 1, port: 0 });
+      await tcp.bind({ address: isIpv6 ? '::' : '0.0.0.0', family: isIpv6 ? 2 : 1, port: 0 });
     } catch (err) {
       // 忽略：connect 仍会隐式绑定本地地址。
     }
     try {
       await tcp.connect({
-        address: { address: host, family: 1, port: port },
+        address: { address: host, family: isIpv6 ? 2 : 1, port: port },
         timeout: timeoutMs
       });
     } catch (err) {
@@ -618,29 +622,58 @@ export class P2pSession {
     if (!isValidHex64(key)) {
       throw new P2pAuthError('P2P 密钥无效，请重新配对电脑', 'bad_key');
     }
-    const p2pSocket = new P2pSocket();
-    try {
-      if (config.useRelay) {
-        if (!isValidRelayHost(config.relayHost) || !isValidPort(config.relayPort) ||
-          !isValidRelayRoom(config.relayRoom)) {
-          throw new P2pProtocolError('中继地址、端口或房间号无效');
-        }
-        const relayAddress = await resolveRelayHost(config.relayHost.trim());
-        await p2pSocket.connect(relayAddress, config.relayPort,
-          P2P_CONNECT_TIMEOUT_MS);
-        await relayHandshake(p2pSocket, config.relayRoom, token);
-      } else {
-        if (!isValidIpv4(config.host) || !isValidPort(config.port)) {
-          throw new P2pProtocolError('电脑 P2P 地址或端口无效');
-        }
-        await p2pSocket.connect(config.host.trim(), config.port, P2P_CONNECT_TIMEOUT_MS);
-      }
-      const channel = await performHandshake(p2pSocket, key, config.deviceName, token);
-      return new P2pSession(p2pSocket, channel, config.tempDir);
-    } catch (err) {
-      await p2pSocket.close();
-      throw err as Error;
+    if (!isValidPort(config.port)) {
+      throw new P2pProtocolError('电脑 P2P 端口无效');
     }
+
+    // 就近原则：先按候选直连（局域网 IPv4 → 公网 IPv6），全部失败才回退中继。
+    const rawHosts: string[] = config.hosts.length > 0 ? config.hosts : [config.host];
+    const hosts: string[] = [];
+    for (let i = 0; i < rawHosts.length; i++) {
+      const host = rawHosts[i].trim();
+      if (host.length > 0 && isValidIpHost(host) &&
+        !hosts.some((value: string): boolean => value.toLowerCase() === host.toLowerCase())) {
+        hosts.push(host);
+      }
+    }
+
+    let lastError: Error | null = null;
+    for (let i = 0; i < hosts.length; i++) {
+      token.throwIfCancelled();
+      const p2pSocket = new P2pSocket();
+      try {
+        await p2pSocket.connect(hosts[i], config.port, P2P_CONNECT_TIMEOUT_MS);
+        const channel = await performHandshake(p2pSocket, key, config.deviceName, token);
+        return new P2pSession(p2pSocket, channel, config.tempDir);
+      } catch (err) {
+        lastError = err as Error;
+        await p2pSocket.close();
+      }
+    }
+
+    if (config.useRelay) {
+      if (!isValidRelayHost(config.relayHost) || !isValidPort(config.relayPort) ||
+        !isValidRelayRoom(config.relayRoom)) {
+        throw new P2pProtocolError('中继地址、端口或房间号无效');
+      }
+      const relaySocket = new P2pSocket();
+      try {
+        const relayAddress = await resolveRelayHost(config.relayHost.trim());
+        await relaySocket.connect(relayAddress, config.relayPort,
+          P2P_CONNECT_TIMEOUT_MS);
+        await relayHandshake(relaySocket, config.relayRoom, token);
+        const channel = await performHandshake(relaySocket, key, config.deviceName, token);
+        return new P2pSession(relaySocket, channel, config.tempDir);
+      } catch (err) {
+        await relaySocket.close();
+        throw err as Error;
+      }
+    }
+
+    if (lastError !== null) {
+      throw lastError;
+    }
+    throw new P2pProtocolError('电脑 P2P 地址无效，请重新配对或重新发现电脑');
   }
 
   isOpen(): boolean {

@@ -49,6 +49,25 @@ class SyncStore(context: Context) {
     val hasP2pKey: Boolean get() = !p2pKey.isNullOrBlank()
 
     /**
+     * 直连候选（就近原则）：局域网 IPv4 优先，其次是电脑上报的公网/IPv6 地址。
+     * 旧配对没有列表时退回保存的电脑 IP。
+     */
+    val p2pHosts: List<String>
+        get() {
+            val result = LinkedHashSet<String>()
+            val savedIp = ip
+            if (!savedIp.isNullOrBlank() && SyncProtocol.isValidIpHost(savedIp)) {
+                result.add(savedIp)
+            }
+            prefs.getString(KEY_P2P_HOSTS, null).orEmpty()
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && SyncProtocol.isValidIpHost(it) }
+                .forEach { result.add(it) }
+            return result.toList()
+        }
+
+    /**
      * 安装级随机设备 ID（32 位十六进制）；只在配对请求里发送，供电脑区分同名手机，
      * 确保每对设备独立保存 token/p2pKey。它不是密钥，不显示在界面。
      */
@@ -162,6 +181,7 @@ class SyncStore(context: Context) {
         computerName: String,
         p2pKey: String? = null,
         p2pPort: Int = SyncProtocol.P2P_PORT,
+        p2pHosts: List<String> = emptyList(),
         relay: RelayInfo? = null
     ) {
         val editor = prefs.edit()
@@ -177,6 +197,14 @@ class SyncStore(context: Context) {
         }
         editor.putInt(KEY_P2P_PORT, p2pPort.takeIf { SyncProtocol.isValidPort(it) }
             ?: SyncProtocol.P2P_PORT)
+        val hosts = p2pHosts.map { it.trim() }
+            .filter { it.isNotEmpty() && SyncProtocol.isValidIpHost(it) }
+            .distinctBy { it.lowercase() }
+        if (hosts.isEmpty()) {
+            editor.remove(KEY_P2P_HOSTS)
+        } else {
+            editor.putString(KEY_P2P_HOSTS, hosts.joinToString(","))
+        }
         if (relay != null && relay.isValid) {
             editor.putString(KEY_RELAY_HOST, relay.host)
             editor.putInt(KEY_RELAY_PORT, relay.port)
@@ -231,10 +259,26 @@ class SyncStore(context: Context) {
         editor.apply()
     }
 
-    /** 清除配对：token、地址、自动同步开关、同步进度标记一并清空。 */
+    /**
+     * 清除配对：token、p2pKey、地址、中继、自动同步开关与同步进度一并清空；
+     * 安装级 deviceId 保留，避免同一设备被电脑当成新设备。
+     */
     @Synchronized
     fun clearPairing() {
-        prefs.edit().clear().apply()
+        val keys = listOf(
+            KEY_IP, KEY_PORT, KEY_TOKEN, KEY_NAME,
+            KEY_P2P_KEY, KEY_P2P_PORT, KEY_P2P_HOSTS,
+            KEY_RELAY_HOST, KEY_RELAY_PORT, KEY_RELAY_ROOM,
+            KEY_LAST_PROCESSED_JOB_ID, KEY_LAST_PROCESSED_AT,
+            KEY_LAST_PROCESSED_DATE_ADDED, KEY_LAST_PROCESSED_MEDIA_ID,
+            KEY_AUTO_SYNC, KEY_LAST_SYNC_AT, KEY_LAST_DATE_ADDED,
+            KEY_LAST_MEDIA_ID, KEY_SYNCED_IDS, KEY_NEEDS_REPAIR
+        )
+        val editor = prefs.edit()
+        for (key in keys) {
+            editor.remove(key)
+        }
+        editor.apply()
     }
 
     /** 首次开启自动同步时设置水位（秒）；已有水位时保持不变。 */
@@ -345,6 +389,7 @@ class SyncStore(context: Context) {
         const val KEY_NAME = "pc_name"
         const val KEY_P2P_KEY = "p2p_key"
         const val KEY_P2P_PORT = "p2p_port"
+        const val KEY_P2P_HOSTS = "p2p_hosts"
         const val KEY_RELAY_HOST = "relay_host"
         const val KEY_RELAY_PORT = "relay_port"
         const val KEY_RELAY_ROOM = "relay_room"

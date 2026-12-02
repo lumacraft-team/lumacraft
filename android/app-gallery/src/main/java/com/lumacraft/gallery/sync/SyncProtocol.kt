@@ -1,6 +1,8 @@
 package com.lumacraft.gallery.sync
 
 import org.json.JSONObject
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -237,11 +239,25 @@ object SyncProtocol {
         val rawPort = json.optInt("p2pPort", 0)
         val p2pPort = if (isValidPort(rawPort)) rawPort else P2P_PORT
         val relay = parseRelayInfo(json.optJSONObject("relay"))
+        val hosts = ArrayList<String>(4)
+        val hostArray = json.optJSONArray("p2pHosts")
+        if (hostArray != null) {
+            for (index in 0 until hostArray.length()) {
+                val host = hostArray.optString(index).trim()
+                if (host.isNotEmpty() && isValidIpHost(host) &&
+                    !host.lowercase(Locale.US).startsWith("fe80:") &&
+                    hosts.none { it.equals(host, ignoreCase = true) }
+                ) {
+                    hosts.add(host)
+                }
+            }
+        }
         return PairCredentials(
             token = token,
             serverName = serverName,
             p2pKey = p2pKey?.lowercase(Locale.US),
             p2pPort = p2pPort,
+            p2pHosts = hosts,
             relay = relay
         )
     }
@@ -700,6 +716,25 @@ object SyncProtocol {
                 part.toIntOrNull()?.let { it in 0..255 } == true
         }
     }
+
+    /** IPv6 字面量（不做 DNS 解析）；去掉可能的方括号与 zone id 后校验。 */
+    fun isValidIpv6(value: String): Boolean {
+        var host = value.trim()
+        if (host.startsWith("[") && host.endsWith("]")) {
+            host = host.substring(1, host.length - 1)
+        }
+        val zone = host.indexOf('%')
+        if (zone >= 0) host = host.substring(0, zone)
+        if (host.isEmpty() || host.indexOf(':') < 0) return false
+        return try {
+            InetAddress.getByName(host) is Inet6Address
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun isValidIpHost(value: String): Boolean =
+        isValidIpv4(value) || isValidIpv6(value)
 
     fun isValidPort(port: Int): Boolean = port in 1..65535
 

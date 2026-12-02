@@ -165,6 +165,10 @@ public sealed class P2PIntegrationTests
         string p2pKey = document.RootElement.GetProperty("p2pKey").GetString()!;
         Assert.Equal(P2PKeyDerivation.DeriveLegacyP2PKey(token), p2pKey);
         Assert.True(document.RootElement.GetProperty("p2pPort").GetInt32() > 0);
+        Assert.True(document.RootElement.TryGetProperty("p2pHosts", out JsonElement hosts));
+        Assert.Contains(
+            hosts.EnumerateArray(),
+            element => element.GetString() == IPAddress.Loopback.ToString());
         Assert.True(document.RootElement.TryGetProperty("relay", out JsonElement relay));
         Assert.Equal(string.Empty, relay.GetProperty("host").GetString());
     }

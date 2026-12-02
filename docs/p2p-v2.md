@@ -42,9 +42,13 @@ p2pKey = SHA256( tokenBytes || clientKeyBytes || serverKeyBytes || UTF8("LumaCra
   "serverName": "DESKTOP",
   "p2pKey": "<64 hex>",
   "p2pPort": 47823,
+  "p2pHosts": ["192.168.1.20", "2408:8207:1234:5678:abcd:ef01:2345:6789"],
   "relay": { "host": "", "port": 0, "room": "" }
 }
 ```
+
+- `p2pHosts` 是就近直连候选（局域网 IPv4 优先，其次全局 IPv6，不含 `fe80::`）；
+  手机按顺序尝试直连，全部失败才考虑中继。详见 [p2p-v3.md](p2p-v3.md)。
 
 - 电脑把 `p2pKey` 写入该设备的配对记录；手机把 `p2pKey` 写入本地安全存储（Android SharedPreferences / Harmony Preferences）。
 - 旧客户端未提供 `clientKey` 时，电脑直接返回

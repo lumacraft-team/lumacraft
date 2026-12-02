@@ -466,7 +466,8 @@ export class PhotoSyncManager {
       credentials.serverName,
       p2pKey,
       credentials.p2pPort,
-      credentials.relay
+      credentials.relay,
+      credentials.p2pHosts
     );
     await this.closePcSession();
     const saved = new SyncEndpoint(credentials.serverName, endpoint.ip, endpoint.port);
@@ -958,6 +959,12 @@ export class PhotoSyncManager {
     config.deviceName = this.deviceName();
     config.tempDir = `${this.context.cacheDir}/pc_results`;
     const relay = this.store.relayConfig();
+    const hosts = this.store.p2pHosts;
+    config.hosts = hosts;
+    config.port = this.store.p2pPort;
+    if (hosts.length > 0) {
+      config.host = hosts[0];
+    }
     if (relay !== null) {
       config.useRelay = true;
       config.relayHost = relay.host;
@@ -965,9 +972,7 @@ export class PhotoSyncManager {
       config.relayRoom = relay.room;
     } else {
       config.useRelay = false;
-      config.host = this.store.ip;
-      config.port = this.store.p2pPort;
-      if (!isValidIpv4(config.host) || !isValidPort(config.port)) {
+      if (hosts.length === 0 || !isValidPort(config.port)) {
         throw new SyncProtocolError('电脑 P2P 地址无效，请重新配对或重新发现电脑');
       }
     }

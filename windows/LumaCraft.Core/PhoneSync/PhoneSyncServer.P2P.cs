@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -194,9 +195,25 @@ public sealed partial class PhoneSyncServer
         {
             try
             {
-                var listener = new TcpListener(
-                    _options.P2PBindAddress ?? _options.BindAddress,
-                    _options.P2PPort);
+                IPAddress bindAddress = _options.P2PBindAddress ?? _options.BindAddress;
+                // 默认双栈：同一 P2P 端口同时接受 IPv4 与公网 IPv6，手机可按“LAN → IPv6”顺序直连。
+                bool dualStack = bindAddress.Equals(IPAddress.Any) ||
+                                 bindAddress.Equals(IPAddress.IPv6Any);
+                IPAddress listenAddress = dualStack ? IPAddress.IPv6Any : bindAddress;
+                var listener = new TcpListener(listenAddress, _options.P2PPort);
+                if (dualStack)
+                {
+                    try
+                    {
+                        listener.Server.DualMode = true;
+                    }
+                    catch (Exception ex) when (ex is SocketException or PlatformNotSupportedException)
+                    {
+                        // 部分系统禁用 IPv6：回退纯 IPv4。
+                        listener = new TcpListener(bindAddress, _options.P2PPort);
+                        dualStack = false;
+                    }
+                }
                 listener.Start();
                 _p2pListener = listener;
                 _boundP2PPort = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -316,6 +333,58 @@ public sealed partial class PhoneSyncServer
     private int GetP2PPortForResponseLocked()
     {
         return _boundP2PPort > 0 ? _boundP2PPort : _options.P2PPort;
+    }
+
+    /// <summary>
+    /// 配对响应里的直连候选地址（就近原则）：
+    /// 局域网 IPv4 优先，其次是本机公网/全局 IPv6（同链路或跨网络都可能直连）。
+    /// 不返回 fe80 链路本地地址（手机侧需要 scope id，跨平台不可靠）。
+    /// </summary>
+    private string[] GetP2PHostsForResponseLocked()
+    {
+        var hosts = new List<string>(4);
+        string ipv4 = _localAddress.ToString();
+        if (!string.IsNullOrWhiteSpace(ipv4))
+        {
+            hosts.Add(ipv4);
+        }
+
+        try
+        {
+            foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up ||
+                    nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                {
+                    continue;
+                }
+
+                foreach (UnicastIPAddressInformation address in nic.GetIPProperties().UnicastAddresses)
+                {
+                    IPAddress candidate = address.Address;
+                    if (candidate.AddressFamily != AddressFamily.InterNetworkV6 ||
+                        candidate.Equals(IPAddress.IPv6Loopback) ||
+                        candidate.IsIPv6LinkLocal ||
+                        candidate.IsIPv6SiteLocal ||
+                        candidate.IsIPv6Multicast)
+                    {
+                        continue;
+                    }
+
+                    string text = candidate.ToString();
+                    if (!hosts.Contains(text, StringComparer.OrdinalIgnoreCase))
+                    {
+                        hosts.Add(text);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is NetworkInformationException or PlatformNotSupportedException)
+        {
+            // 读取网卡信息失败时只保留 IPv4，配对/直连仍可用。
+        }
+
+        return hosts.ToArray();
     }
 
     /// <summary>配对响应里的 relay 对象；未启用/未配置时返回空值（手机端据此回退直连）。</summary>

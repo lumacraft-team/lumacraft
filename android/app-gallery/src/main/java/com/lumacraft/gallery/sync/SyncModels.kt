@@ -52,6 +52,8 @@ data class PairCredentials(
     val serverName: String,
     val p2pKey: String? = null,
     val p2pPort: Int = SyncProtocol.P2P_PORT,
+    /** 直连候选：局域网 IPv4 → 公网 IPv6（就近原则）。 */
+    val p2pHosts: List<String> = emptyList(),
     val relay: RelayInfo? = null
 )
 

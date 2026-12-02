@@ -171,6 +171,20 @@ class SyncProtocolTest {
     }
 
     @Test
+    fun pairResponse_parsesDirectHostCandidatesAndRejectsInvalid() {
+        val credentials = SyncProtocol.parsePairResponse(
+            """{"token":"$token64","serverName":"PC","p2pPort":47823,
+               "p2pHosts":["192.168.1.9","2408:8207:1234:5678:abcd:ef01:2345:6789","not-an-ip","fe80::1%wlan0"]}"""
+        )
+        assertEquals(listOf("192.168.1.9", "2408:8207:1234:5678:abcd:ef01:2345:6789"), credentials.p2pHosts)
+        assertTrue(SyncProtocol.isValidIpv6("2408:8207::1"))
+        assertTrue(SyncProtocol.isValidIpv6("[2408:8207::1]"))
+        assertFalse(SyncProtocol.isValidIpv6("192.168.1.9"))
+        assertFalse(SyncProtocol.isValidIpv6("::::"))
+        assertTrue(SyncProtocol.isValidIpHost("192.168.1.9"))
+    }
+
+    @Test
     fun pairResponse_parsesTokenAndServerName() {
         val credentials = SyncProtocol.parsePairResponse(
             """{"token":"$token64","serverName":"DESKTOP-XXX"}"""

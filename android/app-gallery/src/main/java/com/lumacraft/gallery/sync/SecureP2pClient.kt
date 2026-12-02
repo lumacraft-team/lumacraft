@@ -112,15 +112,49 @@ class SecureP2pClient(
     // 连接
     // ---------------------------------------------------------------------
 
-    /** 局域网直连电脑 P2P 端口。 */
+    /** 局域网/公网直连电脑 P2P 端口（支持 IPv4 与 IPv6 字面量）。 */
     suspend fun connectDirect(host: String, port: Int) = withContext(Dispatchers.IO) {
-        if (!SyncProtocol.isValidIpv4(host)) {
+        if (!SyncProtocol.isValidIpHost(host)) {
             throw SyncProtocolException("电脑 IP 无效：$host")
         }
         if (!SyncProtocol.isValidPort(port)) {
             throw SyncProtocolException("电脑端口无效：$port")
         }
-        openConnection(InetSocketAddress(host, port), relay = null)
+        openConnection(InetSocketAddress(normalizeHost(host), port), relay = null)
+    }
+
+    /**
+     * 按候选顺序尝试直连（局域网 IPv4 → 公网 IPv6）；每个候选使用独立超时，
+     * 全部失败才抛最后一次异常，由调用方决定是否回退中继。
+     */
+    suspend fun connectDirectCandidates(hosts: List<String>, port: Int) = withContext(Dispatchers.IO) {
+        val candidates = hosts.map { it.trim() }
+            .filter { it.isNotEmpty() && SyncProtocol.isValidIpHost(it) }
+            .distinctBy { it.lowercase() }
+        if (candidates.isEmpty()) {
+            throw SyncProtocolException("没有可用的电脑地址")
+        }
+        var last: Exception? = null
+        for (host in candidates) {
+            try {
+                connectDirect(host, port)
+                return@withContext
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw last ?: SyncProtocolException("无法连接电脑 P2P 服务")
+    }
+
+    private fun normalizeHost(host: String): String {
+        val trimmed = host.trim()
+        return if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+            trimmed.substring(1, trimmed.length - 1)
+        } else {
+            trimmed
+        }
     }
 
     /** 经中继连接同一房间的电脑（端到端仍是 LCP2 加密）。 */

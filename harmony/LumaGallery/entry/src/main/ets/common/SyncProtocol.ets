@@ -110,18 +110,21 @@ export class SyncPairCredentials {
   serverName: string;
   p2pKey: string;
   p2pPort: number;
+  /** 直连候选：局域网 IPv4 → 公网 IPv6（就近原则）。 */
+  p2pHosts: string[];
   relay: SyncRelayConfig | null;
   bleTicket: string;
 
   constructor(token: string, serverName: string, p2pKey: string = '',
     p2pPort: number = SYNC_P2P_PORT, relay: SyncRelayConfig | null = null,
-    bleTicket: string = '') {
+    bleTicket: string = '', p2pHosts: string[] = []) {
     this.token = token;
     this.serverName = serverName;
     this.p2pKey = p2pKey;
     this.p2pPort = p2pPort;
     this.relay = relay;
     this.bleTicket = bleTicket;
+    this.p2pHosts = p2pHosts;
   }
 }
 
@@ -295,6 +298,7 @@ interface PairJson {
   serverName?: string;
   p2pKey?: string;
   p2pPort?: number;
+  p2pHosts?: string[];
   relay?: RelayJson;
 }
 
@@ -490,7 +494,19 @@ export function parsePairResponse(raw: string): SyncPairCredentials {
     ? Math.floor(json.p2pPort) : 0;
   const p2pPort = isValidPort(rawPort) ? rawPort : SYNC_P2P_PORT;
   const relay = parseRelayConfig(json.relay);
-  return new SyncPairCredentials(token, serverName, rawKey, p2pPort, relay);
+  const hosts: string[] = [];
+  const rawHosts = json.p2pHosts;
+  if (rawHosts !== undefined && Array.isArray(rawHosts)) {
+    for (let i = 0; i < rawHosts.length; i++) {
+      const host = typeof rawHosts[i] === 'string' ? (rawHosts[i] as string).trim() : '';
+      if (host.length > 0 && isValidIpHost(host) &&
+        !host.toLowerCase().startsWith('fe80:') &&
+        !hosts.some((value: string): boolean => value.toLowerCase() === host.toLowerCase())) {
+        hosts.push(host);
+      }
+    }
+  }
+  return new SyncPairCredentials(token, serverName, rawKey, p2pPort, relay, '', hosts);
 }
 
 /** 解析配对响应里的 relay 对象；缺失或字段无效时返回 null。 */
@@ -711,6 +727,36 @@ export function isValidIpv4(value: string): boolean {
     }
   }
   return true;
+}
+
+/** IPv6 字面量（不做 DNS 解析）；支持去方括号与 zone id。 */
+export function isValidIpv6(value: string): boolean {
+  let host = value.trim();
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.substring(1, host.length - 1);
+  }
+  const zone = host.indexOf('%');
+  if (zone >= 0) {
+    host = host.substring(0, zone);
+  }
+  if (host.length === 0 || host.indexOf(':') < 0) {
+    return false;
+  }
+  const pattern = new RegExp(
+    '^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|' +
+    '([0-9a-fA-F]{1,4}:){1,7}:|' +
+    '([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|' +
+    '([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|' +
+    '([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|' +
+    '([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|' +
+    '([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|' +
+    '[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|' +
+    ':((:[0-9a-fA-F]{1,4}){1,7}|:))$');
+  return pattern.test(host);
+}
+
+export function isValidIpHost(value: string): boolean {
+  return isValidIpv4(value) || isValidIpv6(value);
 }
 
 export function isValidPort(port: number): boolean {

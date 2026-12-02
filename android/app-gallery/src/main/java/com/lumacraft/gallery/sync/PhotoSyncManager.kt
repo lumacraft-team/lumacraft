@@ -87,6 +87,9 @@ class PhotoSyncManager(
 
     fun p2pPort(): Int = store.p2pPort
 
+    /** 就近直连候选：局域网 IPv4 → 电脑上报的 IPv6。 */
+    fun p2pHosts(): List<String> = store.p2pHosts
+
     fun relayInfo(): RelayInfo? = store.relay
 
     fun saveRelaySettings(host: String?, port: Int, room: String?) {
@@ -232,6 +235,7 @@ class PhotoSyncManager(
             computerName = credentials.serverName,
             p2pKey = credentials.p2pKey,
             p2pPort = credentials.p2pPort,
+            p2pHosts = credentials.p2pHosts,
             relay = credentials.relay
         )
             val saved = SyncEndpoint(credentials.serverName, endpoint.ip, endpoint.port)

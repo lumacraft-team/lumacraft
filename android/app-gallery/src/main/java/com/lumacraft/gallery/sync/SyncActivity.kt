@@ -865,32 +865,44 @@ class SyncActivity : AppCompatActivity() {
         val client = SecureP2pClient(this, key, manager.deviceName())
         try {
             val relay = manager.relayInfo()
+            val hosts = manager.p2pHosts()
+            if (hosts.isEmpty() && relay == null) {
+                throw P2pConnectionException(getString(R.string.sync_p2p_need_pair))
+            }
+
+            // 就近原则：先按局域网 IPv4 → 公网 IPv6 直连，失败才回退中继。
+            var directError: Exception? = null
+            if (hosts.isNotEmpty()) {
+                try {
+                    client.connectDirectCandidates(hosts, manager.p2pPort())
+                    p2pClient = client
+                    return client
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (e: Exception) {
+                    directError = e
+                }
+            }
+
             if (relay != null) {
                 client.connectRelay(relay)
             } else {
-                val savedIp = store.ip
-                if (savedIp.isNullOrBlank()) {
-                    throw P2pConnectionException(getString(R.string.sync_p2p_need_pair))
+                // 没有中继：DHCP 变化时重新发现同一台电脑，更新地址后重试一次。
+                val discovered = try {
+                    manager.discoverComputers()
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (other: Exception) {
+                    emptyList()
                 }
-                try {
-                    client.connectDirect(savedIp, manager.p2pPort())
-                } catch (e: P2pConnectionException) {
-                    // DHCP 变化：重新发现同一台电脑并更新地址后重试一次。
-                    val discovered = try {
-                        manager.discoverComputers()
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (other: Exception) {
-                        emptyList()
-                    }
-                    val savedName = store.computerName
-                    val candidate = discovered.firstOrNull {
-                        !savedName.isNullOrBlank() && it.name.equals(savedName, ignoreCase = true)
-                    } ?: discovered.firstOrNull()
-                        ?: throw e
-                    store.updateEndpoint(candidate.ip, candidate.port, candidate.name)
-                    client.connectDirect(candidate.ip, manager.p2pPort())
-                }
+                val savedName = store.computerName
+                val candidate = discovered.firstOrNull {
+                    !savedName.isNullOrBlank() && it.name.equals(savedName, ignoreCase = true)
+                } ?: discovered.firstOrNull()
+                    ?: throw (directError ?: P2pConnectionException(
+                        getString(R.string.sync_p2p_need_pair)))
+                store.updateEndpoint(candidate.ip, candidate.port, candidate.name)
+                client.connectDirect(candidate.ip, manager.p2pPort())
             }
         } catch (e: CancellationException) {
             client.close()
