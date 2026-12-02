@@ -125,6 +125,6 @@ public sealed class P2PUdpTests
         Assert.Equal(20, P2PUdpProtocol.HeaderBytes);
         Assert.Equal(1180, P2PUdpProtocol.MaxPayload);
         Assert.Equal(0x4C435532u, P2PUdpProtocol.Magic);
-        Assert.Equal(3, StunClient.DefaultServers.Length);
+        Assert.Equal(6, StunClient.DefaultServers.Length);
     }
 }

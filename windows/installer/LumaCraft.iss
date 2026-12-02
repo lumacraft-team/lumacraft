@@ -3,7 +3,7 @@
 ; 再运行 windows/scripts/build-installer.ps1 或 ISCC.exe 本文件。
 
 #define MyAppName "LumaCraft Studio"
-#define MyAppVersion "1.1.4"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "LumaCraft Team"
 #define MyAppExeName "LumaCraft.Studio.exe"
 
@@ -39,6 +39,8 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Source: "..\dist\LumaCraft-Studio\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; 不包含 models/*.onnx 权重；首次使用时由 LumaCraft 模型管理器按需下载并校验。
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+; 可选 CUDA 运行库安装脚本（不包含 NVIDIA DLL，按需联网下载）。
+Source: "..\scripts\install-cuda-runtime.ps1"; DestDir: "{app}\tools"; Flags: ignoreversion
 
 [Icons]
 ; 同时注册到开始菜单根与程序组，确保“所有应用/搜索”都能看到并显示品牌图标。

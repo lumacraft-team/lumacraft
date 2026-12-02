@@ -28,7 +28,7 @@ class UdpP2pConnector(
 ) {
 
     companion object {
-        val MQTT_HOSTS = listOf("broker-cn.emqx.io", "test.mosquitto.org")
+        val MQTT_HOSTS = listOf("broker-cn.emqx.io", "broker.emqx.io", "broker.hivemq.com", "test.mosquitto.org")
         const val MQTT_PORT = 1883
         const val CANDIDATE_WAIT_MS = 8_000
         const val PUNCH_TIMEOUT_MS = 12_000
@@ -144,7 +144,7 @@ class UdpP2pConnector(
                 for (address in network.inetAddresses) {
                     if (address !is Inet4Address || address.isLoopbackAddress) continue
                     val host = address.hostAddress ?: continue
-                    if (host.startsWith("169.254.")) continue
+                    if (!isUsableLanHost(host)) continue
                     result["$host:$socketPort"] =
                         Candidate(InetSocketAddress(address, socketPort), "lan")
                 }
@@ -167,6 +167,18 @@ class UdpP2pConnector(
                 Candidate(InetSocketAddress(address, pcPort), "lan")
         }
         return result.values.toList()
+    }
+
+    /** 排除回环/链路本地/组播以及 Clash/Meta TUN 的 198.18.0.0/15 fake-IP。 */
+    private fun isUsableLanHost(host: String): Boolean {
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        val first = parts[0].toIntOrNull() ?: return false
+        val second = parts[1].toIntOrNull() ?: return false
+        if (first == 0 || first >= 224) return false
+        if (first == 169 && second == 254) return false
+        if (first == 198 && (second == 18 || second == 19)) return false
+        return true
     }
 
     private fun publishCandidates(force: Boolean = false) {

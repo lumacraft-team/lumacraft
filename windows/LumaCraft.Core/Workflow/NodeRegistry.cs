@@ -114,6 +114,8 @@ public sealed class NodeRegistry
         registry.Register("denoise", static () => new DenoiseNode());
         registry.Register("deblur", static () => new DeblurNode());
         registry.Register("faceRestore", static () => new FaceRestoreNode());
+        registry.Register("ocrDocument", static () => new OcrDocumentNode());
+        registry.Register("watermarkRemoval", static () => new WatermarkRemovalNode());
         registry.Register("segmentSubject", static () => new SegmentSubjectNode());
         registry.Register("localAdjust", static () => new LocalAdjustNode());
         registry.Register("colorWheels", static () => new ColorWheelsNode());
@@ -128,6 +130,8 @@ public sealed class NodeRegistry
         NodeSchemaRegistry.RegisterOrReplace("denoise", DenoiseNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("deblur", DeblurNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("faceRestore", FaceRestoreNode.Schema);
+        NodeSchemaRegistry.RegisterOrReplace("ocrDocument", OcrDocumentNode.Schema);
+        NodeSchemaRegistry.RegisterOrReplace("watermarkRemoval", WatermarkRemovalNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("segmentSubject", SegmentSubjectNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("localAdjust", LocalAdjustNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("colorWheels", ColorWheelsNode.Schema);

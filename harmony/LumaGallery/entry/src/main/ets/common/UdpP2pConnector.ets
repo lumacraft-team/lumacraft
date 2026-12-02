@@ -37,6 +37,26 @@ import {
   STUN_SERVERS
 } from './StunClient';
 
+function isUsableLanIpv4(ip: string): boolean {
+  if (!isValidIpv4(ip) || ip.startsWith('127.') || ip.startsWith('169.254.')) {
+    return false;
+  }
+  const parts: string[] = ip.split('.');
+  const first: number = Number(parts[0]);
+  const second: number = Number(parts[1]);
+  if (!Number.isFinite(first) || !Number.isFinite(second)) {
+    return false;
+  }
+  if (first === 0 || first >= 224) {
+    return false;
+  }
+  // 198.18.0.0/15 常被 Clash/Meta TUN 用作 fake-IP，对方不可达。
+  if (first === 198 && (second === 18 || second === 19)) {
+    return false;
+  }
+  return true;
+}
+
 const TAG: string = 'UdpP2pConnector';
 const MQTT_HOST: string = 'broker-cn.emqx.io';
 const MQTT_PORT: number = 1883;
@@ -203,8 +223,7 @@ export class UdpP2pConnector {
           const props = await connection.getConnectionProperties(nets[i]);
           for (let j = 0; j < props.linkAddresses.length; j++) {
             const ip = props.linkAddresses[j].address.address;
-            if (!isValidIpv4(ip) || ip.startsWith('127.') || ip.startsWith('169.254.') ||
-              seen.has(ip)) {
+            if (!isUsableLanIpv4(ip) || seen.has(ip)) {
               continue;
             }
             seen.add(ip);
@@ -228,7 +247,7 @@ export class UdpP2pConnector {
     const mqtt = new Mqtt311Client();
     this.mqtt = mqtt;
     const clientId = `lumacraft-phone-${await randomBytesHex(4)}`;
-    const hosts: string[] = [MQTT_HOST, MQTT_ALTERNATE_HOST];
+    const hosts: string[] = [MQTT_HOST, 'broker.emqx.io', 'broker.hivemq.com', MQTT_ALTERNATE_HOST];
     let lastError: Error | null = null;
     for (let i = 0; i < hosts.length; i++) {
       try {

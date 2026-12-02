@@ -563,7 +563,7 @@ public sealed class P2PUdpTransport : IAsyncDisposable
             return;
         }
 
-        string[] brokers = ["broker-cn.emqx.io", "test.mosquitto.org"];
+        string[] brokers = ["broker-cn.emqx.io", "broker.emqx.io", "broker.hivemq.com", "test.mosquitto.org"];
         string clientId = $"lumacraft-pc-{Convert.ToHexString(
             RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}";
         Exception? lastError = null;

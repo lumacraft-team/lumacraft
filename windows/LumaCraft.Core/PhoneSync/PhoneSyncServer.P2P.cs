@@ -363,8 +363,7 @@ public sealed partial class PhoneSyncServer
         {
             foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (nic.OperationalStatus != OperationalStatus.Up ||
-                    nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                if (!LanAddress.IsCandidateInterface(nic))
                 {
                     continue;
                 }

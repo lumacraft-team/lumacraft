@@ -25,10 +25,15 @@ public static class CudaRuntimeProbe
     /// <summary>返回不可用原因；为空表示关键运行库可加载。</summary>
     public static string? DetectIssue()
     {
+        // 先注册用户运行库/便携目录/CUDA_PATH，再探测；否则放在
+        // %LOCALAPPDATA%\LumaCraft\runtime\cuda\bin 的 cuDNN 不会被 LoadLibrary 找到。
+        CudaRuntimeLocator.PrepareProcessSearchPath();
+
         if (!CanLoadAny(CudnnCandidates))
         {
             return "未找到 cuDNN 9（cudnn64_9.dll），CUDA 推理不可用；已回退 CPU。" +
-                   "安装与 ONNX Runtime 匹配的 CUDA 13 + cuDNN 9 后可使用 GPU。";
+                   "可运行 windows/scripts/install-cuda-runtime.ps1 下载匹配的 cuDNN 9，" +
+                   "或把 cuDNN 的 bin 目录加入 LUMACRAFT_CUDA_DIR / PATH。";
         }
 
         if (!CanLoadAny(CublasCandidates))

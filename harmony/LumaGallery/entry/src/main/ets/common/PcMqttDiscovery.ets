@@ -14,7 +14,7 @@ import { Logger } from './Logger';
 
 const TAG: string = 'PcMqttDiscovery';
 const MQTT_PORT: number = 1883;
-const BROKERS: string[] = ['broker-cn.emqx.io', 'test.mosquitto.org'];
+const BROKERS: string[] = ['broker-cn.emqx.io', 'broker.emqx.io', 'broker.hivemq.com', 'test.mosquitto.org'];
 
 /** 电脑信令返回的当前 HTTP/P2P 地址。 */
 export class DiscoveredPc {

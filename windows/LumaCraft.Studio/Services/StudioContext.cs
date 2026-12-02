@@ -67,6 +67,9 @@ public sealed class StudioContext : IDisposable
     /// <summary>LUT 搜索目录（用户导入目录优先）。</summary>
     public IReadOnlyList<string> LutDirectories { get; }
 
+    /// <summary>Windows 系统 OCR；不可用时节点会给出语言包安装提示。</summary>
+    public LumaCraft.Core.Ocr.IOcrService Ocr { get; } = new WindowsOcrService();
+
     /// <summary>加载模型目录与管理器；失败时保留 Catalog=null 并记录原因，UI 负责降级提示。</summary>
     public void LoadModels()
     {
@@ -101,6 +104,7 @@ public sealed class StudioContext : IDisposable
             OutputDirectory = string.IsNullOrWhiteSpace(outputDirectory) ? null : outputDirectory,
             ModelPathResolver = ResolveModelPath,
             LutDirectories = LutDirectories,
+            Ocr = Ocr,
             InferenceOptions = new OnnxRunnerOptions
             {
                 PreferCuda = Settings.PreferCuda,

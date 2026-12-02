@@ -228,7 +228,7 @@ export struct MeTab {
   private showAbout(): void {
     AlertDialog.show({
       title: '关于 LumaCraft 相册',
-      message: '版本 1.1.4 · 本地相册 · 端侧处理\n' +
+      message: '版本 1.2.0 · 本地相册 · 端侧处理\n' +
         '滤镜为代码生成的原创意向风格；自动调色为端侧启发式建议，不是大模型。\n' +
         '开源许可与隐私说明见项目文档。',
       autoCancel: true,
@@ -585,7 +585,7 @@ export struct MeTab {
           this.SettingRow('导出目录', '系统媒体库（Pictures/LumaCraft）', 1)
           this.SettingRow('隐私说明', '端侧处理、不上传原图、无账号', 2)
           this.SettingRow('语言', '跟随系统（应用内不提供语言切换）', 3)
-          this.SettingRow('关于 LumaCraft', '版本 1.1.4 · 开源许可与隐私', 4)
+          this.SettingRow('关于 LumaCraft', '版本 1.2.0 · 开源许可与隐私', 4)
         }
         .width('100%')
         .padding(12)

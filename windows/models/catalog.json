@@ -90,6 +90,16 @@
       "sizeBytes": 22677513,
       "license": "MIT",
       "description": "RIFE 4.25 Lite 帧插值 ONNX 模型，用于视频 2x/4x 补帧；输入 img0/img1 [1,3,H,W]（RGB 0-1，H/W 为 64 倍数，不足填充后裁回）与 timestep [1,1,1,1]，输出 frame。来源 t9749/rife-4.25-lite-onnx（Hugging Face），上游 RIFE 为 MIT 许可证。大小 22,677,513 字节（约 21.6 MB），SHA-256 已记录（702802d0…d06577）。可选下载，不随仓库分发权重；40 系及以上默认启用，低档位需手动尝试并接受性能风险。"
+    },
+    {
+      "id": "lama-inpaint-fp16",
+      "displayName": "LaMa 图像修复 / 去水印（FP16）",
+      "fileName": "lama-inpaint-fp16/lama_fp16.onnx",
+      "url": "https://hf-mirror.com/g-ronimo/lama/resolve/main/lama_fp16.onnx",
+      "sha256": "11ba60a0e23344f7d42d2aba31cf9a599e9d1b3bb265b41b68595e2a2d72df16",
+      "sizeBytes": 110513159,
+      "license": "Apache-2.0",
+      "description": "LaMa（Large Mask inpainting，Samsung Research，Apache-2.0）ONNX 导出，用于去水印/物体擦除。输入 [1,4,H,W]：RGB 0..1（掩膜区域置 0）+ 二值掩膜；输出 [1,3,H,W] RGB。H/W 需为 32 的倍数；watermarkRemoval 节点会缩放/补边并只按掩膜合成。来源 g-ronimo/lama（Hugging Face，hf-mirror 镜像），大小 110,513,159 字节，SHA-256 已记录。可选下载，不随仓库分发权重；训练数据 Places365 的商用授权需自行评估。"
     }
   ]
 }

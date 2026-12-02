@@ -31,7 +31,7 @@ public sealed class ModelCatalogTests
         ModelCatalog catalog = ModelCatalog.Load(TestData.CatalogPath);
 
         Assert.Equal(1, catalog.Version);
-        Assert.Equal(9, catalog.Models.Count);
+        Assert.Equal(10, catalog.Models.Count);
 
         ModelDescriptor heart = catalog.Get("heart-4x-otf-gan-fp32");
         Assert.Equal("heart-4x-otf-gan/heart_4x_otf_gan_fp32_op17.onnx", heart.FileName);
@@ -118,12 +118,24 @@ public sealed class ModelCatalogTests
             rife.NormalizedSha256);
         Assert.Equal("rife-v425-lite/rife_v425lite.onnx", rife.FileName);
 
+        ModelDescriptor lama = catalog.Get("lama-inpaint-fp16");
+        Assert.Equal("Apache-2.0", lama.License);
+        Assert.Equal(110513159, lama.SizeBytes);
+        Assert.Equal(
+            "11ba60a0e23344f7d42d2aba31cf9a599e9d1b3bb265b41b68595e2a2d72df16",
+            lama.NormalizedSha256);
+        Assert.Equal("lama-inpaint-fp16/lama_fp16.onnx", lama.FileName);
+
         Assert.All(catalog.Models, static m =>
         {
             Assert.EndsWith(".onnx", m.FileName, StringComparison.OrdinalIgnoreCase);
             Assert.True(m.SizeBytes > 0);
             Assert.True(m.HasSha256);
-            Assert.StartsWith("https://huggingface.co/", m.Url);
+            // 主站被部分网络拦截时允许使用 hf-mirror 镜像；两者都是 Hugging Face 内容。
+            Assert.True(
+                m.Url.StartsWith("https://huggingface.co/", StringComparison.Ordinal) ||
+                m.Url.StartsWith("https://hf-mirror.com/", StringComparison.Ordinal),
+                $"模型 {m.Id} 的下载地址不是 Hugging Face/镜像：{m.Url}");
         });
 
         // 已移除来源/许可证不清晰的模型，禁止重新引入这些镜像。

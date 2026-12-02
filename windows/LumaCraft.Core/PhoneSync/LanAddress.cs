@@ -18,8 +18,7 @@ public static class LanAddress
 
             foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (nic.OperationalStatus != OperationalStatus.Up ||
-                    nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                if (!IsCandidateInterface(nic))
                 {
                     continue;
                 }
@@ -68,6 +67,35 @@ public static class LanAddress
         {
             return IPAddress.Loopback;
         }
+    }
+
+    /// <summary>
+    /// 是否适合作为局域网/P2P 候选网卡：排除回环、隧道（Clash/Meta TUN、WireGuard 等）
+    /// 以及常见虚拟机/容器虚拟网卡。VPN 软件可继续运行，只是不把其虚拟地址广播给手机。
+    /// </summary>
+    public static bool IsCandidateInterface(NetworkInterface nic)
+    {
+        if (nic.OperationalStatus != OperationalStatus.Up ||
+            nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+        {
+            return false;
+        }
+
+        string text = (nic.Name + " " + nic.Description).ToLowerInvariant();
+        string[] virtualMarkers =
+        [
+            "tap", "tun", "vpn", "clash", "meta tunnel", "tailscale", "zerotier",
+            "wireguard", "vmware", "virtualbox", "hyper-v", "docker", "wsl"
+        ];
+        foreach (string marker in virtualMarkers)
+        {
+            if (text.Contains(marker, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

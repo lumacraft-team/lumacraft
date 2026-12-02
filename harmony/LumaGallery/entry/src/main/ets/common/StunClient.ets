@@ -12,7 +12,10 @@ import { randomBytesHex } from './P2pCrypto';
 export const STUN_SERVERS: string[] = [
   'stun.miwifi.com:3478',
   'stun.qq.com:3478',
-  'stun.chat.bilibili.com:3478'
+  'stun.chat.bilibili.com:3478',
+  'stun.l.google.com:19302',
+  'stun.cloudflare.com:3478',
+  'stun.nextcloud.com:443'
 ];
 
 const STUN_MAGIC_COOKIE: number = 0x2112A442;

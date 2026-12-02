@@ -31,7 +31,7 @@ object PcMqttDiscovery {
     private const val TAG = "PcMqttDiscovery"
     private const val MQTT_PORT = 1883
     private const val TIMEOUT_MS = 7000L
-    private val brokers = listOf("broker-cn.emqx.io", "test.mosquitto.org")
+    private val brokers = listOf("broker-cn.emqx.io", "broker.emqx.io", "broker.hivemq.com", "test.mosquitto.org")
     private val random = SecureRandom()
 
     fun discover(deviceId: String, p2pKeyHex: String, timeoutMs: Long = TIMEOUT_MS): DiscoveredPc? {

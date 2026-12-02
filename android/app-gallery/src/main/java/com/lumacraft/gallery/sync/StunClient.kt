@@ -20,7 +20,10 @@ object StunClient {
     val DEFAULT_SERVERS: List<Pair<String, Int>> = listOf(
         "stun.miwifi.com" to 3478,
         "stun.qq.com" to 3478,
-        "stun.chat.bilibili.com" to 3478
+        "stun.chat.bilibili.com" to 3478,
+        "stun.l.google.com" to 19302,
+        "stun.cloudflare.com" to 3478,
+        "stun.nextcloud.com" to 443
     )
 
     private const val MAGIC_COOKIE = 0x2112A442L

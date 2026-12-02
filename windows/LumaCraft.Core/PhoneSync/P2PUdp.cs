@@ -855,6 +855,9 @@ public static class StunClient
         ("stun.miwifi.com", 3478),
         ("stun.qq.com", 3478),
         ("stun.chat.bilibili.com", 3478),
+        ("stun.l.google.com", 19302),
+        ("stun.cloudflare.com", 3478),
+        ("stun.nextcloud.com", 443),
     ];
 
     private const uint MagicCookie = 0x2112A442;

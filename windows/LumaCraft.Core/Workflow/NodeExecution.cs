@@ -236,6 +236,9 @@ public sealed class WorkflowServices
     /// dlssNr 节点在缺失时回退原图并记录安装指引，不随仓库分发该二进制。
     /// </summary>
     public string? DlssNrExecutablePath { get; init; }
+
+    /// <summary>OCR 服务；为空时 ocrDocument 节点会给出明确错误（例如非 Windows 宿主）。</summary>
+    public LumaCraft.Core.Ocr.IOcrService? Ocr { get; init; }
 }
 
 /// <summary>工作流共享状态键。节点之间通过该字典传递源路径与保存结果。</summary>

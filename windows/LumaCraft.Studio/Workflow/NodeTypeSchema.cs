@@ -464,6 +464,12 @@ public static class NodeTypeSchema
             descriptors, "faceRestore", "人脸修复", "", "#E879F9", "AI 增强",
             "调用 RestoreFormer++ 512 模型恢复五官细节；当前不做人脸检测/裁切，按整图 512 分块处理。");
         AddCoreNode(
+            descriptors, "watermarkRemoval", "AI 去水印", "", "#F43F5E", "AI 增强",
+            "LaMa 图像修复：按右下角/底部/自定义矩形/OCR 文字框生成掩膜并擦除水印；需下载 LaMa 模型。");
+        AddCoreNode(
+            descriptors, "ocrDocument", "OCR 文字提取", "", "#0EA5E9", "AI 增强",
+            "识别图片文字并写出独立的 txt / md / docx 文档；文档与图片输出互不依赖。");
+        AddCoreNode(
             descriptors, "segmentSubject", "主体分割", "", "#2DD4BF", "AI 增强",
             "BiRefNet-lite 主体分割（1024 输入、logits→sigmoid），输出抠图或掩膜。");
         AddCoreNode(

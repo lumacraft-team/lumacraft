@@ -50,6 +50,9 @@
 | 蓝牙 / 局域网互传 | 已实现（三端 P2P v2） | Android/Windows 已实测配对、免配对重连、手动/自动上传；新增 AES-256-GCM 分片 P2P、BLE 免码配对、远程中继与电脑处理回传；Harmony 已移植并通过构建。BLE/中继需硬件/真实公网节点验证；无服务器 NAT 穿透不在范围内 |
 | P2P 跨网络直连 | 已实现（v1.1.3 第二阶段） | 顺序：LAN/IPv6 TCP → 公共 STUN + 公共 MQTT 信令 + UDP 打洞 + LCU2 可靠流 → 中继。对称 NAT/CGNAT 打洞可能失败并回退中继；真实双网络验收仍待执行，见 `docs/p2p-v3-phase2.md` |
 | P2P 跨网段发现 | 已实现（v1.1.4） | 排除 `198.18.0.0/15` fake-IP，信令返回全部真实 IPv4/HTTP/P2P 端口；广播不可达时用加密 MQTT `discover`/`endpoints` 自动发现；需电脑 Studio 在线且设备已配对 |
+| CUDA 推理 | 已实现（v1.2.0） | 自动查找 `LUMACRAFT_CUDA_DIR`、用户运行库、便携 `cuda`、`CUDA_PATH`、系统 cuDNN 9；内嵌 ORT 1.32 按 CUDA 13 + cuDNN 9 构建，其他环境回退 CPU。`windows/scripts/install-cuda-runtime.ps1` 可安装匹配 cuDNN |
+| AI 去水印 | 已实现（v1.2.0） | LaMa ONNX，掩膜模式 corner/bottom/rect/ocr/auto；模型可选下载（Apache-2.0，训练数据商用授权需自行评估）；自动掩膜是启发式，复杂全屏水印需手动矩形 |
+| OCR 文字提取 | 已实现（v1.2.0，Windows） | Windows.Media.Ocr，输出独立 txt/md/docx；依赖系统 OCR 语言包，复杂版式/竖排/手写准确率取决于系统引擎；移动端未接入 |
 | 端侧人脸/场景识别 | 已实现（实验性） | Android 系统 FaceDetector + dHash/embedding，严格过滤截图/卡通/贴纸；人物小类、命名、手动改派/移出、外部照片、快速扫描/深度扫描/深度续扫、同脸自动合并；Harmony 已对齐阈值与合并逻辑；非身份识别 |
 | 手机相机 AI 自动滤镜 | 已实现（v1.1.2 升级） | Android/Harmony 均在拍摄后按全部可用相机参数/EXIF 执行降噪、高光保护、白平衡、锐化、清晰度、输出曲线与场景 LUT，另存 `_AI` 增强副本；Android 预览端负责实时场景采样。场景分类是端侧统计规则，非大模型；Harmony 无公开内参/畸变系数，镜头畸变阶段跳过 |
 | 手机电脑处理 | 已实现 | 手机选工作流/单张/批量，P2P 上传原图，电脑执行工作流并回传，手机保存到相册；Harmony 保存到系统默认相册（无法指定 Pictures/LumaCraft 子目录） |
