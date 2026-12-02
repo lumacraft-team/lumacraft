@@ -34,8 +34,13 @@
                           VerticalContentAlignment="Center"
                           HorizontalContentAlignment="Stretch"
                           Focusable="False">
-                <Grid MinWidth="700">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Grid MinWidth="1040">
+                    <!-- 左右分列，窄窗口/局部停靠时由横向滚动兜底，撤销重做不再压住标题或小面板。 -->
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="调色" Style="{StaticResource PageTitle}" />
                         <TextBlock Text="{Binding SelectedImage.FileName, FallbackValue=未选择图片, TargetNullValue=未选择图片}"
                                    Style="{StaticResource PageSubtitle}"
@@ -44,7 +49,7 @@
                                    TextTrimming="CharacterEllipsis" />
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button Style="{StaticResource GhostButton}"
                                 Content="撤销"
                                 Command="{Binding Grade.UndoCommand}"
