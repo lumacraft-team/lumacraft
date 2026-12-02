@@ -2767,7 +2767,8 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         switchLevel.isEnabled = overlay.isLevelAvailable && !simpleMode
         switchStabilization.isEnabled = advancedEnabled &&
             report?.stabilizationSupported == true && mode == CaptureMode.VIDEO
-        switchGyro.isEnabled = advancedEnabled && gyroSupported && mode == CaptureMode.VIDEO
+        // 陀螺仪 CSV 现在同时支持拍照与录像；硬件防抖仍仅录像（照片由 OIS 自动处理）。
+        switchGyro.isEnabled = advancedEnabled && gyroSupported
         switchSaveLutCopy.isEnabled = advancedEnabled && selectedPreset?.isIdentity == false
         switchAutoOptimize.isEnabled = advancedEnabled
         setSwitchSilently(switchAutoOptimize, autoOptimizeEnabled)

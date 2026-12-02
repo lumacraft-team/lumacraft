@@ -1421,6 +1421,12 @@ class CameraEngine(
         } catch (e: Exception) {
             null
         }
+        // 拍照也记录陀螺仪 CSV（与录像共用 GyroRecorder；仅快门到落盘窗口）。
+        val photoGyroFile = if (gyroRecordingEnabled && gyroRecorder.isSupported) {
+            if (gyroRecorder.start(photoBaseName)) gyroRecorder.currentFile else null
+        } else {
+            null
+        }
         try {
             capture.takePicture(
                 options,
@@ -1428,8 +1434,14 @@ class CameraEngine(
                 object : ImageCapture.OnImageSavedCallback {
                     override fun onImageSaved(results: ImageCapture.OutputFileResults) {
                         captureInFlight.set(false)
+                        val gyroFile = if (photoGyroFile != null) {
+                            runCatching { gyroRecorder.stop() }.getOrNull()
+                        } else {
+                            null
+                        }
                         val uri = results.savedUri
                         if (uri == null) {
+                            gyroFile?.delete()
                             mainHandler.post {
                                 callback.onPhotoFailed(getString(R.string.photo_error_unknown))
                             }
@@ -1439,12 +1451,15 @@ class CameraEngine(
                         postProcessPhoto(
                             uri, snapshot, photoBaseName,
                             wantLutCopy, copyLut, copyStrength, copyFlatten, copyFlattenLut,
-                            wantAutoOptimize, rollSnapshot
+                            wantAutoOptimize, rollSnapshot, gyroFile
                         )
                     }
 
                     override fun onError(exception: ImageCaptureException) {
                         captureInFlight.set(false)
+                        if (photoGyroFile != null) {
+                            runCatching { gyroRecorder.stop() }.getOrNull()?.delete()
+                        }
                         val message = imageCaptureErrorMessage(exception)
                         mainHandler.post {
                             callback.onPhotoFailed(
@@ -1456,6 +1471,9 @@ class CameraEngine(
             )
         } catch (e: Exception) {
             captureInFlight.set(false)
+            if (photoGyroFile != null) {
+                runCatching { gyroRecorder.stop() }.getOrNull()?.delete()
+            }
             callback.onPhotoFailed(
                 getString(R.string.photo_capture_failed, e.message ?: getString(R.string.photo_error_unknown))
             )
@@ -1507,7 +1525,8 @@ class CameraEngine(
         copyFlatten: Float,
         copyFlattenLut: Lut3D?,
         wantAutoOptimize: Boolean,
-        rollDegrees: Float?
+        rollDegrees: Float?,
+        gyroFile: File?
     ) {
         workScope.launch(Dispatchers.IO) {
             val exif = try {
@@ -1548,7 +1567,8 @@ class CameraEngine(
                     gps = gps,
                     flash = actualFlash ?: snapshot.flash,
                     focusDistanceMeters = snapshot.focusDistanceMeters
-                        ?: snapshot.focusDistance
+                        ?: snapshot.focusDistance,
+                    gyroCsv = gyroFile?.name
                 )
             } catch (e: CancellationException) {
                 throw e
