@@ -198,6 +198,106 @@ LCP2-RELAY <room> <role>\n
 
 电脑在“远程中继”模式下主动连接中继并扮演 LCP2 服务端；手机连接同一中继并扮演客户端。房间号由电脑生成并显示，手机输入。
 
+### 4.1 第三方公共中继评估（OpenP2P / TURN / bore）
+
+结论：**OpenP2P 公共节点不能作为 LumaCraft.Relay 的“完全依赖”后端**；推荐“局域网直连 → 自建 LumaCraft.Relay → 免注册公共 TCP 隧道（仅演示兜底）”的组合。
+
+| 方案 | 能否直接承载 LCP2 TCP | 账号/客户端要求 | 现实限制 | 结论 |
+| --- | --- | --- | --- | --- |
+| **OpenP2P 公共共享节点** | 不能直接 | 两端都要安装 OpenP2P 客户端并注册 Token；PC/Android 支持，但无 Harmony 原生 SDK | MIT 许可；公共共享节点默认共享上限 10Mbps；需要贡献节点才能使用他人节点；无 SLA；数据经第三方；控制面在 openp2p.cn | 不推荐作为产品内置中继；可作为用户自行部署的外部工具 |
+| **Cloudflare Realtime TURN** | 不能直接承载裸 TCP | 需要 TURN 客户端与 Cloudflare 凭证 | 免费 1TB/月，但 **不支持 RFC6062 TCP relay**；只能中继 UDP/TCP 的 TURN 分配，LCP2 需改为 WebRTC/UDP；中国网络不在服务范围 | 不兼容当前 LCP2 TCP；改造成本高 |
+| **Twilio TURN** | 不能直接承载裸 TCP | 账号 + 试用额度 | 免费额度非永久；同样需要 TURN 客户端 | 不推荐比赛依赖 |
+| **bore.pub 公共 TCP 隧道** | 可以（暴露本地 LumaCraft.Relay 47824） | 无需账号；PC 先跑本地 `LumaCraft.Relay`，再 `bore local 47824 --to bore.pub`，手机填 `bore.pub:<port>` + 同一房间号 | 公共共享服务、无 SLA；仅适合演示；中继可见流量元数据但看不到 LCP2 密文 | **推荐的免注册演示兜底** |
+| **自建 LumaCraft.Relay** | 可以 | 一台公网 TCP 服务器 | 需服务器/带宽；可控、可限流、可长期运行 | 生产/正式演示首选 |
+
+#### 为什么 OpenP2P 不能直接替换 LumaCraft.Relay
+
+- OpenP2P 的模型是“设备加入同一个 P2P 私有网络，客户端在本地监听转发端口”；文档描述的方向是“另一台设备上的服务 → 本机监听端口”，**没有提供让未加入 OpenP2P 的任意客户端直接连入的公网入站端口**。
+- 如果用户愿意在 PC 和手机都安装 OpenP2P 客户端并注册 Token，可把 PC 的 47823 通过 OpenP2P 转发到手机本地端口，然后让 LumaGallery 连接 `127.0.0.1:<本地端口>`；这是一条可行的**手动外部工具组合**，但不是应用内置中继，也不能要求评委/用户额外安装 OpenP2P。`127.0.0.1` 在 LCP2 客户端中按普通 IPv4 直连处理。
+- 手机若要作为对端，需要运行 OpenP2P 客户端并登录 Token；Android 可安装，但 HarmonyOS 无原生 SDK，无法把 OpenP2P 嵌入 LumaGallery。
+- 即使用户在 PC 上把 47823 转发到本地，手机仍需要 OpenP2P 客户端才能到达该私有网络；这不是 LumaCraft 应用内的“填地址即可”中继。
+- 公共节点依赖贡献/共享模型（默认 10Mbps），且 openp2p.cn 控制面/账号是外部依赖；比赛现场不能承诺稳定。
+- 若只把 OpenP2P 当“外部隧道工具”给高级用户，PC 端可手动运行；但手机端仍需 OpenP2P 客户端，不能作为产品默认路径。
+
+#### 推荐的免注册演示兜底：bore.pub
+
+`bore` 是 MIT 开源的 TCP 隧道（Rust），公共实例 `bore.pub` 无需账号。**让 bore 暴露本地 LumaCraft.Relay 的 47824，而不是直接暴露 47823**，这样手机继续使用现有的 `LCP2-RELAY <room> <role>` 房间协议，无需改代码：
+
+```powershell
+# 电脑 1) 启动本地中继
+dotnet run --project windows/LumaCraft.Relay -- 47824
+# 电脑 2) Studio「手机同步 → 远程中继」启用，host=127.0.0.1，port=47824，room=<8位hex>
+# 电脑 3) 把本地中继端口暴露到公网
+bore local 47824 --to bore.pub
+# 输出示例：listening at bore.pub:xxxxx
+```
+
+手机在「电脑处理 → 远程中继」填写 `bore.pub`、输出端口、与电脑相同的 8 位房间号。手机 → bore → 本地 Relay → PC 中继客户端，LCP2 帧在 bore 之上仍然是 AES-256-GCM + HMAC 端到端加密；**bore 只能看到 TCP 字节与连接元数据，无法解密照片/文件名**。限制：公共共享服务、无 SLA、端口可能变化、国内网络可达性需现场验证、仅建议比赛演示；正式使用请自建公网 `LumaCraft.Relay`。
+
+> 首次配对仍需要手机能访问电脑 HTTP 47821（同一局域网最稳）。远程首次配对可用另一条 bore/隧道暴露 47821，或先在局域网完成配对再异地使用中继。
+
+#### 工作量与比赛演示建议
+
+| 方案 | 代码改动 | 风险 |
+| --- | --- | --- |
+| 局域网直连（默认） | 0（已实现） | 同网段即可；跨网段失败 |
+| 自建 LumaCraft.Relay | 0（已实现） | 需一台公网服务器与带宽 |
+| bore.pub 演示兜底 | 0（仅文档/手动地址） | 公共实例无 SLA；端口可能变化 |
+| OpenP2P 手动外部工具 | 0（用户自行安装客户端） | 两端装客户端/Token；10Mbps；无 Harmony SDK |
+| 把 OpenP2P 嵌入三端 | 高（Go 客户端/协议适配，Harmony 无 SDK） | 不建议在比赛周期内做 |
+| WebRTC/TURN（Cloudflare/Twilio） | 高（LCP2 改 WebRTC DataChannel/UDP + TURN 客户端） | 协议重写，工期以周计 |
+
+比赛演示优先：**手机↔电脑同网段直连**（最稳）；需要异地演示时，电脑运行本地 `LumaCraft.Relay` 并用 `bore local 47824 --to bore.pub` 暴露 47824，手机填 `bore.pub:<port>` + 房间号。正式部署用自建公网 `LumaCraft.Relay`。
+
+#### 免费 TURN 的兼容性
+
+Cloudflare Realtime TURN 的免费额度为 1TB/月（2026 文档），但：
+- TURN 需要客户端实现（Android/Harmony 无内置 TURN 栈），不是“填 host:port 的 TCP 代理”；
+- 不支持 RFC6062 TCP relay，当前 LCP2 的裸 TCP 不能直接跑；
+- 若要使用，需要把 LCP2 改为 WebRTC DataChannel/UDP + TURN，属于协议重写，不建议在比赛版本中做。
+- 中国网络连接 Cloudflare TURN 会落到境外节点，延迟与合规需评估。
+
+### 4.2 威胁模型与“无明文回退”
+
+使用第三方公共中继时，信任边界如下：
+
+**中继可见**
+- 连接双方 IP、端口、连接时间/时长、上下行字节数、帧类型/长度与时序；
+- LCP2 握手阶段的明文：`HELLO` 的 device 名、`CHALLENGE` 的 serverName/`p2pKeyId` 前 8 位、client/server nonce；
+- 无法看到 `p2pKey`、sessionKey、transferKey、HMAC proof 以外的密钥材料（proof 本身不泄露密钥）。
+
+**中继不可见**
+- 认证后的所有帧内容：文件名、照片字节、工作流 id、结果图、ACK/进度语义；
+- `p2pKey` 只存在于配对设备本地；配对响应经 HTTP 返回时也不经过中继；
+- AES-256-GCM 的 nonce/counter 与 HMAC 双向认证防止篡改/重放，但**不提供前向保密**（PSK 模式）。
+
+**硬性约束**
+- 第三方中继路径**只允许 LCP2 加密帧**；不得回退到 HTTP v1 明文上传，也不得把 token/p2pKey 发送给中继。
+- 公共节点可用性无 SLA，只用于演示；正式部署使用自建 `LumaCraft.Relay`。
+- 中继实现不得记录/解析帧内容；自建中继只做字节转发，不落盘。
+- 比赛/现场是否允许第三方节点需按赛题与网络政策确认；如不允许，使用局域网直连或自建中继，不能把公共节点作为唯一演示路径。
+
+参考：
+- OpenP2P（MIT）：https://github.com/openp2p-cn/openp2p （公共共享网络、默认 10Mbps、Token/控制台、Android 支持）
+- Cloudflare Realtime TURN 文档：https://developers.cloudflare.com/realtime/turn/ （1TB/月免费额度；不支持 RFC6062 TCP relay；中国网络不覆盖）
+- bore（MIT）：https://github.com/ekzhang/bore （`bore local 47824 --to bore.pub`，公共实例无账号、无 SLA）
+
+### 4.3 配对密钥与隐私（按设备隔离）
+
+- **每次与新设备配对都重新生成密钥**：手机生成新的 32 字节 `clientKey`，电脑生成新的 32 字节 `serverKey`，双方按
+  `p2pKey = SHA256(token || clientKey || serverKey || "LumaCraft-P2P-Key-v2")` 派生该设备专属密钥；不复用、不跨设备共享。
+- **双方各自保存**：手机把 token/p2pKey 保存在应用私有 Preferences/SharedPreferences；电脑按设备记录 token/p2pKey。
+  重连直接使用已保存的 p2pKey，不重新生成、不在界面显示。
+- **按设备隔离**：手机在配对请求中携带安装级随机 `deviceId`（16 字节，仅用于区分同名设备，不是密钥）；电脑优先按
+  `deviceId` 更新对应设备记录，同名手机不会互相覆盖 token/p2pKey。手机端为单电脑配对模型，重新配对会覆盖旧电脑凭证。
+- **取消配对即删除**：电脑“取消配对”删除该设备的 token/p2pKey；手机“取消配对”清空 token/p2pKey、地址、中继与同步记录
+  （安装级 `deviceId` 保留，避免同一设备被当成新设备）。
+- **界面隐私**：配对/设置界面只显示设备名、配对状态、连接状态；不显示 p2pKey/token/密钥材料、文件路径或权限内部信息。
+  Windows 不再展示蓝牙配对票据（BLE 票据由手机扫描 BLE 广播自动获取，无需人工输入）。
+- **兼容旧配对**：没有 `clientKey` 的旧配对按 v1 公式 `SHA256(tokenBytes || "LumaCraft-P2P-Key-v1")` 派生，无需立即重配；
+  下次重新配对即升级为每设备唯一密钥。
+- **日志**：只允许输出 `p2pKeyId`（完整密钥前 8 位）用于排障；绝不输出完整 p2pKey/token/proof。
+
 ## 5. 电脑处理工作流
 
 - 电脑只允许执行工作流目录（`%LOCALAPPDATA%\LumaCraft\workflows` 与安装目录 `workflows`）中的 JSON；`workflowId` 为文件名（不含 `.json`），禁止路径分隔符与 `..`。

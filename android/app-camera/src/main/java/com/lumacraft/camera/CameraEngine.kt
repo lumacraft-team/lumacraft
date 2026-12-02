@@ -25,6 +25,7 @@ import android.util.Log
 import android.util.Size
 import android.view.Display
 import android.view.Surface
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfoUnavailableException
@@ -51,6 +52,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
+import com.lumacraft.camera.capture.AutoOptimizer
 import com.lumacraft.camera.capture.CaptureMetadata
 import com.lumacraft.camera.capture.ExifMetaStore
 import com.lumacraft.camera.capture.GpsLocation
@@ -59,6 +61,7 @@ import com.lumacraft.camera.capture.PhotoPostProcessor
 import com.lumacraft.shared.camera.CameraCapabilitySource
 import com.lumacraft.shared.camera.DeviceCapabilities
 import com.lumacraft.shared.lut.Lut3D
+import com.lumacraft.shared.media.ExifMetadata
 import com.lumacraft.shared.media.ExifUtils
 import com.lumacraft.shared.media.MediaStoreRepository
 import kotlinx.coroutines.CancellationException
@@ -74,6 +77,8 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 /** 拍照 / 录像模式。 */
 enum class CaptureMode { PHOTO, VIDEO }
@@ -121,6 +126,11 @@ class CameraEngine(
         fun onLutBakeSaved(uri: Uri)
         fun onLutBakeFailed(message: String)
         fun onLutBakeCancelled()
+        fun onAutoOptimizeStarted()
+        fun onAutoOptimizeProgress(progress: Float)
+        fun onAutoOptimizeSaved(uri: Uri)
+        fun onAutoOptimizeFailed(message: String)
+        fun onAutoOptimizeCancelled()
         fun onRecordingStarted()
         fun onRecordingStopped(uri: Uri?)
         fun onRecordingFailed(message: String)
@@ -134,6 +144,31 @@ class CameraEngine(
         val videoQualities: List<Quality>?,
         val useManual: Boolean,
         val previewOnly: Boolean
+    )
+
+    /**
+     * 绑定相机时一次性读取的 Camera2 内参/镜头能力快照。
+     * 所有字段可空；缺失时自动优化跳过对应阶段并记录原因。
+     */
+    private data class LensIntrinsics(
+        val focalLengthPxX: Float? = null,
+        val focalLengthPxY: Float? = null,
+        val principalPointX: Float? = null,
+        val principalPointY: Float? = null,
+        val skew: Float? = null,
+        val distortion: List<Float>? = null,
+        val sensorWidthMm: Float? = null,
+        val sensorHeightMm: Float? = null,
+        val pixelArrayWidth: Int? = null,
+        val pixelArrayHeight: Int? = null,
+        val intrinsicReferenceWidth: Int? = null,
+        val intrinsicReferenceHeight: Int? = null,
+        val distortionAlreadyCorrected: Boolean = false,
+        val apertures: List<Float> = emptyList(),
+        val focalLengthsMm: List<Float> = emptyList(),
+        val minFocusDistanceDiopters: Float? = null,
+        val isoRange: IntRange? = null,
+        val exposureTimeRangeNs: LongRange? = null
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -229,6 +264,33 @@ class CameraEngine(
     @Volatile
     private var bakeJob: Job? = null
 
+    // 本地自动优化（_AUTO 副本）。
+    @Volatile
+    private var autoOptimizeEnabled: Boolean = true
+
+    @Volatile
+    private var autoOptimizeJob: Job? = null
+
+    /** 拍摄瞬间的横滚角（地平线倾斜，顺时针为正）；来自水平仪/加速度计，可为空。 */
+    var rollDegreesProvider: (() -> Float?)? = null
+
+    // Camera2 内参与最近一帧捕获结果（自动优化用）。
+    @Volatile
+    private var lensIntrinsics: LensIntrinsics? = null
+
+    @Volatile
+    private var latestSceneMode: Int? = null
+
+    @Volatile
+    private var latestWbGainR: Float? = null
+
+    @Volatile
+    private var latestWbGainB: Float? = null
+
+    /** 最近一帧实际的畸变校正模式（0=OFF）；null 表示设备/版本不提供。 */
+    @Volatile
+    private var latestDistortionCorrectionMode: Int? = null
+
     // 录像状态。
     private var recording: Recording? = null
     private var recordingBaseName: String? = null
@@ -290,6 +352,31 @@ class CameraEngine(
             } catch (e: Exception) {
                 // 个别设备缺字段时忽略。
             }
+            try {
+                latestSceneMode = result.get(CaptureResult.CONTROL_SCENE_MODE)
+            } catch (e: Exception) {
+                latestSceneMode = null
+            }
+            try {
+                val gains = result.get(CaptureResult.COLOR_CORRECTION_GAINS)
+                if (gains != null) {
+                    val green = (gains.greenEven + gains.greenOdd) / 2f
+                    if (green.isFinite() && green > 0f) {
+                        latestWbGainR = (gains.red / green).takeIf { it.isFinite() }
+                        latestWbGainB = (gains.blue / green).takeIf { it.isFinite() }
+                    }
+                }
+            } catch (e: Exception) {
+                // 部分设备不提供 COLOR_CORRECTION_GAINS；仅影响诊断记录。
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    latestDistortionCorrectionMode =
+                        result.get(CaptureResult.DISTORTION_CORRECTION_MODE)
+                } catch (e: Exception) {
+                    latestDistortionCorrectionMode = null
+                }
+            }
         }
     }
 
@@ -313,6 +400,11 @@ class CameraEngine(
 
     fun setSaveLutCopy(enabled: Boolean) {
         saveLutCopy = enabled
+    }
+
+    /** 本地自动优化开关：拍照后另存 `_AUTO` 副本，原图不变。 */
+    fun setAutoOptimizeEnabled(enabled: Boolean) {
+        autoOptimizeEnabled = enabled
     }
 
     fun setFlattenStrength(strength: Float) {
@@ -476,6 +568,8 @@ class CameraEngine(
         gyroRecorder.release()
         bakeJob?.cancel()
         bakeJob = null
+        autoOptimizeJob?.cancel()
+        autoOptimizeJob = null
         try {
             provider?.unbindAll()
         } catch (e: Exception) {
@@ -483,6 +577,7 @@ class CameraEngine(
         }
         bound = false
         camera = null
+        lensIntrinsics = null
         previewUseCase = null
         imageCapture = null
         videoCapture = null
@@ -647,6 +742,11 @@ class CameraEngine(
                 latestIso = null
                 latestExposureNs = null
                 latestFocusDiopters = null
+                latestSceneMode = null
+                latestWbGainR = null
+                latestWbGainB = null
+                latestDistortionCorrectionMode = null
+                lensIntrinsics = null
                 val report = buildManualReport(caps, readExtras, rawSettings, manualBlocked)
                 effectiveSettings = report.settings
                 currentReport = report
@@ -684,6 +784,7 @@ class CameraEngine(
             }
             bound = false
             camera = null
+            lensIntrinsics = null
             previewUseCase = null
             imageCapture = null
             videoCapture = null
@@ -696,6 +797,7 @@ class CameraEngine(
         removeCameraStateObserver()
         bound = false
         camera = null
+        lensIntrinsics = null
         previewUseCase = null
         imageCapture = null
         videoCapture = null
@@ -773,6 +875,8 @@ class CameraEngine(
             imageCapture = photo
             videoCapture = video
             camera = boundCamera
+            // Camera2 内参/镜头能力只在绑定时读取一次；任何字段缺失都由 AutoOptimizer 降级。
+            lensIntrinsics = readLensIntrinsics(boundCamera)
             bound = true
             binding = false
             // 新相机会话默认关闭常亮灯，避免切换镜头/重建用例后图标状态与实际不符。
@@ -1310,6 +1414,13 @@ class CameraEngine(
         val copyFlatten = flattenStrength
         val copyFlattenLut = flattenLut
         val wantLutCopy = saveLutCopy && copyLut != null && copyStrength > 0f
+        // 自动优化参数在快门按下时快照，避免后处理期间用户改设置影响本次成片。
+        val wantAutoOptimize = autoOptimizeEnabled
+        val rollSnapshot = try {
+            rollDegreesProvider?.invoke()?.takeIf { it.isFinite() }
+        } catch (e: Exception) {
+            null
+        }
         try {
             capture.takePicture(
                 options,
@@ -1327,7 +1438,8 @@ class CameraEngine(
                         mainHandler.post { callback.onPhotoSaved(uri) }
                         postProcessPhoto(
                             uri, snapshot, photoBaseName,
-                            wantLutCopy, copyLut, copyStrength, copyFlatten, copyFlattenLut
+                            wantLutCopy, copyLut, copyStrength, copyFlatten, copyFlattenLut,
+                            wantAutoOptimize, rollSnapshot
                         )
                     }
 
@@ -1393,15 +1505,28 @@ class CameraEngine(
         copyLut: Lut3D?,
         copyStrength: Float,
         copyFlatten: Float,
-        copyFlattenLut: Lut3D?
+        copyFlattenLut: Lut3D?,
+        wantAutoOptimize: Boolean,
+        rollDegrees: Float?
     ) {
         workScope.launch(Dispatchers.IO) {
-            try {
-                val exif = ExifUtils.readFromUri(context, uri)
+            val exif = try {
+                ExifUtils.readFromUri(context, uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "读取照片 EXIF 失败（自动优化将降级）", e)
+                null
+            }
+            val metadata = try {
                 val bounds = PhotoPostProcessor.readBounds(context, uri)
                 val width = exif?.width ?: bounds?.width ?: 0
                 val height = exif?.height ?: bounds?.height ?: 0
-                val exifRotation = if (exif != null) ExifUtils.rotationDegrees(exif.orientation) else 0
+                val exifRotation = if (exif != null) {
+                    ExifUtils.rotationDegrees(exif.orientation)
+                } else {
+                    0
+                }
                 val orientation = if (exifRotation in intArrayOf(90, 180, 270)) {
                     exifRotation
                 } else {
@@ -1414,12 +1539,25 @@ class CameraEngine(
                 } else {
                     snapshot.gps
                 }
-                val metadata = snapshot.copy(
+                // EXIF Flash 位域（bit0=已闪光）比快门前的“请求模式”更准确。
+                val actualFlash = exif?.flash?.let { (it and 1) == 1 }
+                snapshot.copy(
                     width = width,
                     height = height,
                     orientation = orientation,
-                    gps = gps
+                    gps = gps,
+                    flash = actualFlash ?: snapshot.flash,
+                    focusDistanceMeters = snapshot.focusDistanceMeters
+                        ?: snapshot.focusDistance
                 )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "读取照片尺寸/位置失败（不影响成片）", e)
+                snapshot
+            }
+
+            try {
                 val written = ExifMetaStore.write(context, uri, metadata)
                 if (!written) {
                     ExifMetaStore.writePhotoSidecar(context, baseName, metadata)
@@ -1430,8 +1568,14 @@ class CameraEngine(
                 Log.w(TAG, "照片元数据后处理失败（不影响成片）", e)
             }
 
+            // _AUTO 与 _LUT 副本相互独立；二者都不阻塞 onPhotoSaved，也不改原图。
+            // 先启动 LUT，再启动 AUTO：AUTO 会等待同一次拍摄的 LUT 完成，
+            // 避免两个 4096px 位图管线同时占用内存（用户仍可分别取消）。
             if (wantLutCopy && copyLut != null) {
                 runLutBake(uri, baseName, copyLut, copyStrength, copyFlatten, copyFlattenLut)
+            }
+            if (wantAutoOptimize) {
+                runAutoOptimize(uri, baseName, metadata, exif, rollDegrees)
             }
         }
     }
@@ -1449,8 +1593,11 @@ class CameraEngine(
             return
         }
         mainHandler.post { callback.onLutBakeStarted() }
+        // 与上一张仍在进行的 AUTO 副本串行，降低峰值内存；join 可被取消。
+        val waitForAuto = autoOptimizeJob
         val job = workScope.launch(Dispatchers.IO) {
             try {
+                waitForAuto?.join()
                 val bitmap: Bitmap? = PhotoPostProcessor.bakeLutCopy(
                     context = context,
                     sourceUri = sourceUri,
@@ -1516,6 +1663,120 @@ class CameraEngine(
     fun cancelLutBake() {
         val job = bakeJob ?: return
         bakeJob = null
+        job.cancel()
+    }
+
+    /**
+     * 生成 `_AUTO` 本地优化副本。单个自动优化任务门控：上一张仍在处理时只保存原图并提示。
+     * 任何失败都不会影响原图/EXIF；回调仅做非阻塞状态展示。
+     */
+    private fun runAutoOptimize(
+        sourceUri: Uri,
+        baseName: String,
+        metadata: CaptureMetadata,
+        exif: ExifMetadata?,
+        rollDegrees: Float?
+    ) {
+        if (autoOptimizeJob?.isActive == true) {
+            mainHandler.post { callback.onInfo(getString(R.string.auto_optimize_busy)) }
+            return
+        }
+        // 与仍在进行的 LUT 副本串行，避免两条全尺寸管线同时占用内存；join 可被取消。
+        val waitForBake = bakeJob
+        val job = workScope.launch(Dispatchers.IO) {
+            try {
+                waitForBake?.join()
+                // 等前序 LUT 副本结束后再显示进度卡，避免两张进度卡叠在同一位置。
+                mainHandler.post { callback.onAutoOptimizeStarted() }
+                val result = AutoOptimizer.optimize(
+                    context = context,
+                    sourceUri = sourceUri,
+                    metadata = metadata,
+                    exif = exif,
+                    rollDegrees = rollDegrees,
+                    maxDimension = AutoOptimizer.MAX_DIMENSION
+                ) { progress ->
+                    mainHandler.post { callback.onAutoOptimizeProgress(progress) }
+                }
+                if (result == null) {
+                    mainHandler.post {
+                        callback.onAutoOptimizeFailed(
+                            getString(
+                                R.string.auto_optimize_failed,
+                                getString(R.string.photo_error_unknown)
+                            )
+                        )
+                    }
+                    return@launch
+                }
+                val bitmap = result.bitmap
+                try {
+                    val saved = mediaRepository.saveBitmap(
+                        bitmap,
+                        "$baseName${AutoOptimizer.OUTPUT_SUFFIX}",
+                        MediaStoreRepository.DEFAULT_SAVE_RELATIVE_PATH,
+                        "image/jpeg",
+                        AutoOptimizer.JPEG_QUALITY
+                    )
+                    if (saved != null) {
+                        // 只在副本上写入优化快照；原图 UserComment/EXIF 保持拍摄时内容。
+                        val copyMetadata = metadata.copy(
+                            width = bitmap.width,
+                            height = bitmap.height,
+                            orientation = 0,
+                            focusDistanceMeters = metadata.focusDistanceMeters
+                                ?: metadata.focusDistance,
+                            autoOptimizeApplied = true,
+                            autoOptimizeProfile = result.profileJson
+                        )
+                        if (!ExifMetaStore.write(context, saved, copyMetadata)) {
+                            ExifMetaStore.writePhotoSidecar(
+                                context,
+                                "$baseName${AutoOptimizer.OUTPUT_SUFFIX}",
+                                copyMetadata
+                            )
+                        }
+                        mainHandler.post {
+                            callback.onAutoOptimizeProgress(1f)
+                            callback.onAutoOptimizeSaved(saved)
+                        }
+                    } else {
+                        mainHandler.post {
+                            callback.onAutoOptimizeFailed(
+                                getString(
+                                    R.string.auto_optimize_failed,
+                                    getString(R.string.photo_storage_error)
+                                )
+                            )
+                        }
+                    }
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+            } catch (e: CancellationException) {
+                mainHandler.post { callback.onAutoOptimizeCancelled() }
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "生成自动优化副本失败", e)
+                mainHandler.post {
+                    callback.onAutoOptimizeFailed(
+                        getString(
+                            R.string.auto_optimize_failed,
+                            e.message ?: e.javaClass.simpleName
+                        )
+                    )
+                }
+            }
+        }
+        autoOptimizeJob = job
+        job.invokeOnCompletion {
+            if (autoOptimizeJob === job) autoOptimizeJob = null
+        }
+    }
+
+    fun cancelAutoOptimize() {
+        val job = autoOptimizeJob ?: return
+        autoOptimizeJob = null
         job.cancel()
     }
 
@@ -1717,17 +1978,146 @@ class CameraEngine(
     // 元数据
     // ---------------------------------------------------------------------
 
+    /**
+     * 通过 CameraX `Camera2CameraInfo` 读取内参/镜头特性。
+     * 每个字段独立容错：个别 OEM 缺字段或抛异常只让该字段为空，不阻断绑定/拍照。
+     */
+    private fun readLensIntrinsics(camera: Camera): LensIntrinsics {
+        return try {
+            val info = Camera2CameraInfo.from(camera.cameraInfo)
+            val calibration = runCatching {
+                info.getCameraCharacteristic(CameraCharacteristics.LENS_INTRINSIC_CALIBRATION)
+            }.getOrNull()
+            val distortion = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                runCatching {
+                    info.getCameraCharacteristic(CameraCharacteristics.LENS_DISTORTION)
+                }.getOrNull()
+            } else {
+                null
+            }
+            val physicalSize = runCatching {
+                info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+            }.getOrNull()
+            val pixelArray = runCatching {
+                info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+            }.getOrNull()
+            val activeArray = runCatching {
+                info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+            }.getOrNull()
+            val preCorrectionArray = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                runCatching {
+                    info.getCameraCharacteristic(
+                        CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+            val apertures = runCatching {
+                info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)
+            }.getOrNull()
+            val focalLengths = runCatching {
+                info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+            }.getOrNull()
+            val minFocus = runCatching {
+                info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
+            }.getOrNull()
+            val isoRange = runCatching {
+                info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+            }.getOrNull()
+            val exposureRange = runCatching {
+                info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+            }.getOrNull()
+
+            // Camera2 LENS_DISTORTION（API 28+）为 5 项 [k1, k2, k3, p1, p2]；
+            // 少数 OEM 可能返回旧 radialDistortion 风格 6 项 [κ0, k1..k3, p1, p2]，
+            // 此时校验常数项 κ0≈1 后去掉；无法判断时不猜测。
+            val distortionValues = distortion?.let { raw ->
+                val values = raw.toList()
+                when {
+                    values.size >= 6 && values.take(6).all { it.isFinite() } -> {
+                        val kappa0 = values[0]
+                        if (abs(kappa0 - 1f) <= 0.25f) {
+                            values.subList(1, 6).toList()
+                        } else {
+                            null
+                        }
+                    }
+                    values.size >= 5 && values.take(5).all { it.isFinite() } ->
+                        values.take(5)
+                    else -> null
+                }
+            }
+            // 处理后 JPEG 的参考坐标系是 PRE_CORRECTION_ACTIVE_ARRAY（内参定义域）；
+            // ACTIVE_ARRAY 与之不同说明 HAL 已做几何校正，本地不再重复校正。
+            val intrinsicReference = preCorrectionArray ?: activeArray
+            val alreadyCorrected = preCorrectionArray != null && activeArray != null &&
+                (activeArray.left != preCorrectionArray.left ||
+                    activeArray.top != preCorrectionArray.top ||
+                    activeArray.width() != preCorrectionArray.width() ||
+                    activeArray.height() != preCorrectionArray.height())
+
+            LensIntrinsics(
+                focalLengthPxX = calibration?.getOrNull(0)?.takeIf { it.isFinite() && it > 1f },
+                focalLengthPxY = calibration?.getOrNull(1)?.takeIf { it.isFinite() && it > 1f },
+                principalPointX = calibration?.getOrNull(2)?.takeIf { it.isFinite() },
+                principalPointY = calibration?.getOrNull(3)?.takeIf { it.isFinite() },
+                skew = calibration?.getOrNull(4)?.takeIf { it.isFinite() },
+                distortion = distortionValues,
+                sensorWidthMm = physicalSize?.width?.takeIf { it.isFinite() && it > 0f },
+                sensorHeightMm = physicalSize?.height?.takeIf { it.isFinite() && it > 0f },
+                pixelArrayWidth = pixelArray?.width?.takeIf { it > 0 },
+                pixelArrayHeight = pixelArray?.height?.takeIf { it > 0 },
+                intrinsicReferenceWidth = intrinsicReference?.width()?.takeIf { it > 0 },
+                intrinsicReferenceHeight = intrinsicReference?.height()?.takeIf { it > 0 },
+                distortionAlreadyCorrected = alreadyCorrected,
+                apertures = apertures?.asSequence()
+                    ?.filter { it.isFinite() && it > 0f }?.toList() ?: emptyList(),
+                focalLengthsMm = focalLengths?.asSequence()
+                    ?.filter { it.isFinite() && it > 0f }?.toList() ?: emptyList(),
+                minFocusDistanceDiopters = minFocus?.takeIf { it.isFinite() && it > 0f },
+                isoRange = isoRange?.let { range ->
+                    if (range.lower >= 0 && range.upper > range.lower) {
+                        IntRange(range.lower, range.upper)
+                    } else {
+                        null
+                    }
+                },
+                exposureTimeRangeNs = exposureRange?.let { range ->
+                    if (range.lower >= 0L && range.upper > range.lower) {
+                        LongRange(range.lower, range.upper)
+                    } else {
+                        null
+                    }
+                }
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "读取相机内参失败（自动优化将降级）", e)
+            LensIntrinsics()
+        }
+    }
+
     private fun buildCaptureMetadata(): CaptureMetadata {
         val caps = capabilities
-        val iso = if (effectiveSettings.exposureManual) effectiveSettings.iso else latestIso
-        val shutter = if (effectiveSettings.exposureManual) {
+        val intrinsics = lensIntrinsics
+        val rawIso = if (effectiveSettings.exposureManual) effectiveSettings.iso else latestIso
+        val iso = rawIso?.let { value ->
+            intrinsics?.isoRange?.let { range -> value.coerceIn(range.first, range.last) } ?: value
+        }
+        val rawShutter = if (effectiveSettings.exposureManual) {
             effectiveSettings.shutterNs
         } else {
             latestExposureNs
         }
-        val maxFocus = caps?.minimumFocusDistanceDiopters ?: 0f
+        val shutter = rawShutter?.let { value ->
+            intrinsics?.exposureTimeRangeNs?.let { range ->
+                value.coerceIn(range.first, range.last)
+            } ?: value
+        }
+        val maxFocusDiopters = intrinsics?.minFocusDistanceDiopters
+            ?: caps?.minimumFocusDistanceDiopters ?: 0f
         val focusDiopters = if (effectiveSettings.focusManual) {
-            maxFocus * effectiveSettings.focusPosition
+            maxFocusDiopters * effectiveSettings.focusPosition
         } else {
             latestFocusDiopters
         }
@@ -1744,14 +2134,24 @@ class CameraEngine(
         } else {
             null
         }
+        val aperture = extras.apertures.firstOrNull()
+            ?: intrinsics?.apertures?.firstOrNull()
+        val focalLengthMm = extras.focalLengthsMm.firstOrNull()
+            ?: intrinsics?.focalLengthsMm?.firstOrNull()
+        val focalLength35mm = estimateFocalLength35mm(
+            focalLengthMm = focalLengthMm,
+            sensorWidthMm = intrinsics?.sensorWidthMm,
+            sensorHeightMm = intrinsics?.sensorHeightMm,
+            zoomRatio = zoom
+        )
         return CaptureMetadata(
             capturedAt = System.currentTimeMillis(),
             device = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
             lens = if (lensFacing == CameraSelector.LENS_FACING_FRONT) "front" else "back",
             iso = iso?.takeIf { it > 0 },
             shutterNs = shutter?.takeIf { it > 0 },
-            aperture = extras.apertures.firstOrNull(),
-            focalLengthMm = extras.focalLengthsMm.firstOrNull(),
+            aperture = aperture,
+            focalLengthMm = focalLengthMm,
             zoomRatio = zoom,
             whiteBalanceKelvin = if (effectiveSettings.wbManual) {
                 effectiveSettings.wbKelvin
@@ -1760,14 +2160,56 @@ class CameraEngine(
                 null
             },
             exposureCompensation = ev,
-            // 记录的是“请求的闪光模式为 ON”，而非硬件实际是否闪光；自动闪光是否触发由 HAL 决定。
+            // 快门时已知的是请求模式；拍后由 EXIF Flash 位域回填实际是否闪光。
             flash = flashMode == ImageCapture.FLASH_MODE_ON,
             focusDistance = focusMeters,
+            focusDistanceMeters = focusMeters,
+            focalLength35mm = focalLength35mm,
+            sensorWidthMm = intrinsics?.sensorWidthMm,
+            sensorHeightMm = intrinsics?.sensorHeightMm,
+            sensorPixelArrayWidth = intrinsics?.pixelArrayWidth,
+            sensorPixelArrayHeight = intrinsics?.pixelArrayHeight,
+            intrinsicReferenceWidth = intrinsics?.intrinsicReferenceWidth,
+            intrinsicReferenceHeight = intrinsics?.intrinsicReferenceHeight,
+            // 捕获结果明确报告非 OFF，或 ACTIVE/PRE_CORRECTION 阵列不一致时，
+            // 认为 HAL 已做几何校正，AutoOptimizer 不再重复套用系数。
+            distortionAlreadyCorrected = when (val mode = latestDistortionCorrectionMode) {
+                null -> intrinsics?.distortionAlreadyCorrected
+                else -> mode != 0 || intrinsics?.distortionAlreadyCorrected == true
+            },
+            principalPointX = intrinsics?.principalPointX,
+            principalPointY = intrinsics?.principalPointY,
+            focalLengthPxX = intrinsics?.focalLengthPxX,
+            focalLengthPxY = intrinsics?.focalLengthPxY,
+            skew = intrinsics?.skew,
+            distortion = intrinsics?.distortion,
+            minFocusDistanceDiopters = maxFocusDiopters.takeIf { it > 0f },
+            wbGainR = latestWbGainR,
+            wbGainB = latestWbGainB,
+            sceneMode = latestSceneMode,
             orientation = rotationToDegrees(targetRotation),
             lut = currentLutId,
             flatProfile = flattenStrength > 0.01f,
             app = CaptureMetadata.APP_NAME
         )
+    }
+
+    /** 35mm 等效焦距 = 物理焦距 × 变焦 / 传感器对角线 × 43.27。 */
+    private fun estimateFocalLength35mm(
+        focalLengthMm: Float?,
+        sensorWidthMm: Float?,
+        sensorHeightMm: Float?,
+        zoomRatio: Float?
+    ): Float? {
+        if (focalLengthMm == null || sensorWidthMm == null || sensorHeightMm == null) return null
+        if (!focalLengthMm.isFinite() || focalLengthMm <= 0f) return null
+        if (!sensorWidthMm.isFinite() || !sensorHeightMm.isFinite()) return null
+        if (sensorWidthMm <= 0f || sensorHeightMm <= 0f) return null
+        val diagonal = sqrt(sensorWidthMm * sensorWidthMm + sensorHeightMm * sensorHeightMm)
+        if (!diagonal.isFinite() || diagonal <= 0f) return null
+        val zoom = zoomRatio?.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val equivalent = focalLengthMm * zoom / diagonal * 43.27f
+        return equivalent.takeIf { it.isFinite() && it in 1f..100_000f }
     }
 
     // ---------------------------------------------------------------------

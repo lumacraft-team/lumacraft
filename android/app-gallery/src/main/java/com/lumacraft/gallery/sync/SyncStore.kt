@@ -48,6 +48,24 @@ class SyncStore(context: Context) {
 
     val hasP2pKey: Boolean get() = !p2pKey.isNullOrBlank()
 
+    /**
+     * 安装级随机设备 ID（32 位十六进制）；只在配对请求里发送，供电脑区分同名手机，
+     * 确保每对设备独立保存 token/p2pKey。它不是密钥，不显示在界面。
+     */
+    @get:Synchronized
+    val deviceId: String
+        get() {
+            val stored = prefs.getString(KEY_DEVICE_ID, null)?.trim()?.lowercase()
+            if (stored != null && stored.length == DEVICE_ID_HEX_LENGTH &&
+                stored.all { it in '0'..'9' || it in 'a'..'f' }
+            ) {
+                return stored
+            }
+            val generated = SyncProtocol.randomHex(DEVICE_ID_HEX_LENGTH / 2)
+            prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
+            return generated
+        }
+
     /** 电脑 P2P 端口；缺失或非法时回退默认 47823。 */
     val p2pPort: Int
         get() = prefs.getInt(KEY_P2P_PORT, SyncProtocol.P2P_PORT)
@@ -319,6 +337,8 @@ class SyncStore(context: Context) {
     private companion object {
         const val PREFS_NAME = "lumacraft_phone_sync"
 
+        const val KEY_DEVICE_ID = "device_id"
+        const val DEVICE_ID_HEX_LENGTH = 32
         const val KEY_IP = "pc_ip"
         const val KEY_PORT = "pc_port"
         const val KEY_TOKEN = "pair_token"

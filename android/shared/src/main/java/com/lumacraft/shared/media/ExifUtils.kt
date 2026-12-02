@@ -30,12 +30,41 @@ data class ExifMetadata(
     val iso: Int? = null,
     val exposureTimeSeconds: Double? = null,
     val fNumber: Double? = null,
-    val focalLengthMm: Double? = null
+    val focalLengthMm: Double? = null,
+    /** WhiteBalance 标签：0=自动，1=手动；缺失为 null。 */
+    val whiteBalance: Int? = null,
+    /** LightSource 标签原值（EXIF 光源枚举）。 */
+    val lightSource: Int? = null,
+    /** Flash 标签位域：bit0 表示实际闪光。 */
+    val flash: Int? = null,
+    /** SceneCaptureType 标签：0=标准、1=风景、2=人像、3=夜景。 */
+    val sceneCaptureType: Int? = null,
+    /** 曝光补偿，单位 EV。 */
+    val exposureBias: Double? = null,
+    /** 最大光圈（APEX 值）。 */
+    val maxAperture: Double? = null,
+    /** 主体距离（米）。 */
+    val subjectDistance: Double? = null,
+    val digitalZoomRatio: Double? = null,
+    /** 35mm 等效焦距（EXIF FocalLengthIn35mmFilm）。 */
+    val focalLength35mm: Int? = null,
+    val lensMake: String? = null,
+    val lensModel: String? = null,
+    /** 色彩空间：1=sRGB，2=Adobe RGB，0xFFFF=未校准。 */
+    val colorSpace: Int? = null,
+    /** EXIF 像素尺寸；部分设备只写 PixelX/YDimension 而不写 ImageWidth/Length。 */
+    val pixelXDimension: Int? = null,
+    val pixelYDimension: Int? = null,
+    /** DateTimeOriginal 原始字符串（未解析）。 */
+    val datetimeOriginal: String? = null,
+    /** 是否检测到厂商 MakerNote（只记录存在性，不解析内容）。 */
+    val makerNotePresent: Boolean = false
 ) {
     /** 是否包含相机拍摄特征；用于截图判定的辅助信号。 */
     val hasCameraExif: Boolean
         get() = make != null || model != null || iso != null ||
-            exposureTimeSeconds != null || fNumber != null
+            exposureTimeSeconds != null || fNumber != null ||
+            lensModel != null || focalLength35mm != null
 
     /**
      * 粗略旋转角，仅用于只需要旋转的场景。
@@ -62,6 +91,13 @@ data class ExifMetadata(
 object ExifUtils {
 
     private const val TAG = "ExifUtils"
+    private const val MAX_ATTRIBUTE_CHARS = 256
+    private const val MAX_DEVICE_CHARS = 160
+    private const val MAX_LENS_CHARS = 120
+    private const val MAX_DATETIME_CHARS = 40
+    private const val MAX_OFFSET_CHARS = 16
+    private const val TAG_LENS_MAKE_RAW = "LensMake"
+    private const val TAG_LENS_MODEL_RAW = "LensModel"
 
     private val DATE_FORMATS = arrayOf(
         "yyyy:MM:dd HH:mm:ss",
@@ -161,28 +197,63 @@ object ExifUtils {
         orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
         orientation == ExifInterface.ORIENTATION_TRANSVERSE
 
+    /**
+     * 逐个标签容错读取：任何单个标签缺失/格式异常都只让该字段为 null，
+     * 不影响其他字段，也不把异常抛给相册/相机 UI。
+     */
+    @Suppress("DEPRECATION") // TAG_ISO 在新设备上仍可能只有旧标签。
     private fun buildMetadata(exif: ExifInterface): ExifMetadata {
-        val width = exif.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, -1).takeIf { it > 0 }
-        val height = exif.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, -1).takeIf { it > 0 }
-        val orientation = exif.getAttributeInt(
-            ExifInterface.TAG_ORIENTATION,
-            ExifInterface.ORIENTATION_UNDEFINED
+        val pixelXDimension = readIntTag(exif, ExifInterface.TAG_PIXEL_X_DIMENSION)
+            ?.takeIf { it > 0 }
+        val pixelYDimension = readIntTag(exif, ExifInterface.TAG_PIXEL_Y_DIMENSION)
+            ?.takeIf { it > 0 }
+        val width = readIntTag(exif, ExifInterface.TAG_IMAGE_WIDTH)
+            ?.takeIf { it > 0 } ?: pixelXDimension
+        val height = readIntTag(exif, ExifInterface.TAG_IMAGE_LENGTH)
+            ?.takeIf { it > 0 } ?: pixelYDimension
+        val orientation = readIntTag(exif, ExifInterface.TAG_ORIENTATION)
+            ?: ExifInterface.ORIENTATION_UNDEFINED
+        val datetimeOriginal = readStringTag(
+            exif, ExifInterface.TAG_DATETIME_ORIGINAL, MAX_DATETIME_CHARS
         )
         val dateTaken = parseDateTaken(
-            exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
-                ?: exif.getAttribute(ExifInterface.TAG_DATETIME),
-            exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
+            datetimeOriginal ?: readStringTag(exif, ExifInterface.TAG_DATETIME, MAX_DATETIME_CHARS),
+            readStringTag(exif, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, MAX_OFFSET_CHARS)
         )
         val gps = readGps(exif)
-        val make = exif.getAttribute(ExifInterface.TAG_MAKE)?.trim()?.takeIf { it.isNotEmpty() }
-        val model = exif.getAttribute(ExifInterface.TAG_MODEL)?.trim()?.takeIf { it.isNotEmpty() }
-        val iso = exif.getAttributeInt(ExifInterface.TAG_ISO_SPEED_RATINGS, -1).takeIf { it > 0 }
-        val exposure = exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, -1.0)
-            .takeIf { it.isFinite() && it > 0.0 }
-        val fNumber = exif.getAttributeDouble(ExifInterface.TAG_F_NUMBER, -1.0)
-            .takeIf { it.isFinite() && it > 0.0 }
-        val focalLength = exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, -1.0)
-            .takeIf { it.isFinite() && it > 0.0 }
+        val make = readStringTag(exif, ExifInterface.TAG_MAKE, MAX_DEVICE_CHARS)
+        val model = readStringTag(exif, ExifInterface.TAG_MODEL, MAX_DEVICE_CHARS)
+        val iso = readIntTag(exif, ExifInterface.TAG_ISO_SPEED_RATINGS)?.takeIf { it > 0 }
+            ?: readIntTag(exif, ExifInterface.TAG_ISO)?.takeIf { it > 0 }
+        val exposure = readDoubleTag(exif, ExifInterface.TAG_EXPOSURE_TIME)
+            ?.takeIf { it > 0.0 }
+        val fNumber = readDoubleTag(exif, ExifInterface.TAG_F_NUMBER)
+            ?.takeIf { it > 0.0 }
+        val focalLength = readDoubleTag(exif, ExifInterface.TAG_FOCAL_LENGTH)
+            ?.takeIf { it > 0.0 }
+        val whiteBalance = readIntTag(exif, ExifInterface.TAG_WHITE_BALANCE)
+        val lightSource = readIntTag(exif, ExifInterface.TAG_LIGHT_SOURCE)
+        val flash = readIntTag(exif, ExifInterface.TAG_FLASH)
+        val sceneCaptureType = readIntTag(exif, ExifInterface.TAG_SCENE_CAPTURE_TYPE)
+        val exposureBias = readDoubleTag(exif, ExifInterface.TAG_EXPOSURE_BIAS_VALUE)
+        val maxAperture = readDoubleTag(exif, ExifInterface.TAG_MAX_APERTURE_VALUE)
+            ?.takeIf { it > 0.0 }
+        val subjectDistance = readDoubleTag(exif, ExifInterface.TAG_SUBJECT_DISTANCE)
+            ?.takeIf { it >= 0.0 }
+        val digitalZoomRatio = readDoubleTag(exif, ExifInterface.TAG_DIGITAL_ZOOM_RATIO)
+            ?.takeIf { it > 0.0 }
+        val focalLength35mm = readIntTag(exif, ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM)
+            ?.takeIf { it > 0 }
+        // android.media.ExifInterface 未公开 LensMake/LensModel 常量；按标准标签名尝试，
+        // 平台不支持时安全返回 null（不猜测、不抛异常）。
+        val lensMake = readStringTag(exif, TAG_LENS_MAKE_RAW, MAX_LENS_CHARS)
+        val lensModel = readStringTag(exif, TAG_LENS_MODEL_RAW, MAX_LENS_CHARS)
+        val colorSpace = readIntTag(exif, ExifInterface.TAG_COLOR_SPACE)
+        val makerNotePresent = try {
+            !exif.getAttribute(ExifInterface.TAG_MAKER_NOTE).isNullOrEmpty()
+        } catch (e: Exception) {
+            false
+        }
 
         return ExifMetadata(
             width = width,
@@ -196,8 +267,56 @@ object ExifUtils {
             iso = iso,
             exposureTimeSeconds = exposure,
             fNumber = fNumber,
-            focalLengthMm = focalLength
+            focalLengthMm = focalLength,
+            whiteBalance = whiteBalance,
+            lightSource = lightSource,
+            flash = flash,
+            sceneCaptureType = sceneCaptureType,
+            exposureBias = exposureBias,
+            maxAperture = maxAperture,
+            subjectDistance = subjectDistance,
+            digitalZoomRatio = digitalZoomRatio,
+            focalLength35mm = focalLength35mm,
+            lensMake = lensMake,
+            lensModel = lensModel,
+            colorSpace = colorSpace,
+            pixelXDimension = pixelXDimension,
+            pixelYDimension = pixelYDimension,
+            datetimeOriginal = datetimeOriginal,
+            makerNotePresent = makerNotePresent
         )
+    }
+
+    private fun readStringTag(exif: ExifInterface, tag: String, maxLength: Int): String? {
+        val raw = try {
+            exif.getAttribute(tag)
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        return trimmed.take(maxLength)
+    }
+
+    private fun readIntTag(exif: ExifInterface, tag: String): Int? {
+        // 先确认标签存在：ExifInterface 对缺失标签返回默认值 0/-1，会与真实值混淆。
+        if (readStringTag(exif, tag, MAX_ATTRIBUTE_CHARS) == null) return null
+        val value = try {
+            exif.getAttributeInt(tag, Int.MIN_VALUE)
+        } catch (e: Exception) {
+            Int.MIN_VALUE
+        }
+        return value.takeIf { it != Int.MIN_VALUE }
+    }
+
+    private fun readDoubleTag(exif: ExifInterface, tag: String): Double? {
+        if (readStringTag(exif, tag, MAX_ATTRIBUTE_CHARS) == null) return null
+        val value = try {
+            exif.getAttributeDouble(tag, Double.NaN)
+        } catch (e: Exception) {
+            Double.NaN
+        }
+        return value.takeIf { it.isFinite() }
     }
 
     private fun parseDateTaken(value: String?, offset: String?): Long? {

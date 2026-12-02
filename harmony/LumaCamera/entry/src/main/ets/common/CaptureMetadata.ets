@@ -22,6 +22,52 @@ export class ExifSnapshot {
 }
 
 /**
+ * 本地自动优化参数快照（旁车 JSON 的一部分）。
+ *
+ * 字段全部有默认值；旧版本旁车没有 `autoOptimizeParameters`，读取方忽略即可。
+ * `sourceLabels` 记录每个参数的来源（EXIF/默认/场景分析），`skippedStages` 明确记录
+ * Harmony 缺失能力而跳过的阶段（镜头畸变、COLOR_CORRECTION_GAINS 等），避免“假装执行”。
+ */
+export class AutoOptimizeParameters {
+  sourceLabels: string[] = [];
+  skippedStages: string[] = [];
+  scene: string = '';
+  iso: number = 0;
+  shutterSeconds: number = 0;
+  aperture: number = 0;
+  focalLengthMm: number = 0;
+  focalLength35mm: number = 0;
+  exposureBiasEv: number = 0;
+  whiteBalanceExif: number = -1;
+  flashFired: boolean = false;
+  sceneCaptureType: number = -1;
+  subjectDistance: number = 0;
+  lensModel: string = '';
+  orientation: number = 0;
+  noiseSigma: number = 0;
+  denoiseStrength: number = 0;
+  toneExposureEv: number = 0;
+  highlightKnee: number = 0;
+  highlightP98: number = 0;
+  whiteBalanceSource: string = '';
+  gainR: number = 1;
+  gainG: number = 1;
+  gainB: number = 1;
+  sharpenAmount: number = 0;
+  rollDegrees: number = 0;
+  rollCorrectionDegrees: number = 0;
+  rollSource: string = '';
+  rollApplied: boolean = false;
+  pixelBudget: number = 0;
+  sourceWidth: number = 0;
+  sourceHeight: number = 0;
+  outputWidth: number = 0;
+  outputHeight: number = 0;
+  quality: number = 0;
+  durationMs: number = 0;
+}
+
+/**
  * 拍摄信息模型，字段名与 Android `CaptureMetadata` / LC_META 对齐（docs 13.5）。
  *
  * HarmonyOS 媒体库不允许普通应用回写任意 EXIF，因此这里序列化为应用沙箱旁车
@@ -49,6 +95,12 @@ export class CaptureMetadata {
   focusDistance?: number;
   lut?: string;
   gyroCsv?: string;
+  /** 本地自动优化是否成功生成了 `_AUTO` 副本；旧版本旁车没有该字段。 */
+  autoOptimizeApplied?: boolean;
+  /** 自动优化结果说明（成功/取消/失败原因），原图始终保留。 */
+  autoOptimizeNotes?: string;
+  /** 自动优化参数快照、来源标签与跳过阶段。 */
+  autoOptimizeParameters?: AutoOptimizeParameters;
 
   constructor(capturedAt: number, width: number, height: number) {
     this.capturedAt = capturedAt;

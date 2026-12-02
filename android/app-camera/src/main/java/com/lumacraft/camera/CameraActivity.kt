@@ -187,6 +187,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     private lateinit var switchZebra: SwitchMaterial
     private lateinit var switchFlatten: SwitchMaterial
     private lateinit var switchSaveLutCopy: SwitchMaterial
+    private lateinit var switchAutoOptimize: SwitchMaterial
     private lateinit var switchAutoGrade: SwitchMaterial
     private lateinit var switchAiFilter: SwitchMaterial
     private lateinit var switchAiLutCopy: SwitchMaterial
@@ -221,6 +222,10 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     private lateinit var bakeProgressText: TextView
     private lateinit var bakeProgress: LinearProgressIndicator
     private lateinit var btnCancelBake: MaterialButton
+    private lateinit var autoProgressContainer: MaterialCardView
+    private lateinit var autoProgressText: TextView
+    private lateinit var autoProgress: LinearProgressIndicator
+    private lateinit var btnCancelAuto: MaterialButton
 
     private lateinit var engine: CameraEngine
     private lateinit var settingsStore: CameraSettingsStore
@@ -288,6 +293,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     private var autoGradeEnabled = true
     private var autoGradeJob: Job? = null
     private var saveLutCopy = false
+    private var autoOptimizeEnabled = true
     private var gyroEnabled = false
     private var prefer4k = false
     private var photoTargetSize: Size? = null
@@ -561,6 +567,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         switchZebra = findViewById(R.id.switch_zebra)
         switchFlatten = findViewById(R.id.switch_flatten)
         switchSaveLutCopy = findViewById(R.id.switch_save_lut_copy)
+        switchAutoOptimize = findViewById(R.id.switch_auto_optimize)
         switchAutoGrade = findViewById(R.id.switch_auto_grade)
         switchAiFilter = findViewById(R.id.switch_ai_filter)
         switchAiLutCopy = findViewById(R.id.switch_ai_lut_copy)
@@ -593,6 +600,10 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         bakeProgressText = findViewById(R.id.bake_progress_text)
         bakeProgress = findViewById(R.id.bake_progress)
         btnCancelBake = findViewById(R.id.btn_cancel_bake)
+        autoProgressContainer = findViewById(R.id.auto_progress_container)
+        autoProgressText = findViewById(R.id.auto_progress_text)
+        autoProgress = findViewById(R.id.auto_progress)
+        btnCancelAuto = findViewById(R.id.btn_cancel_auto)
     }
 
     private fun applyWindowInsets() {
@@ -628,6 +639,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             .getOrDefault(LogProfile.S_LOG3)
         autoGradeEnabled = settingsStore.autoGradeEnabled
         saveLutCopy = settingsStore.saveLutCopy
+        autoOptimizeEnabled = settingsStore.autoOptimizeEnabled
         aiFilterEnabled = settingsStore.aiFilterEnabled
         aiLutCopyEnabled = settingsStore.aiLutCopyEnabled
         gyroEnabled = settingsStore.gyroRecordingEnabled && gyroSupported
@@ -679,6 +691,8 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     private fun applyOverlayState() {
         overlay.gridEnabled = gridEnabled && !simpleMode
         overlay.levelEnabled = levelEnabled && !simpleMode && overlay.isLevelAvailable
+        // 自动优化横滚不依赖水平仪是否显示；简易模式与 Harmony 一致不应用。
+        overlay.rollTrackingEnabled = autoOptimizeEnabled && !simpleMode && overlay.isLevelAvailable
     }
 
     private fun setupEngine() {
@@ -691,6 +705,9 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         engine.setPrefer4k(prefer4k)
         engine.setGyroRecordingEnabled(gyroEnabled)
         engine.setSaveLutCopy(saveLutCopy)
+        engine.setAutoOptimizeEnabled(autoOptimizeEnabled && !simpleMode)
+        // 照片横滚校正使用同一加速度计快照（自动优化开启即采样，与水平仪显示解耦）。
+        engine.rollDegreesProvider = { overlay.currentRollDegrees }
         engine.setFlattenStrength(if (flattenEnabled) 1f else 0f)
         engine.setMetadataLut(selectedPreset?.id, lutStrength)
         engine.setFrameStatsProvider(null)
@@ -1438,6 +1455,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         switchFlatten.isChecked = flattenEnabled
         switchAutoGrade.isChecked = autoGradeEnabled
         switchSaveLutCopy.isChecked = saveLutCopy
+        switchAutoOptimize.isChecked = autoOptimizeEnabled
         switchAiFilter.isChecked = aiFilterEnabled
         switchAiLutCopy.isChecked = aiLutCopyEnabled
         switchStabilization.isChecked = manualSettings.videoStabilizationMode ==
@@ -1535,6 +1553,13 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             saveLutCopy = checked
             settingsStore.saveLutCopy = checked
             updateEngineBakeLut()
+        }
+        switchAutoOptimize.setOnCheckedChangeListener { _, checked ->
+            if (suppressSettingListeners) return@setOnCheckedChangeListener
+            autoOptimizeEnabled = checked
+            settingsStore.autoOptimizeEnabled = checked
+            engine.setAutoOptimizeEnabled(checked && !simpleMode)
+            applyOverlayState()
         }
         switchAiFilter.setOnCheckedChangeListener { _, checked ->
             if (suppressSettingListeners) return@setOnCheckedChangeListener
@@ -1681,6 +1706,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         }
         btnPermissionSettings.setOnClickListener { MediaPermissions.openAppSettings(this) }
         btnCancelBake.setOnClickListener { engine.cancelLutBake() }
+        btnCancelAuto.setOnClickListener { engine.cancelAutoOptimize() }
 
         btnStealth.setOnClickListener { enterStealthMode() }
         btnShutter.onZoomStart = {
@@ -2425,6 +2451,41 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         showMessage(getString(R.string.lut_bake_cancelled))
     }
 
+    override fun onAutoOptimizeStarted() {
+        if (!isAlive()) return
+        autoProgressContainer.isVisible = true
+        autoProgress.progress = 0
+        autoProgressText.text = getString(R.string.auto_optimize_progress, 0)
+    }
+
+    override fun onAutoOptimizeProgress(progress: Float) {
+        if (!isAlive()) return
+        val percent = (progress.coerceIn(0f, 1f) * 100f).roundToInt()
+        autoProgress.progress = percent
+        autoProgressText.text = getString(R.string.auto_optimize_progress, percent)
+    }
+
+    override fun onAutoOptimizeSaved(uri: Uri) {
+        if (!isAlive()) return
+        autoProgressContainer.isVisible = false
+        latestMediaUri = uri
+        settingsStore.lastMediaUri = uri.toString()
+        refreshGalleryThumbnail()
+        showMessage(getString(R.string.auto_optimize_saved))
+    }
+
+    override fun onAutoOptimizeFailed(message: String) {
+        if (!isAlive()) return
+        autoProgressContainer.isVisible = false
+        showMessage(message)
+    }
+
+    override fun onAutoOptimizeCancelled() {
+        if (!isAlive()) return
+        autoProgressContainer.isVisible = false
+        showMessage(getString(R.string.auto_optimize_cancelled))
+    }
+
     override fun onRecordingStarted() {
         if (!isAlive()) return
         setRecordingUi(true)
@@ -2708,6 +2769,8 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             report?.stabilizationSupported == true && mode == CaptureMode.VIDEO
         switchGyro.isEnabled = advancedEnabled && gyroSupported && mode == CaptureMode.VIDEO
         switchSaveLutCopy.isEnabled = advancedEnabled && selectedPreset?.isIdentity == false
+        switchAutoOptimize.isEnabled = advancedEnabled
+        setSwitchSilently(switchAutoOptimize, autoOptimizeEnabled)
         switchFlatten.isEnabled = advancedEnabled
         switchAutoGrade.isEnabled = advancedEnabled
         switchAiFilter.isEnabled = advancedEnabled && useGl
@@ -2879,6 +2942,8 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             useGl && !simpleMode && aiFilterEnabled && mode == CaptureMode.PHOTO
         )
         updateEngineBakeLut()
+        // 简易模式与 Harmony 对齐：不生成 _AUTO 副本，退出简易模式后恢复用户开关。
+        engine.setAutoOptimizeEnabled(autoOptimizeEnabled && !simpleMode)
         applyOverlayState()
         btnPro.isVisible = !simpleMode
         applyBottomUi()

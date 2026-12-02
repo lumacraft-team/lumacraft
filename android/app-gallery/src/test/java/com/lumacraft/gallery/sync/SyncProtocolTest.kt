@@ -156,6 +156,21 @@ class SyncProtocolTest {
     }
 
     @Test
+    fun pairRequest_includesInstallDeviceIdForPerDeviceIsolation() {
+        val deviceId = "0123456789abcdef0123456789abcdef"
+        val json = JSONObject(
+            SyncProtocol.encodePairRequest(
+                "123456", "Pixel 9", deviceId = deviceId
+            )
+        )
+        assertEquals(deviceId, json.getString("deviceId"))
+
+        assertThrows(SyncProtocolException::class.java) {
+            SyncProtocol.encodePairRequest("123456", "Pixel 9", deviceId = "abc")
+        }
+    }
+
+    @Test
     fun pairResponse_parsesTokenAndServerName() {
         val credentials = SyncProtocol.parsePairResponse(
             """{"token":"$token64","serverName":"DESKTOP-XXX"}"""

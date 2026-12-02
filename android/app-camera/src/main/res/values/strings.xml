@@ -108,6 +108,15 @@
     <string name="lut_bake_busy">上一张 LUT 副本仍在生成，本次仅保存原图</string>
     <string name="lut_copy_requires_lut">请先选择一个非「原始」的 LUT</string>
 
+    <!-- 本地自动优化（_AUTO 副本） -->
+    <string name="auto_optimize_title">自动优化副本</string>
+    <string name="auto_optimize_progress">正在生成本地优化副本（最长边 4096）%1$d%%</string>
+    <string name="auto_optimize_cancel">取消</string>
+    <string name="auto_optimize_saved">优化副本 _AUTO 已保存，原图未修改</string>
+    <string name="auto_optimize_failed">自动优化失败：%1$s（原图已保留）</string>
+    <string name="auto_optimize_cancelled">已取消自动优化，原图已保留</string>
+    <string name="auto_optimize_busy">上一张自动优化仍在进行，本次仅保存原图</string>
+
     <!-- AI 自动滤镜 -->
     <string name="ai_filter_chip">AI 滤镜：%1$s · %2$s</string>
     <string name="ai_filter_manual_override">已暂停 AI 滤镜（本次拍摄）</string>
@@ -146,6 +155,8 @@
     <string name="settings_section_capture">拍摄</string>
     <string name="settings_save_lut_copy">同时保存 LUT 副本</string>
     <string name="settings_save_lut_copy_hint">后台生成，可取消；副本最长边 4096</string>
+    <string name="settings_auto_optimize">本地自动优化</string>
+    <string name="settings_auto_optimize_hint">拍照后另存 _AUTO 副本，原图保留；按内参/ISO/快门/白平衡处理，缺失参数自动跳过</string>
     <string name="settings_auto_grade">拍摄后自动调色建议</string>
     <string name="settings_auto_grade_hint">端侧分析拍摄结果并展示 3 条启发式建议；不上传原图，可关闭以省电</string>
     <string name="settings_photo_resolution">照片分辨率</string>

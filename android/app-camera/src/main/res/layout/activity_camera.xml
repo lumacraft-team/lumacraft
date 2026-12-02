@@ -808,6 +808,68 @@
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
+    <!-- 本地自动优化副本进度（与 LUT 副本独立，可取消）。 -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/auto_progress_container"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginStart="24dp"
+        android:layout_marginEnd="24dp"
+        android:layout_marginBottom="380dp"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone"
+        app:cardBackgroundColor="@color/lc_surface"
+        app:cardCornerRadius="16dp"
+        app:cardElevation="16dp"
+        app:strokeColor="@color/lc_outline"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/auto_optimize_title"
+                android:textColor="@color/lc_text_primary"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/auto_progress_text"
+                style="@style/LcCaptionText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                tools:text="正在生成本地优化副本 42%" />
+
+            <com.google.android.material.progressindicator.LinearProgressIndicator
+                android:id="@+id/auto_progress"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:indeterminate="false"
+                android:max="100"
+                app:indicatorColor="@color/lc_cyan"
+                app:trackColor="@color/lc_surface_elevated" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_cancel_auto"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end"
+                android:layout_marginTop="4dp"
+                android:text="@string/auto_optimize_cancel"
+                android:textColor="@color/lc_text_primary"
+                app:backgroundTint="@color/lc_surface_elevated"
+                app:cornerRadius="12dp" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
     <!-- 拍摄后 AutoGrade 建议（端侧启发式，最多 3 条）。 -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/auto_grade_card"
@@ -1184,6 +1246,32 @@
 
                             <com.google.android.material.switchmaterial.SwitchMaterial
                                 android:id="@+id/switch_save_lut_copy"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content" />
+                        </LinearLayout>
+
+                        <LinearLayout style="@style/LcSwitchRow">
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/settings_auto_optimize"
+                                    android:textColor="@color/lc_text_primary" />
+
+                                <TextView
+                                    style="@style/LcCaptionText"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/settings_auto_optimize_hint" />
+                            </LinearLayout>
+
+                            <com.google.android.material.switchmaterial.SwitchMaterial
+                                android:id="@+id/switch_auto_optimize"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content" />
                         </LinearLayout>

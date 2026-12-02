@@ -774,7 +774,7 @@ public sealed partial class PhoneSyncServer : IDisposable
         lock (_sync)
         {
             serverName = _settings.ServerName;
-            AddOrUpdateDeviceLocked(request.Device, token, now, p2pKey);
+            AddOrUpdateDeviceLocked(request.Device, request.DeviceId, token, now, p2pKey);
             _settings.LastConnection = now;
             if (useTicket)
             {
@@ -1125,7 +1125,12 @@ public sealed partial class PhoneSyncServer : IDisposable
         _settings.PairingCodeIssuedAt = issuedAt;
     }
 
-    private void AddOrUpdateDeviceLocked(string deviceName, string token, DateTimeOffset now, string p2pKey)
+    private void AddOrUpdateDeviceLocked(
+        string deviceName,
+        string? deviceId,
+        string token,
+        DateTimeOffset now,
+        string p2pKey)
     {
         string name = string.IsNullOrWhiteSpace(deviceName) ? "未知设备" : deviceName.Trim();
         if (name.Length > 80)
@@ -1133,21 +1138,43 @@ public sealed partial class PhoneSyncServer : IDisposable
             name = name[..80];
         }
 
-        PairedDeviceRecord? existing = _settings.Devices.FirstOrDefault(
-            device => string.Equals(device.Name, name, StringComparison.OrdinalIgnoreCase));
+        // 优先按安装级 deviceId 识别，避免两台同名手机互相覆盖 token/p2pKey。
+        // 旧记录没有 DeviceId 时，只允许同名旧记录升级一次；新记录不再按名称合并。
+        PairedDeviceRecord? existing = null;
+        if (!string.IsNullOrWhiteSpace(deviceId))
+        {
+            existing = _settings.Devices.FirstOrDefault(
+                device => string.Equals(device.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+            existing ??= _settings.Devices.FirstOrDefault(device =>
+                string.IsNullOrEmpty(device.DeviceId) &&
+                string.Equals(device.Name, name, StringComparison.OrdinalIgnoreCase));
+        }
+        else
+        {
+            // 旧客户端未提供 deviceId：保持按名称更新的兼容行为。
+            existing = _settings.Devices.FirstOrDefault(
+                device => string.Equals(device.Name, name, StringComparison.OrdinalIgnoreCase));
+        }
+
         if (existing is not null)
         {
-            // 同名设备重新配对：旧 token 立即失效，避免遗留多个有效 token
+            // 同一设备重新配对：旧 token 立即失效，p2pKey 每次重新生成。
             existing.Token = token;
             existing.PairedAt = now;
             existing.LastSeen = now;
             existing.P2PKey = p2pKey;
+            if (!string.IsNullOrWhiteSpace(deviceId))
+            {
+                existing.DeviceId = deviceId;
+                existing.Name = name;
+            }
             return;
         }
 
         _settings.Devices.Add(new PairedDeviceRecord
         {
             Token = token,
+            DeviceId = deviceId ?? string.Empty,
             Name = name,
             PairedAt = now,
             LastSeen = now,
@@ -1321,12 +1348,23 @@ public sealed partial class PhoneSyncServer : IDisposable
                 bleTicket = value.Length == 0 ? null : value;
             }
 
+            string? deviceId = null;
+            if (document.RootElement.TryGetProperty("deviceId", out JsonElement deviceIdElement) &&
+                deviceIdElement.ValueKind == JsonValueKind.String)
+            {
+                string value = (deviceIdElement.GetString() ?? string.Empty).Trim().ToLowerInvariant();
+                if (P2PKeyDerivation.IsHex(value, P2PProtocol.DeviceIdHexLength))
+                {
+                    deviceId = value;
+                }
+            }
+
             if (code is null && bleTicket is null)
             {
                 return null;
             }
 
-            return new PairRequest(code, device, clientKey, bleTicket);
+            return new PairRequest(code, device, clientKey, bleTicket, deviceId);
         }
         catch (JsonException)
         {

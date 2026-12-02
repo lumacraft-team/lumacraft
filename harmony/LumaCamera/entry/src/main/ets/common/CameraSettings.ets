@@ -27,6 +27,8 @@ export const KEY_FLASH_MODE: string = 'flashMode';
 export const KEY_SIMPLE_MODE: string = 'simpleMode';
 /** AI 自动滤镜：拍摄后端侧分析成片并自动套用 LUT 副本（非实时预览）。 */
 export const KEY_AI_FILTER: string = 'aiFilterEnabled';
+/** 本地自动优化：拍摄后按 EXIF/传感器参数另存 `_AUTO` 副本（原图只读），默认开启。 */
+export const KEY_AUTO_OPTIMIZE: string = 'autoOptimizeEnabled';
 
 /** 与 Android CameraSettingsStore 对齐的默认 LUT（原始/无调色）。 */
 export const DEFAULT_LUT_ID: string = 'identity';
@@ -56,7 +58,7 @@ export class CameraSettings {
       const keys: string[] = [
         KEY_SELECTED_ASPECT, KEY_SHOW_CAPTURE_INFO, KEY_GRID_ENABLED, KEY_GYRO_ENABLED, KEY_LEVEL_ENABLED,
         KEY_LUT_ID, KEY_LUT_STRENGTH, KEY_LUT_ENABLED, KEY_EV, KEY_FLASH_MODE,
-        KEY_SIMPLE_MODE, KEY_AI_FILTER
+        KEY_SIMPLE_MODE, KEY_AI_FILTER, KEY_AUTO_OPTIMIZE
       ];
       for (let i = 0; i < keys.length; i++) {
         try {

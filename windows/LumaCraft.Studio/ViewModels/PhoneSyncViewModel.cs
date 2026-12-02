@@ -159,7 +159,7 @@ public sealed class PhoneSyncViewModel : ObservableObject
             }
 
             return P2PListening
-                ? "AES-256-GCM 加密 · 64 KiB 分片 · 断点续传"
+                ? "端到端加密直连 · 支持断点续传"
                 : "手机仍可通过 HTTP 47821 上传；P2P 需要端口 47823 可用。";
         }
     }

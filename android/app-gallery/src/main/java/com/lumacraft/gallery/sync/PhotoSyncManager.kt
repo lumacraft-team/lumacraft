@@ -222,7 +222,8 @@ class PhotoSyncManager(
             code = if (ticket == null) code else "",
             deviceName = deviceName(),
             clientKey = clientKey,
-            bleTicket = ticket
+            bleTicket = ticket,
+            deviceId = store.deviceId
         )
         store.savePairing(
             ip = endpoint.ip,

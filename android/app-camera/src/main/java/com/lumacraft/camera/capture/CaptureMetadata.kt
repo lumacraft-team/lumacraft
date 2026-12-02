@@ -5,8 +5,10 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Environment
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.abs
 
 /** 拍摄位置；仅在原图 EXIF 已包含 GPS 时回填，本应用不主动申请定位权限。 */
 data class GpsLocation(val latitude: Double, val longitude: Double)
@@ -31,6 +33,49 @@ data class CaptureMetadata(
     val exposureCompensation: Float? = null,
     val flash: Boolean = false,
     val focusDistance: Float? = null,
+    /** 对焦距离（米），与 [focusDistance] 同义；新增显式字段便于新读取端使用。 */
+    val focusDistanceMeters: Float? = null,
+    /** 35mm 等效焦距；由物理焦距、传感器对角线与变焦比估算。 */
+    val focalLength35mm: Float? = null,
+    val sensorWidthMm: Float? = null,
+    val sensorHeightMm: Float? = null,
+    /** SENSOR_INFO_PIXEL_ARRAY_SIZE（仅记录，供诊断）。 */
+    val sensorPixelArrayWidth: Int? = null,
+    val sensorPixelArrayHeight: Int? = null,
+    /**
+     * LENS_INTRINSIC_CALIBRATION 的参考尺寸：SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE，
+     * 缺失时退回 ACTIVE_ARRAY/PIXEL_ARRAY。畸变校正按 输出尺寸/参考尺寸 缩放内参。
+     */
+    val intrinsicReferenceWidth: Int? = null,
+    val intrinsicReferenceHeight: Int? = null,
+    /**
+     * 处理后的 JPEG 是否已由 HAL 做过几何畸变校正
+     * （ACTIVE_ARRAY 与 PRE_CORRECTION_ACTIVE_ARRAY 不一致时为 true）。
+     * 为 true 时本地不再重复校正，避免二次畸变。
+     */
+    val distortionAlreadyCorrected: Boolean? = null,
+    val principalPointX: Float? = null,
+    val principalPointY: Float? = null,
+    val focalLengthPxX: Float? = null,
+    val focalLengthPxY: Float? = null,
+    val skew: Float? = null,
+    /**
+     * 畸变系数 [k1, k2, k3, p1, p2]（OpenCV/设计文档约定）。
+     * Camera2 LENS_DISTORTION 为 5 项；少数 OEM 返回旧 radialDistortion 风格
+     * 6 项 [κ0, k1, k2, k3, p1, p2] 时，读取端校验 κ0≈1 后去掉常数项。
+     */
+    val distortion: List<Float>? = null,
+    val minFocusDistanceDiopters: Float? = null,
+    /** 白平衡色调（绿-洋红轴）；Android 无公开 API 时为空。 */
+    val wbTint: Float? = null,
+    /** 拍摄瞬间 Camera2 白平衡增益（仅为诊断记录，JPEG 已应用过）。 */
+    val wbGainR: Float? = null,
+    val wbGainB: Float? = null,
+    val sceneMode: Int? = null,
+    /** `_AUTO` 副本是否已成功生成；原图元数据保持 null。 */
+    val autoOptimizeApplied: Boolean? = null,
+    /** `_AUTO` 副本的参数快照/跳过原因（紧凑 JSON 字符串，最多 4000 字符）。 */
+    val autoOptimizeProfile: String? = null,
     val width: Int = 0,
     val height: Int = 0,
     val orientation: Int = 0,
@@ -58,6 +103,37 @@ data class CaptureMetadata(
         putFinite(json, "exposureCompensation", exposureCompensation?.toDouble(), -30.0, 30.0)
         json.put("flash", flash)
         putFinite(json, "focusDistance", focusDistance?.toDouble(), 0.0, 1_000_000.0)
+        putFinite(json, "focusDistanceMeters", focusDistanceMeters?.toDouble(), 0.0, 1_000_000.0)
+        putFinite(json, "focalLength35mm", focalLength35mm?.toDouble(), 0.0, 100_000.0)
+        putFinite(json, "sensorWidthMm", sensorWidthMm?.toDouble(), 0.0, 1000.0)
+        putFinite(json, "sensorHeightMm", sensorHeightMm?.toDouble(), 0.0, 1000.0)
+        putPositiveInt(json, "sensorPixelArrayWidth", sensorPixelArrayWidth)
+        putPositiveInt(json, "sensorPixelArrayHeight", sensorPixelArrayHeight)
+        putPositiveInt(json, "intrinsicReferenceWidth", intrinsicReferenceWidth)
+        putPositiveInt(json, "intrinsicReferenceHeight", intrinsicReferenceHeight)
+        distortionAlreadyCorrected?.let { json.put("distortionAlreadyCorrected", it) }
+        putFinite(json, "principalPointX", principalPointX?.toDouble(), -100_000.0, 100_000.0)
+        putFinite(json, "principalPointY", principalPointY?.toDouble(), -100_000.0, 100_000.0)
+        putFinite(json, "focalLengthPxX", focalLengthPxX?.toDouble(), 0.0, 1_000_000.0)
+        putFinite(json, "focalLengthPxY", focalLengthPxY?.toDouble(), 0.0, 1_000_000.0)
+        putFinite(json, "skew", skew?.toDouble(), -100.0, 100.0)
+        putDistortion(json, distortion)
+        putFinite(json, "minFocusDistanceDiopters", minFocusDistanceDiopters?.toDouble(), 0.0, 1000.0)
+        putFinite(json, "wbTint", wbTint?.toDouble(), -100.0, 100.0)
+        putFinite(json, "wbGainR", wbGainR?.toDouble(), 0.0, 10.0)
+        putFinite(json, "wbGainB", wbGainB?.toDouble(), 0.0, 10.0)
+        sceneMode?.takeIf { it >= 0 }?.let { json.put("sceneMode", it) }
+        autoOptimizeApplied?.let { json.put("autoOptimizeApplied", it) }
+        if (!autoOptimizeProfile.isNullOrBlank()) {
+            val capped = autoOptimizeProfile.take(MAX_PROFILE_CHARS)
+            // 优先写成嵌套 JSON 对象；解析失败（截断/旧格式）时退回字符串，读取端两种都接受。
+            val parsed = try {
+                JSONObject(capped)
+            } catch (e: Exception) {
+                null
+            }
+            json.put("autoOptimizeProfile", parsed ?: capped)
+        }
         json.put("width", width.coerceIn(0, 100_000))
         json.put("height", height.coerceIn(0, 100_000))
         json.put("orientation", normalizeOrientation(orientation))
@@ -131,6 +207,57 @@ data class CaptureMetadata(
                     flash = json.optBoolean("flash", false),
                     focusDistance = json.optDouble("focusDistance", Double.NaN)
                         .takeIf { it.isFinite() && it in 0.0..1_000_000.0 }?.toFloat(),
+                    focusDistanceMeters = json.optDouble("focusDistanceMeters", Double.NaN)
+                        .takeIf { it.isFinite() && it in 0.0..1_000_000.0 }?.toFloat(),
+                    focalLength35mm = json.optDouble("focalLength35mm", Double.NaN)
+                        .takeIf { it.isFinite() && it in 0.0..100_000.0 }?.toFloat(),
+                    sensorWidthMm = json.optDouble("sensorWidthMm", Double.NaN)
+                        .takeIf { it.isFinite() && it in 0.0..1000.0 }?.toFloat(),
+                    sensorHeightMm = json.optDouble("sensorHeightMm", Double.NaN)
+                        .takeIf { it.isFinite() && it in 0.0..1000.0 }?.toFloat(),
+                    sensorPixelArrayWidth = json.optInt("sensorPixelArrayWidth", -1)
+                        .takeIf { it in 1..100_000 },
+                    sensorPixelArrayHeight = json.optInt("sensorPixelArrayHeight", -1)
+                        .takeIf { it in 1..100_000 },
+                    intrinsicReferenceWidth = json.optInt("intrinsicReferenceWidth", -1)
+                        .takeIf { it in 1..100_000 },
+                    intrinsicReferenceHeight = json.optInt("intrinsicReferenceHeight", -1)
+                        .takeIf { it in 1..100_000 },
+                    distortionAlreadyCorrected = if (json.has("distortionAlreadyCorrected")) {
+                        json.optBoolean("distortionAlreadyCorrected", false)
+                    } else {
+                        null
+                    },
+                    principalPointX = json.optDouble("principalPointX", Double.NaN)
+                        .takeIf { it.isFinite() && it in -100_000.0..100_000.0 }?.toFloat(),
+                    principalPointY = json.optDouble("principalPointY", Double.NaN)
+                        .takeIf { it.isFinite() && it in -100_000.0..100_000.0 }?.toFloat(),
+                    focalLengthPxX = json.optDouble("focalLengthPxX", Double.NaN)
+                        .takeIf { it.isFinite() && it in 0.0..1_000_000.0 }?.toFloat(),
+                    focalLengthPxY = json.optDouble("focalLengthPxY", Double.NaN)
+                        .takeIf { it.isFinite() && it in 0.0..1_000_000.0 }?.toFloat(),
+                    skew = json.optDouble("skew", Double.NaN)
+                        .takeIf { it.isFinite() && it in -100.0..100.0 }?.toFloat(),
+                    distortion = parseDistortion(json.optJSONArray("distortion")),
+                    minFocusDistanceDiopters = json.optDouble(
+                        "minFocusDistanceDiopters", Double.NaN
+                    ).takeIf { it.isFinite() && it in 0.0..1000.0 }?.toFloat(),
+                    wbTint = json.optDouble("wbTint", Double.NaN)
+                        .takeIf { it.isFinite() && it in -100.0..100.0 }?.toFloat(),
+                    wbGainR = json.optDouble("wbGainR", Double.NaN)
+                        .takeIf { it.isFinite() && it in 0.0..10.0 }?.toFloat(),
+                    wbGainB = json.optDouble("wbGainB", Double.NaN)
+                        .takeIf { it.isFinite() && it in 0.0..10.0 }?.toFloat(),
+                    sceneMode = json.optInt("sceneMode", -1).takeIf { it >= 0 },
+                    autoOptimizeApplied = if (json.has("autoOptimizeApplied")) {
+                        json.optBoolean("autoOptimizeApplied", false)
+                    } else {
+                        null
+                    },
+                    autoOptimizeProfile = (
+                        json.optJSONObject("autoOptimizeProfile")?.toString()
+                            ?: json.optString("autoOptimizeProfile", "")
+                        ).takeIf { it.isNotBlank() }?.take(MAX_PROFILE_CHARS),
                     width = json.optInt("width", 0).coerceIn(0, 100_000),
                     height = json.optInt("height", 0).coerceIn(0, 100_000),
                     orientation = normalizeOrientation(json.optInt("orientation", 0)),
@@ -155,6 +282,36 @@ data class CaptureMetadata(
         }
 
         private const val MAX_JSON_CHARS = 16 * 1024
+        private const val MAX_PROFILE_CHARS = 4000
+
+        private fun putPositiveInt(json: JSONObject, key: String, value: Int?) {
+            val v = value ?: return
+            if (v <= 0 || v > 100_000) return
+            json.put(key, v)
+        }
+
+        private fun putDistortion(json: JSONObject, distortion: List<Float>?) {
+            val values = distortion ?: return
+            if (values.size < 5) return
+            val array = JSONArray()
+            for (i in 0 until 5) {
+                val value = values[i]
+                if (!value.isFinite() || abs(value) > 100f) return
+                array.put(value.toDouble())
+            }
+            json.put("distortion", array)
+        }
+
+        private fun parseDistortion(array: JSONArray?): List<Float>? {
+            if (array == null || array.length() < 5) return null
+            val values = ArrayList<Float>(5)
+            for (i in 0 until 5) {
+                val value = array.optDouble(i, Double.NaN)
+                if (!value.isFinite() || abs(value) > 100.0) return null
+                values.add(value.toFloat())
+            }
+            return values
+        }
 
         private fun putFinite(
             json: JSONObject,

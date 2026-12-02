@@ -316,6 +316,7 @@ interface ErrorJson {
 interface PairRequestJson {
   code?: string;
   device: string;
+  deviceId?: string;
   clientKey?: string;
   bleTicket?: string;
 }
@@ -416,6 +417,22 @@ export function parsePingResponse(raw: string): SyncPingInfo {
   return new SyncPingInfo(service, version, name);
 }
 
+/** 安装级设备 ID：16 字节随机数的小写十六进制（32 字符）。 */
+function isValidDeviceId(value: string): boolean {
+  if (value.length !== 32) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    const isDigit = code >= 48 && code <= 57;
+    const isHexLetter = code >= 97 && code <= 102;
+    if (!isDigit && !isHexLetter) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * 构造 POST /api/pair 的 JSON 请求体（P2P v2）。
  *
@@ -423,7 +440,7 @@ export function parsePingResponse(raw: string): SyncPingInfo {
  * 电脑据此与 serverKey 派生 p2pKey。空字段不写入 JSON。
  */
 export function encodePairRequest(code: string, device: string,
-  clientKey: string = '', bleTicket: string = ''): string {
+  clientKey: string = '', bleTicket: string = '', deviceId: string = ''): string {
   const ticket = bleTicket.trim().toLowerCase();
   const normalizedCode = code.trim();
   if (normalizedCode.length === 0 && ticket.length === 0) {
@@ -433,6 +450,14 @@ export function encodePairRequest(code: string, device: string,
     throw new SyncProtocolError('bleTicket 必须是 16 位十六进制');
   }
   const request: PairRequestJson = { device: device };
+  // 安装级设备 ID 只用于电脑区分同名设备；非密钥，不显示、不写日志。
+  const normalizedDeviceId = deviceId.trim().toLowerCase();
+  if (normalizedDeviceId.length > 0) {
+    if (!isValidDeviceId(normalizedDeviceId)) {
+      throw new SyncProtocolError('deviceId 必须是 32 位十六进制');
+    }
+    request.deviceId = normalizedDeviceId;
+  }
   if (normalizedCode.length > 0) {
     request.code = normalizedCode;
   }

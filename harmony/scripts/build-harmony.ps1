@@ -48,9 +48,20 @@ foreach ($name in $projects) {
     Write-Host "Building $name ($BuildMode) ..." -ForegroundColor Cyan
     Push-Location $dir
     try {
-        & $hvigorw --mode module -p product=default -p buildMode=$BuildMode assembleHap --no-daemon
-        if ($LASTEXITCODE -ne 0) {
-            throw "$name build failed with exit code $LASTEXITCODE"
+        # hvigor 会把 release 混淆提示/弃用警告写到 stderr；PowerShell 5.1 在
+        # ErrorActionPreference=Stop 下会把原生 stderr 当成终止错误，导致构建被误判失败。
+        # 这里临时降级为 Continue，只以进程退出码判断构建结果。
+        $previousErrorAction = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & $hvigorw --mode module -p product=default -p buildMode=$BuildMode assembleHap --no-daemon
+            $exitCode = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $previousErrorAction
+        }
+        if ($exitCode -ne 0) {
+            throw "$name build failed with exit code $exitCode"
         }
     }
     finally {

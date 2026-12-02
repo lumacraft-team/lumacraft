@@ -45,6 +45,9 @@ public static class P2PProtocol
     /// <summary>transferId 的十六进制字符数（SHA-256 前 16 字节）。</summary>
     public const int TransferIdHexLength = 32;
 
+    /// <summary>手机安装级设备 ID 的十六进制字符数（16 字节）。</summary>
+    public const int DeviceIdHexLength = 32;
+
     /// <summary>BLE 配对票据的十六进制字符数（8 字节）。</summary>
     public const int TicketHexLength = 16;
 

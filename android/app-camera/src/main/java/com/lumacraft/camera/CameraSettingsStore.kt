@@ -82,6 +82,14 @@ class CameraSettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_AI_LUT_COPY, true)
         set(value) = prefs.edit().putBoolean(KEY_AI_LUT_COPY, value).apply()
 
+    /**
+     * 本地自动优化：拍照后按相机内参/EXIF 生成 `_AUTO` 副本，原图永久保留。
+     * 默认开启；缺失参数时由 AutoOptimizer 跳过对应阶段。
+     */
+    var autoOptimizeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_OPTIMIZE, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_OPTIMIZE, value).apply()
+
     var peakingThresholdPercent: Int
         get() = prefs.getInt(KEY_PEAKING_THRESHOLD, 12).coerceIn(1, 40)
         set(value) = prefs.edit().putInt(KEY_PEAKING_THRESHOLD, value.coerceIn(1, 40)).apply()
@@ -207,6 +215,7 @@ class CameraSettingsStore(context: Context) {
         private const val KEY_SAVE_LUT_COPY = "save_lut_copy"
         private const val KEY_AI_FILTER = "ai_filter"
         private const val KEY_AI_LUT_COPY = "ai_lut_copy"
+        private const val KEY_AUTO_OPTIMIZE = "auto_optimize"
         private const val KEY_GYRO = "gyro_record"
         private const val KEY_PEAKING_THRESHOLD = "peaking_threshold"
         private const val KEY_ZEBRA_THRESHOLD = "zebra_threshold"

@@ -50,6 +50,19 @@ class CameraOverlayView @JvmOverloads constructor(
             }
         }
 
+    /**
+     * 本地自动优化开启时，即使不显示水平仪也采样重力方向，
+     * 供拍照瞬间的 `_AUTO` 小角度横滚校正使用；不绘制任何指示。
+     */
+    var rollTrackingEnabled: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                updateSensorRegistration()
+                invalidate()
+            }
+        }
+
     /** 取景框宽高比（传感器横向定义）；0 表示使用整个 Overlay 区域。 */
     var viewfinderAspect: Float = 0f
         set(value) {
@@ -93,7 +106,10 @@ class CameraOverlayView @JvmOverloads constructor(
 
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    @Volatile
     private var rollDegrees = 0f
+
+    @Volatile
     private var hasGravity = false
 
     private var focusX = -1f
@@ -106,7 +122,7 @@ class CameraOverlayView @JvmOverloads constructor(
 
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
-            if (!levelEnabled || event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
+            if (!isTrackingEnabled() || event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
             val ax = event.values[0]
             val ay = event.values[1]
             // 仅当重力在屏幕平面有足够分量时才计算，避免平放桌面时角度抖动。
@@ -146,7 +162,8 @@ class CameraOverlayView @JvmOverloads constructor(
             while (raw > 90f) raw -= 180f
             while (raw < -90f) raw += 180f
             rollDegrees = raw.takeIf { it.isFinite() } ?: 0f
-            invalidate()
+            // 仅为自动优化采样时不重绘（水平仪隐藏），避免每帧无效 invalidate。
+            if (levelEnabled) invalidate()
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
@@ -155,6 +172,17 @@ class CameraOverlayView @JvmOverloads constructor(
     }
 
     val isLevelAvailable: Boolean get() = accelerometer != null
+
+    /**
+     * 当前画面地平线倾斜角（顺时针为正），供 `_AUTO` 副本的小角度横滚校正使用。
+     * 水平仪或自动优化横滚跟踪任一开启即可；无重力分量/无加速度计时返回 null，
+     * 优化器会跳过该阶段并在参数快照中记录原因。
+     */
+    val currentRollDegrees: Float?
+        get() = if (isTrackingEnabled() && hasGravity && isLevelAvailable) rollDegrees else null
+
+    /** 水平仪显示或自动优化横滚采样任一需要加速度计时注册传感器。 */
+    private fun isTrackingEnabled(): Boolean = levelEnabled || rollTrackingEnabled
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -209,7 +237,7 @@ class CameraOverlayView @JvmOverloads constructor(
         val manager = sensorManager ?: return
         val sensor = accelerometer ?: return
         manager.unregisterListener(sensorListener)
-        if (levelEnabled && isAttachedToWindow) {
+        if (isTrackingEnabled() && isAttachedToWindow) {
             try {
                 manager.registerListener(sensorListener, sensor, SensorManager.SENSOR_DELAY_UI)
             } catch (e: Exception) {

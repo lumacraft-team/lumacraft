@@ -11,6 +11,12 @@ public sealed class PairedDeviceRecord
     /// <summary>64 位十六进制配对 token。</summary>
     public string Token { get; set; } = string.Empty;
 
+    /// <summary>
+    /// 手机安装级随机 ID（32 位十六进制，来自配对请求的 deviceId）。
+    /// 用于区分同名设备，确保每对设备独立保存 token/p2pKey；旧记录可为空。
+    /// </summary>
+    public string DeviceId { get; set; } = string.Empty;
+
     /// <summary>设备显示名（来自配对请求的 device 字段）。</summary>
     public string Name { get; set; } = string.Empty;
 
@@ -133,9 +139,17 @@ public sealed class PhoneSyncSettings
                 name = name[..80];
             }
 
+            string deviceId = (device.DeviceId ?? string.Empty).Trim().ToLowerInvariant();
+            if (!P2PKeyDerivation.IsHex(deviceId, P2PProtocol.DeviceIdHexLength))
+            {
+                // 旧记录没有设备 ID：保留为空，重配对时按名称升级并写入。
+                deviceId = string.Empty;
+            }
+
             cleaned.Add(new PairedDeviceRecord
             {
                 Token = token.ToLowerInvariant(),
+                DeviceId = deviceId,
                 Name = name,
                 PairedAt = device.PairedAt,
                 LastSeen = device.LastSeen,

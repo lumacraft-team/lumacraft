@@ -451,7 +451,8 @@ export class PhotoSyncManager {
       hasTicket ? '' : code,
       this.deviceName(),
       clientKey,
-      hasTicket ? ticket : ''
+      hasTicket ? ticket : '',
+      this.store.deviceId
     );
     let p2pKey = credentials.p2pKey;
     if (p2pKey.length === 0) {

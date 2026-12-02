@@ -321,7 +321,11 @@ export class SceneAnalyzer {
     return hue;
   }
 
-  private static isSkinPixel(r: number, g: number, b: number, saturation: number): boolean {
+  /**
+   * 肤色规则（YCbCr + 饱和度约束）。公开给本地自动优化器复用，
+   * 用于白平衡/降噪/锐化的肤色保护，避免维护两套阈值。
+   */
+  static isSkinPixel(r: number, g: number, b: number, saturation: number): boolean {
     if (saturation < 0.06 || saturation > 0.78) {
       return false;
     }

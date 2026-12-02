@@ -12,6 +12,7 @@ import {
   CameraSettings,
   DEFAULT_LUT_ID,
   KEY_AI_FILTER,
+  KEY_AUTO_OPTIMIZE,
   KEY_EV,
   KEY_FLASH_MODE,
   KEY_GRID_ENABLED,
@@ -29,6 +30,12 @@ import { GyroProbeReport, GyroRecorder } from '../common/GyroRecorder';
 import { Interop } from '../common/Interop';
 import { Lut3D, LutPresetInfo, LutPresets, LutProcessor, MAX_LUT_PIXELS } from '../common/Lut';
 import { MediaLib } from '../common/MediaLib';
+import {
+  CaptureRollProbe,
+  PhotoOptimizeOptions,
+  PhotoOptimizeResult,
+  PhotoOptimizer
+} from '../common/PhotoOptimizer';
 import { SafeArea } from '../common/SafeArea';
 import { SceneAnalyzer, SceneLutChoice, SceneLutMapper, sceneLabel } from '../common/SceneAnalyzer';
 import {
@@ -110,6 +117,9 @@ struct CameraPage {
   /** AI 自动滤镜：拍摄后分析成片并生成自动调色副本（非实时预览）。 */
   @State aiFilterEnabled: boolean = true;
   @State aiNote: string = '';
+  /** 本地自动优化：按 EXIF/传感器参数另存 `_AUTO` 副本，默认开启。 */
+  @State autoOptimizeEnabled: boolean = true;
+  @State autoNote: string = '';
   @State processingTitle: string = '正在应用 LUT';
   @State capturing: boolean = false;
   @State processing: boolean = false;
@@ -233,6 +243,9 @@ struct CameraPage {
   private gyroRecorder: GyroRecorder | undefined = undefined;
   private gyroStartTask: Promise<void> = Promise.resolve();
   private gyroCaptureRequested: boolean = false;
+  /** 自动优化横滚采样：只在快门按下到照片返回的窗口内订阅加速度计。 */
+  private rollProbe: CaptureRollProbe = new CaptureRollProbe();
+  private captureAutoOptimizeRequested: boolean = false;
   private captureBaseTitle: string = '';
   private photoWidth: number = 0;
   private photoHeight: number = 0;
@@ -272,6 +285,7 @@ struct CameraPage {
     this.clearInteractionTimers();
     this.capturing = false;
     this.photoProcessing = false;
+    this.rollProbe.cancel();
     this.releaseGyroOnHide();
     this.releaseCamera();
     this.releaseThumbnail();
@@ -298,6 +312,7 @@ struct CameraPage {
     this.clearInteractionTimers();
     this.capturing = false;
     this.photoProcessing = false;
+    this.rollProbe.cancel();
     this.releaseGyroOnHide();
     this.releaseCamera();
   }
@@ -462,6 +477,8 @@ struct CameraPage {
     this.lutEnabled = CameraSettings.getBoolean(KEY_LUT_ENABLED, false);
     // AI 自动滤镜默认关闭；只有用户显式开启后才在拍摄后生成自动调色副本。
     this.aiFilterEnabled = CameraSettings.getBoolean(KEY_AI_FILTER, true);
+    // 本地自动优化默认开启；用户可关闭，简易模式下与 LUT/AI 一样不参与。
+    this.autoOptimizeEnabled = CameraSettings.getBoolean(KEY_AUTO_OPTIMIZE, true);
     // EV 持久化的是 EV 值（与 Android manualSettings.evIndex 的语义对应）；默认 0。
     this.evValue = CameraSettings.getNumber(KEY_EV, 0);
     // 闪光灯默认 AUTO，与 Android ImageCapture.FLASH_MODE_AUTO 对齐。
@@ -1064,6 +1081,8 @@ struct CameraPage {
     this.captureBaseTitle = `LumaCraft_${Date.now()}`;
     this.latestGyroFile = '';
     this.latestMetadataFile = '';
+    // 新一张照片开始时清除上一张的自动优化提示，避免状态行误指当前照片。
+    this.autoNote = '';
     this.lastIso = 0;
     this.lastShutterNs = 0;
     this.lastAperture = 0;
@@ -1073,6 +1092,11 @@ struct CameraPage {
     if (this.gyroCaptureRequested) {
       // 不 await：传感器启动约几十毫秒，不应阻塞快门；stop() 会等待启动任务完成。
       this.startGyroForCapture(this.captureBaseTitle);
+    }
+    // 自动优化只在快门按下到照片返回的窗口内采样横滚；不阻塞拍照。
+    this.captureAutoOptimizeRequested = this.effectiveAutoOptimizeEnabled();
+    if (this.captureAutoOptimizeRequested) {
+      this.rollProbe.start();
     }
     try {
       const settings: camera.PhotoCaptureSetting = {
@@ -1091,6 +1115,8 @@ struct CameraPage {
     } catch (error) {
       this.capturing = false;
       this.clearCaptureWatchdog();
+      this.rollProbe.cancel();
+      this.captureAutoOptimizeRequested = false;
       await this.stopGyroRecording(false);
       this.toast(`拍照失败：${this.mapCameraError(error as Object)}`);
       Logger.error(TAG, `拍照失败：${formatError(error as Object)}`);
@@ -1124,6 +1150,8 @@ struct CameraPage {
       return;
     }
     this.photoProcessing = true;
+    // 照片回调已到达：拍照看门狗只负责“迟迟拿不到结果”，不应在后续优化/调色期间误触发。
+    this.clearCaptureWatchdog();
     let jpeg: ArrayBuffer | undefined = undefined;
     try {
       const component: ArrayBuffer = await MediaLib.getPhotoJpeg(photo, 8000);
@@ -1143,16 +1171,21 @@ struct CameraPage {
 
     try {
       if (jpeg !== undefined) {
+        // 横滚角在读取 JPEG 后立即冻结，避免等待陀螺仪收尾时用户移动手机影响校正方向。
+        const rollDegrees: number = this.rollProbe.stop();
         // 拍照已成功，保留拍照窗口内记录的陀螺仪 CSV；随后再处理高开销的 LUT。
         const gyroFile: string = this.gyroCaptureRequested ? await this.stopGyroRecording(true) : '';
-        await this.processCapturedJpeg(jpeg, this.captureBaseTitle, gyroFile);
+        await this.processCapturedJpeg(jpeg, this.captureBaseTitle, gyroFile, rollDegrees);
       } else {
+        this.rollProbe.cancel();
         await this.stopGyroRecording(false);
       }
     } catch (error) {
       Logger.error(TAG, `照片处理失败：${formatError(error as Object)}`);
       this.toast(`照片处理失败：${formatError(error as Object)}`);
     } finally {
+      this.rollProbe.cancel();
+      this.captureAutoOptimizeRequested = false;
       this.gyroCaptureRequested = false;
       this.photoProcessing = false;
       this.capturing = false;
@@ -1161,7 +1194,7 @@ struct CameraPage {
   }
 
   private async processCapturedJpeg(jpeg: ArrayBuffer, baseTitle: string,
-    gyroFile: string): Promise<void> {
+    gyroFile: string, rollDegrees: number): Promise<void> {
     // 缩略图属于“锦上添花”，失败不阻塞保存
     try {
       const thumbnail: image.PixelMap = await MediaLib.decodeJpeg(jpeg, 220);
@@ -1173,6 +1206,12 @@ struct CameraPage {
     const originalUri: string = await MediaLib.saveImageBuffer(this.context, jpeg, baseTitle);
     this.lastPhotoUri = originalUri;
     Logger.info(TAG, `原图已保存：${originalUri}`);
+
+    // 原图保存成功后才运行高开销的本地自动优化；失败/取消只提示，不阻塞原图与后续副本。
+    let autoResult: PhotoOptimizeResult | undefined = undefined;
+    if (this.captureAutoOptimizeRequested && !this.destroyed) {
+      autoResult = await this.runAutoOptimize(jpeg, baseTitle, rollDegrees);
+    }
 
     // EXIF + 旁车属于附加信息，失败不能影响成片；缺失字段保持 0/空，UI 显示“—”。
     try {
@@ -1210,6 +1249,12 @@ struct CameraPage {
       if (gyroFile.length > 0) {
         metadata.gyroCsv = gyroFile;
       }
+      // 自动优化参数快照（来源标签/跳过阶段/耗时）；旧版本旁车没有这些可选字段。
+      if (autoResult !== undefined) {
+        metadata.autoOptimizeApplied = autoResult.ok;
+        metadata.autoOptimizeNotes = autoResult.note;
+        metadata.autoOptimizeParameters = autoResult.parameters;
+      }
       const sidecar: string = await CaptureMetadata.writeSidecar(this.context, baseTitle, metadata);
       if (sidecar.length > 0) {
         this.latestMetadataFile = sidecar;
@@ -1219,6 +1264,10 @@ struct CameraPage {
       Logger.warn(TAG, `构建拍摄信息失败：${formatError(error as Object)}`);
     }
 
+    // 用户取消的是整段拍后处理：原图与旁车已保留，不再继续生成 AI/LUT 副本。
+    if (autoResult !== undefined && autoResult.cancelled) {
+      return;
+    }
     if (this.effectiveAiEnabled() && !this.destroyed) {
       // AI 自动滤镜优先：分析成片后生成自动调色副本，原图始终保留；
       // 手动 LUT 选择与设置不被修改，关闭 AI 后继续按手动选择生成副本。
@@ -1227,10 +1276,60 @@ struct CameraPage {
       await this.bakeLutCopy(jpeg, baseTitle);
     } else {
       let message: string = '已保存到系统相册';
+      if (autoResult !== undefined && autoResult.ok) {
+        message += ' · 已另存 _AUTO 副本';
+      }
       if (gyroFile.length > 0) {
         message += ' · 陀螺仪 CSV 已记录';
       }
       this.toast(message);
+    }
+  }
+
+  /**
+   * 本地自动优化：复用 PhotoOptimizer 在像素副本上完成降噪/色调/WB/锐化/小角度横滚校正，
+   * 另存 `_AUTO` 副本。原图已在调用前保存且不会被修改；失败/取消只更新状态提示。
+   */
+  private async runAutoOptimize(jpeg: ArrayBuffer, baseTitle: string,
+    rollDegrees: number): Promise<PhotoOptimizeResult> {
+    const token: CancelToken = new CancelToken();
+    this.processingToken = token;
+    this.processing = true;
+    this.processingTitle = '正在本地自动优化';
+    this.progress = 0;
+    try {
+      const options: PhotoOptimizeOptions = new PhotoOptimizeOptions();
+      options.rollDegrees = rollDegrees;
+      options.rollSource = Number.isFinite(rollDegrees) ? '加速度计（拍摄时）' : '';
+      options.manualKelvin = 0;
+      const result: PhotoOptimizeResult = await PhotoOptimizer.optimize(
+        this.context, jpeg, baseTitle, options, token, (ratio: number): void => {
+          this.progress = Math.round(ratio * 100);
+        });
+      this.autoNote = result.note;
+      if (result.ok) {
+        Logger.info(TAG, result.note);
+      } else if (result.cancelled) {
+        Logger.info(TAG, result.note);
+      } else {
+        Logger.warn(TAG, result.note);
+      }
+      this.toast(result.note);
+      return result;
+    } catch (error) {
+      // PhotoOptimizer 设计为不抛异常；这里仍兜底，保证拍摄流程不被优化器打断。
+      const result: PhotoOptimizeResult = new PhotoOptimizeResult();
+      result.error = formatError(error as Object);
+      result.note = `本地自动优化失败，原图已保留：${result.error}`;
+      this.autoNote = result.note;
+      Logger.warn(TAG, result.note);
+      this.toast(result.note);
+      return result;
+    } finally {
+      this.processing = false;
+      this.progress = 0;
+      this.processingToken = undefined;
+      this.processingTitle = '正在应用 LUT';
     }
   }
 
@@ -1429,6 +1528,8 @@ struct CameraPage {
     this.capturing = false;
     this.photoProcessing = false;
     this.clearCaptureWatchdog();
+    this.rollProbe.cancel();
+    this.captureAutoOptimizeRequested = false;
     this.discardGyroQuietly();
     this.toast(message);
   }
@@ -1439,6 +1540,8 @@ struct CameraPage {
       if (this.capturing) {
         this.capturing = false;
         this.photoProcessing = false;
+        this.rollProbe.cancel();
+        this.captureAutoOptimizeRequested = false;
         this.discardGyroQuietly();
         this.toast('拍照结果返回超时，请重试');
       }
@@ -1585,6 +1688,24 @@ struct CameraPage {
 
   private effectiveAiEnabled(): boolean {
     return this.aiFilterEnabled && !this.simpleMode;
+  }
+
+  /**
+   * 本地自动优化开关（持久化）。只决定拍摄后是否另存 `_AUTO` 副本，
+   * 不修改原图、手动 LUT 或 AI 设置；简易模式下与 LUT/AI 一样不参与。
+   */
+  private setAutoOptimizeEnabled(enabled: boolean): void {
+    this.autoOptimizeEnabled = enabled;
+    CameraSettings.setBoolean(KEY_AUTO_OPTIMIZE, enabled);
+    if (!enabled) {
+      this.autoNote = '';
+    }
+    this.refreshCaptureInfo();
+    this.toast(enabled ? '本地自动优化已开启：拍摄后另存 _AUTO 副本' : '已关闭本地自动优化');
+  }
+
+  private effectiveAutoOptimizeEnabled(): boolean {
+    return this.autoOptimizeEnabled && !this.simpleMode;
   }
 
   private startLiveInfoTimer(): void {
@@ -1838,6 +1959,12 @@ struct CameraPage {
     lines.push(`AI 滤镜 ${this.aiFilterEnabled
       ? (this.simpleMode ? '开启（简易模式不应用）' : '开启 · 拍摄后自动应用')
       : '关闭'}`);
+    lines.push(`本地自动优化 ${this.autoOptimizeEnabled
+      ? (this.simpleMode ? '开启（简易模式不应用）' : '开启 · 另存 _AUTO 副本')
+      : '关闭'}${this.autoNote.length > 0 ? ' · ' + this.autoNote : ''}`);
+    if (this.autoOptimizeEnabled) {
+      lines.push('自动优化跳过：镜头畸变/COLOR_CORRECTION_GAINS（Harmony 无公开 API，详见旁车）');
+    }
     lines.push(`陀螺仪 ${this.latestGyroFile.length > 0 ? this.latestGyroFile : '—'}`);
     if (this.latestMetadataFile.length > 0) {
       lines.push(`拍摄信息 ${this.latestMetadataFile}`);
@@ -2900,6 +3027,19 @@ struct CameraPage {
             .backgroundColor('rgba(8,10,15,0.72)')
         }
 
+        // 本地自动优化结果提示（非阻塞状态行；失败/取消同样说明原图已保留）。
+        if (this.autoNote.length > 0 && !this.simpleMode) {
+          Text(this.autoNote)
+            .fontSize(9)
+            .fontColor('#A7F3D0')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 300 })
+            .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+            .borderRadius(8)
+            .backgroundColor('rgba(8,10,15,0.72)')
+        }
+
         if (this.gyroActive) {
           Row({ space: 5 }) {
             Row()
@@ -3450,6 +3590,16 @@ struct CameraPage {
           .fontColor('#8B96B2')
           .width('100%')
 
+        this.SettingsSectionTitle('本地自动优化')
+        this.AutoOptimizeToggleRow()
+        Text('使用 EXIF 的 ISO/快门/光圈/焦距/白平衡/闪光/场景与实际拍摄横滚角，执行降噪、高光保护、' +
+          '白平衡、锐化与小角度水平校正，另存 _AUTO 副本（JPEG 95，最长边 4096/2.5MP 预算）。' +
+          'Harmony 无公开相机内参/畸变系数与 COLOR_CORRECTION_GAINS，相关阶段会跳过并在旁车记录；' +
+          '原图、EXIF、GPS 始终不被改写。简易模式下不应用。')
+          .fontSize(10)
+          .fontColor('#8B96B2')
+          .width('100%')
+
         this.SettingsSectionTitle('防抖与数据')
         Row() {
           this.SettingTextBlock('记录陀螺仪数据',
@@ -3673,12 +3823,43 @@ struct CameraPage {
     .height(46)
   }
 
+  /** 本地自动优化开关：主界面滤镜条与设置页共用，原图始终保留。 */
+  @Builder
+  AutoOptimizeToggleRow() {
+    Row({ space: 8 }) {
+      Column({ space: 2 }) {
+        Text('本地自动优化')
+          .fontSize(12)
+          .fontColor('#E8ECF6')
+        Text(this.simpleMode
+          ? '简易模式下暂不应用本地自动优化，退出简易模式后恢复'
+          : '拍摄后按 EXIF/传感器另存 _AUTO 副本；畸变/白平衡增益等 Harmony 缺失参数阶段跳过并记录')
+          .fontSize(9)
+          .fontColor('#8B96B2')
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: this.autoOptimizeEnabled })
+        .selectedColor('#34D399')
+        .onChange((isOn: boolean) => {
+          this.setAutoOptimizeEnabled(isOn);
+        })
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 46 })
+  }
+
   @Builder
   LutStrip() {
     Column({ space: 10 }) {
       this.LutHeader()
 
       this.AiToggleRow()
+      this.AutoOptimizeToggleRow()
 
       if (this.lutExpanded) {
         List({ space: 9 }) {
@@ -4102,7 +4283,8 @@ struct CameraPage {
             .fontColor('#F5F7FA')
         }
 
-        Text('为控制内存占用，调色副本会按像素预算等比降采样；原始照片始终保留。')
+        Text('优化/调色副本按 2.5MP 像素预算等比降采样，原始照片始终保留；' +
+          '可随时取消，取消或失败不会覆盖原图。')
           .fontSize(11)
           .fontColor('#8B96B2')
           .lineHeight(17)

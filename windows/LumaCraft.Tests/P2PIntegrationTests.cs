@@ -170,6 +170,80 @@ public sealed class P2PIntegrationTests
     }
 
     [Fact]
+    public async Task Pairing_DeviceIdIsolatesSameNameDevicesAndRotatesKeys()
+    {
+        using var temp = new TempDirectory();
+        string settingsPath = Path.Combine(temp.Path, "phone-sync.json");
+        using var server = CreateServer(temp, Path.Combine(temp.Path, "sync"));
+        Assert.True(server.Start(out string? warning), warning);
+        int httpPort = server.GetSnapshot().HttpPort;
+
+        string deviceIdA = P2PKeyDerivation.NewNonceHex();
+        string deviceIdB = P2PKeyDerivation.NewNonceHex();
+        (string tokenA1, string keyA1) = await PairDeviceAsync(httpPort, "同名手机", deviceIdA);
+        (string tokenB, string keyB) = await PairDeviceAsync(httpPort, "同名手机", deviceIdB);
+
+        var store = new PhoneSyncSettingsStore(settingsPath);
+        PhoneSyncSettings settings = store.Load();
+        Assert.Equal(2, settings.Devices.Count);
+        Assert.Equal(2, settings.Devices.Select(device => device.Token).Distinct().Count());
+        Assert.Equal(2, settings.Devices.Select(device => device.P2PKey).Distinct().Count());
+        Assert.Contains(settings.Devices, device => device.DeviceId == deviceIdA);
+        Assert.Contains(settings.Devices, device => device.DeviceId == deviceIdB);
+
+        // 同一设备重配对：只更新该设备，且 token/p2pKey 都重新生成。
+        (string tokenA2, string keyA2) = await PairDeviceAsync(httpPort, "同名手机", deviceIdA);
+        Assert.NotEqual(tokenA1, tokenA2);
+        Assert.NotEqual(keyA1, keyA2);
+        settings = store.Load();
+        Assert.Equal(2, settings.Devices.Count);
+        PairedDeviceRecord recordA = settings.Devices.Single(device => device.DeviceId == deviceIdA);
+        PairedDeviceRecord recordB = settings.Devices.Single(device => device.DeviceId == deviceIdB);
+        Assert.Equal(tokenA2, recordA.Token);
+        Assert.Equal(keyA2, recordA.P2PKey);
+        Assert.Equal(tokenB, recordB.Token);
+        Assert.Equal(keyB, recordB.P2PKey);
+
+        // 取消配对删除该设备的 token/p2pKey，不影响另一台同名设备。
+        Assert.True(server.RemoveDevice(tokenA2));
+        settings = store.Load();
+        Assert.Single(settings.Devices);
+        Assert.Equal(deviceIdB, settings.Devices[0].DeviceId);
+    }
+
+    private static async Task<(string Token, string P2PKey)> PairDeviceAsync(
+        int httpPort, string device, string? deviceId)
+    {
+        using var http = new HttpClient
+        {
+            BaseAddress = new Uri($"http://127.0.0.1:{httpPort}"),
+            Timeout = TimeSpan.FromSeconds(10),
+        };
+        var payload = new Dictionary<string, object?>
+        {
+            ["code"] = "123456",
+            ["device"] = device,
+            ["clientKey"] = P2PKeyDerivation.NewKeyHex(),
+        };
+        if (deviceId is not null)
+        {
+            payload["deviceId"] = deviceId;
+        }
+
+        using var content = new StringContent(
+            JsonSerializer.Serialize(payload),
+            Encoding.UTF8,
+            "application/json");
+        using HttpResponseMessage response = await http.PostAsync("/api/pair", content);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        string token = document.RootElement.GetProperty("token").GetString()!;
+        string p2pKey = document.RootElement.GetProperty("p2pKey").GetString()!;
+        Assert.True(P2PKeyDerivation.IsValidKey(p2pKey));
+        return (token, p2pKey);
+    }
+
+    [Fact]
     public async Task Pairing_BleTicketIsOneTime()
     {
         using var temp = new TempDirectory();

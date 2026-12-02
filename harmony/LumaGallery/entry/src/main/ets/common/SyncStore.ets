@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { Logger } from './Logger';
+import { randomBytesHex } from './P2pCrypto';
 import {
   SyncEndpoint,
   SyncRelayConfig,
@@ -24,6 +25,7 @@ import {
  */
 
 const PREF_NAME: string = 'lumagallery_phone_sync_v1';
+const KEY_DEVICE_ID: string = 'deviceId';
 const KEY_IP: string = 'pcIp';
 const KEY_PORT: string = 'pcPort';
 const KEY_TOKEN: string = 'pairToken';
@@ -72,6 +74,8 @@ class SyncStoreSnapshot {
 
 export class SyncStore {
   private prefs: preferences.Preferences | null = null;
+  /** 安装级随机设备 ID（32 位十六进制）；仅用于电脑区分同名设备，不是密钥。 */
+  private deviceIdValue: string = '';
   private ipValue: string = '';
   private portValue: number = SYNC_HTTP_PORT;
   private tokenValue: string = '';
@@ -96,6 +100,13 @@ export class SyncStore {
   async load(context: common.UIAbilityContext): Promise<void> {
     const prefs = await preferences.getPreferences(context, PREF_NAME);
     this.prefs = prefs;
+    this.deviceIdValue = await this.readString(prefs, KEY_DEVICE_ID, '');
+    if (!isValidDeviceIdValue(this.deviceIdValue)) {
+      // 首次升级/新安装：生成一次安装级 ID，之后跨配对保留；取消配对不清除。
+      this.deviceIdValue = await randomBytesHex(16);
+      await prefs.put(KEY_DEVICE_ID, this.deviceIdValue);
+      await prefs.flush();
+    }
     this.ipValue = await this.readString(prefs, KEY_IP, '');
     this.portValue = await this.readNumber(prefs, KEY_PORT, SYNC_HTTP_PORT);
     this.tokenValue = await this.readString(prefs, KEY_TOKEN, '');
@@ -129,6 +140,11 @@ export class SyncStore {
 
   get port(): number {
     return this.portValue;
+  }
+
+  /** 安装级设备 ID；仅写入配对请求，不在界面显示、不写日志。 */
+  get deviceId(): string {
+    return this.deviceIdValue;
   }
 
   get token(): string {
@@ -510,6 +526,21 @@ function isValidP2pKeyValue(value: string): boolean {
     const isDigit = code >= 48 && code <= 57;
     const isHex = (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
     if (!isDigit && !isHex) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isValidDeviceIdValue(value: string): boolean {
+  if (value.length !== 32) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    const isDigit = code >= 48 && code <= 57;
+    const isHexLetter = (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+    if (!isDigit && !isHexLetter) {
       return false;
     }
   }

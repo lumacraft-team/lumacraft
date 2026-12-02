@@ -306,7 +306,7 @@
     <string name="sync_p2p_status_connecting">正在连接电脑处理服务…</string>
     <string name="sync_p2p_status_connected">已连接：%1$s</string>
     <string name="sync_p2p_status_failed">连接失败：%1$s</string>
-    <string name="sync_p2p_status_no_key">该配对缺少 P2P 密钥，请重新配对电脑</string>
+    <string name="sync_p2p_status_no_key">电脑处理通道不可用，请重新配对电脑</string>
     <string name="sync_p2p_refresh">刷新工作流</string>
     <string name="sync_p2p_workflow_hint">电脑工作流</string>
     <string name="sync_p2p_workflow_empty">未获取到工作流，请确认电脑端已配置工作流</string>

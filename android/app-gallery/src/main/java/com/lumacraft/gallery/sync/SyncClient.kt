@@ -47,13 +47,15 @@ class SyncClient(private val contentResolver: ContentResolver) {
         code: String,
         deviceName: String,
         clientKey: String? = null,
-        bleTicket: String? = null
+        bleTicket: String? = null,
+        deviceId: String? = null
     ): PairCredentials = withContext(Dispatchers.IO) {
         val body = SyncProtocol.encodePairRequest(
             code = code,
             device = deviceName,
             clientKey = clientKey,
-            bleTicket = bleTicket
+            bleTicket = bleTicket,
+            deviceId = deviceId
         ).toByteArray(Charsets.UTF_8)
         val raw = requestJson(
             method = "POST",

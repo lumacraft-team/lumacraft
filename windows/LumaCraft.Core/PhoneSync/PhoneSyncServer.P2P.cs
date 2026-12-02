@@ -292,7 +292,12 @@ public sealed partial class PhoneSyncServer
     // ============================ 配对扩展（P2P 密钥 / BLE 票据） ============================
 
     /// <summary>配对请求解析结果；code 与 bleTicket 至少一个。</summary>
-    private sealed record PairRequest(string? Code, string Device, string? ClientKey, string? BleTicket);
+    private sealed record PairRequest(
+        string? Code,
+        string Device,
+        string? ClientKey,
+        string? BleTicket,
+        string? DeviceId);
 
     /// <summary>把移动端提交的 clientKey 或旧客户端兼容公式转换为 p2pKey。</summary>
     private static string DerivePairingP2PKey(string token, string? clientKey)

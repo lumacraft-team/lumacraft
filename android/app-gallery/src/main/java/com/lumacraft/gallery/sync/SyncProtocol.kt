@@ -191,13 +191,22 @@ object SyncProtocol {
         code: String,
         device: String,
         clientKey: String? = null,
-        bleTicket: String? = null
+        bleTicket: String? = null,
+        deviceId: String? = null
     ): String {
         val ticket = bleTicket?.trim()?.ifBlank { null }
         if (code.isBlank() && ticket == null) {
             throw SyncProtocolException("配对码与蓝牙票据至少提供一个")
         }
         val json = JSONObject().put("device", device)
+        // 安装级设备 ID 只用于电脑区分同名设备；非密钥，不显示、不写日志。
+        if (!deviceId.isNullOrBlank()) {
+            val id = deviceId.trim().lowercase(Locale.US)
+            if (id.length != 32 || id.any { it !in '0'..'9' && it !in 'a'..'f' }) {
+                throw SyncProtocolException("deviceId 必须是 32 位十六进制")
+            }
+            json.put("deviceId", id)
+        }
         if (code.isNotBlank()) json.put("code", code)
         if (!clientKey.isNullOrBlank()) {
             if (!isValidHex64(clientKey)) {

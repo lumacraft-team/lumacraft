@@ -269,36 +269,18 @@
                                 CornerRadius="8"
                                 Padding="12,10"
                                 Margin="0,12,0,0">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel>
-                                    <TextBlock Text="蓝牙配对票据"
-                                               Style="{StaticResource LabelText}" />
-                                    <TextBlock Text="{Binding BleTicketDisplay}"
-                                               FontFamily="{StaticResource MonoFont}"
-                                               FontSize="19"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource Token.AccentBrush}"
-                                               Margin="0,3,0,3" />
-                                    <TextBlock Text="{Binding BleStatusText}"
-                                               Style="{StaticResource CaptionText}" />
-                                    <TextBlock Text="{Binding BleHintText}"
-                                               Style="{StaticResource CaptionText}"
-                                               TextWrapping="Wrap"
-                                               MaxWidth="430"
-                                               Margin="0,5,0,0" />
-                                </StackPanel>
-                                <Button Grid.Column="1"
-                                        Style="{StaticResource GhostButton}"
-                                        Content="复制票据"
-                                        Height="30"
-                                        VerticalAlignment="Center"
-                                        Command="{Binding CopyBleTicketCommand}"
-                                        AutomationProperties.Name="复制蓝牙配对票据" />
-                            </Grid>
+                            <StackPanel>
+                                <TextBlock Text="蓝牙免码配对"
+                                           Style="{StaticResource LabelText}" />
+                                <TextBlock Text="{Binding BleStatusText}"
+                                           Style="{StaticResource CaptionText}"
+                                           Margin="0,3,0,0" />
+                                <TextBlock Text="{Binding BleHintText}"
+                                           Style="{StaticResource CaptionText}"
+                                           TextWrapping="Wrap"
+                                           MaxWidth="430"
+                                           Margin="0,5,0,0" />
+                            </StackPanel>
                         </Border>
                     </StackPanel>
                 </Border>

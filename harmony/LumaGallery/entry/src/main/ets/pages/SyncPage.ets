@@ -408,8 +408,8 @@ struct SyncPage {
         this.pairCode = '';
         this.selectedTicket = '';
         this.pairText = ticketReady
-          ? '蓝牙配对成功，token 与 P2P 密钥已保存到本机'
-          : '配对成功，token 与 P2P 密钥已保存到本机';
+          ? '蓝牙配对成功，配对凭证已安全保存到本机'
+          : '配对成功，配对凭证已安全保存到本机';
         Toast.show('配对成功');
         this.loadRelaySettings();
         this.loadWorkflows(false);
@@ -438,7 +438,7 @@ struct SyncPage {
     }
     AlertDialog.show({
       title: '解除配对',
-      message: '将删除本机保存的电脑地址、token、P2P 密钥、中继设置与同步记录；电脑端已配对记录可在 LumaCraft Studio 中另行移除。是否继续？',
+      message: '将删除本机保存的配对凭证、中继设置与同步记录；电脑端已配对记录可在 LumaCraft Studio 中另行移除。是否继续？',
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: {
@@ -573,7 +573,7 @@ struct SyncPage {
       return;
     }
     if (!manager.hasP2pKey()) {
-      this.workflowText = '该配对缺少 P2P 密钥，请重新配对电脑';
+      this.workflowText = '电脑处理通道不可用，请重新配对电脑';
       return;
     }
     this.workflowsLoading = true;
@@ -1350,7 +1350,7 @@ struct SyncPage {
           .fontSize(10)
           .fontColor(Theme.TEXT_MUTED)
           .layoutWeight(1)
-        Text(this.p2pKeyReady ? 'P2P 密钥可用' : '缺少 P2P 密钥')
+        Text(this.p2pKeyReady ? '电脑处理通道可用' : '需要重新配对电脑')
           .fontSize(10)
           .fontColor(this.p2pKeyReady ? Theme.SUCCESS : Theme.WARNING)
       }
@@ -1605,7 +1605,7 @@ struct SyncPage {
         .fontColor(Theme.TEXT_MUTED)
         .width('100%')
         .lineHeight(14)
-      Text('· 配对 token 与 p2pKey 仅保存在本机应用私有存储中，不显示在界面、不写入日志。')
+      Text('· 配对凭证仅保存在本机应用私有存储中，不在界面显示、不写入日志；电脑端只显示设备名与连接状态。')
         .fontSize(9)
         .fontColor(Theme.TEXT_MUTED)
         .width('100%')
