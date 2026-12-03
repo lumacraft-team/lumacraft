@@ -952,6 +952,65 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         MarkDirty();
     }
 
+    /// <summary>当前画布是否含非调色节点（去水印/OCR/分割等）。</summary>
+    public bool HasNonGradeNodes()
+    {
+        foreach (WorkflowNodeViewModel node in Nodes)
+        {
+            if (node.Type is not ("load" or "save" or "colorWheels" or "curves"
+                or "colorAdjust" or "lut" or "denoise" or "sharpen" or "upscale"))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 在不删除用户自定义节点（去水印/OCR 等）的前提下，把调色计划写回已有节点参数。
+    /// 找不到对应调色节点时返回 false，由调用方决定是否回退到整图替换。
+    /// </summary>
+    public bool UpdateGradePlanInPlace(GradeWorkflowPlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        var stages = new Dictionary<string, GradeWorkflowStage>(StringComparer.OrdinalIgnoreCase);
+        foreach (GradeWorkflowStage stage in plan.Stages)
+        {
+            if (stage.Type is not ("load" or "save"))
+            {
+                stages[stage.Type] = stage;
+            }
+        }
+
+        bool changed = false;
+        _isGradeBuilding = true;
+        try
+        {
+            foreach (WorkflowNodeViewModel node in Nodes)
+            {
+                if (stages.TryGetValue(node.Type, out GradeWorkflowStage? stage))
+                {
+                    ApplyStageParameters(node, stage.Parameters);
+                    changed = true;
+                }
+            }
+
+            if (!changed)
+            {
+                return false;
+            }
+
+            IsGradeGenerated = true;
+            IsDirty = true;
+            return true;
+        }
+        finally
+        {
+            _isGradeBuilding = false;
+        }
+    }
+
     /// <summary>
     /// 用调色页生成的固定线性链替换画布：load → 阶段节点 → save，按顺序连线。
     ///

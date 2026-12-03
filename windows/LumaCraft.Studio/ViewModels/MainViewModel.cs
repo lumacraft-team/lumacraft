@@ -1786,7 +1786,15 @@ public sealed class MainViewModel : ObservableObject
         _gradeSyncInProgress = true;
         try
         {
-            Canvas.ReplaceWithGradeWorkflow(name, plan.Description, plan.Stages);
+            bool preserveCustomNodes = Canvas.IsUserWorkflow &&
+                !string.IsNullOrWhiteSpace(Canvas.SourcePath) &&
+                Canvas.HasNonGradeNodes();
+            bool updatedInPlace = preserveCustomNodes && Canvas.UpdateGradePlanInPlace(plan);
+            if (!updatedInPlace)
+            {
+                Canvas.ReplaceWithGradeWorkflow(name, plan.Description, plan.Stages);
+            }
+
             _autoGradeName = name;
             Grade.WorkflowStatusText = $"工作流已同步：{name} · {Canvas.Nodes.Count} 个节点";
             if (!quiet)
