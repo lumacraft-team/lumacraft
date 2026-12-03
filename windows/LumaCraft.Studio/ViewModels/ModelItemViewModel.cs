@@ -78,6 +78,8 @@ public sealed class ModelItemViewModel : ObservableObject
         "nafnet-denoise-sidd-w64" => "当前推荐",
         "restoreformerpp-512" => "当前推荐",
         "birefnet-lite-fp16" => "当前推荐",
+        "iat-exposure" => "当前推荐",
+        "lama-inpaint-fp16" => "当前推荐",
         "realesrgan-x4plus-fp16" => "高质量",
         "nafnet-deblur" => "高质量",
         "realesrgan-x4plus-int8" or "birefnet-lite-int8" => "CPU 兼容",

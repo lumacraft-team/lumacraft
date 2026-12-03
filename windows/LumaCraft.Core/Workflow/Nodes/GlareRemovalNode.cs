@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using LumaCraft.Core.Imaging;
 using LumaCraft.Core.Inference;
 using SkiaSharp;
@@ -68,6 +69,7 @@ public sealed class GlareRemovalNode : IWorkflowNode
         if (ModelNodeSupport.TryResolveModelPath(request, modelId, out _, out string exposureError))
         {
             request.ReportProgress(0.02);
+            var iatTimer = Stopwatch.StartNew();
             SKBitmap enhanced = await ModelNodeSupport.RunImageModelWithFallbackAsync(
                 request,
                 input,
@@ -91,7 +93,8 @@ public sealed class GlareRemovalNode : IWorkflowNode
 
                 baseImage = blended;
                 ownsBase = true;
-                request.LogInfo("去光晕：IAT 曝光校正已应用（仅混合中高亮区域）。");
+                request.LogInfo(
+                    $"去光晕：IAT 曝光校正已应用（仅混合中高亮区域，耗时 {iatTimer.Elapsed.TotalSeconds:0.0}s）。");
             }
         }
         else
@@ -119,13 +122,17 @@ public sealed class GlareRemovalNode : IWorkflowNode
                 {
                     try
                     {
-                        using var runner = new LamaInpainter(inpaintPath, preferCuda, 2048, request.LogInfo);
+                        // 光晕区域只需要纹理合理，1024 长边比 2048 快约 4 倍；
+                        // 之前 2048 在 CPU 回退时会像“卡死”。
+                        using var runner = new LamaInpainter(inpaintPath, preferCuda, 1024, request.LogInfo);
                         runner.Prepare();
                         request.ReportProgress(0.45);
+                        var lamaTimer = Stopwatch.StartNew();
                         SKBitmap repaired = runner.Inpaint(current, mask, feather, cancellationToken);
                         request.LogInfo(
                             $"去光晕：LaMa 已修复 {masked:N0} 个光晕像素" +
-                            $"（{(runner.IsCudaActive ? "CUDA" : "CPU")}）。");
+                            $"（{(runner.IsCudaActive ? "CUDA" : "CPU")}，" +
+                            $"最长边 1024，耗时 {lamaTimer.Elapsed.TotalSeconds:0.0}s）。");
                         if (ownsCurrent)
                         {
                             current.Dispose();

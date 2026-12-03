@@ -32,7 +32,12 @@ public sealed class ModelManagerViewModel : ObservableObject
             }
         }
 
-        Models = new ObservableCollection<ModelItemViewModel>(items);
+        // 推荐模型置顶：IAT/LaMa 等后加入的条目不会因为排在目录末尾而被忽略。
+        Models = new ObservableCollection<ModelItemViewModel>(
+            items
+                .OrderByDescending(item => item.QualityTier == "当前推荐")
+                .ThenByDescending(item => item.HasQualityTier)
+                .ThenBy(item => item.DisplayName, StringComparer.CurrentCulture));
         OpenModelsFolderCommand = new RelayCommand(OpenModelsFolder);
         CopyModelsPathCommand = new RelayCommand(CopyModelsPath);
         UpdateSummary();

@@ -112,7 +112,7 @@ public static class NodeTypeSchema
 
     private static IReadOnlyList<NodeTypeDescriptor> Build()
     {
-        IReadOnlyList<string> models = _modelOptions;
+        IReadOnlyList<string> models = ModelOptionsFor("upscale", "model");
         string defaultModel = models.FirstOrDefault(static id =>
             string.Equals(id, "heart-4x-otf-gan-fp32", StringComparison.OrdinalIgnoreCase))
             ?? (models.Count > 0 ? models[0] : "heart-4x-otf-gan-fp32");
@@ -498,6 +498,54 @@ public static class NodeTypeSchema
         return descriptors;
     }
 
+    /// <summary>
+    /// 按节点类型过滤可用的模型 id，避免“去光晕”下拉里出现超分模型。
+    /// 未知类型退回全部模型；默认 id 始终保留，避免目录未加载时显示空白。
+    /// </summary>
+    private static IReadOnlyList<string> ModelOptionsFor(
+        string nodeType,
+        string parameterKey,
+        string? defaultModel = null)
+    {
+        string[] prefixes = (nodeType.ToLowerInvariant(), parameterKey.ToLowerInvariant()) switch
+        {
+            ("upscale", _) => ["heart-", "realesrgan-"],
+            ("denoise", _) => ["nafnet-denoise"],
+            ("deblur", _) => ["nafnet-deblur"],
+            ("facerestore", _) => ["restoreformer"],
+            ("segmentsubject", _) => ["birefnet"],
+            ("watermarkremoval", _) => ["lama-"],
+            ("glareremoval", "inpaintmodel") => ["lama-"],
+            ("glareremoval", _) => ["iat-"],
+            _ => []
+        };
+
+        var result = new List<string>();
+        if (prefixes.Length > 0)
+        {
+            foreach (string id in _modelOptions)
+            {
+                if (prefixes.Any(prefix =>
+                    id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                {
+                    result.Add(id);
+                }
+            }
+        }
+
+        if (result.Count == 0)
+        {
+            result.AddRange(_modelOptions);
+        }
+
+        if (!string.IsNullOrWhiteSpace(defaultModel) &&
+            !result.Contains(defaultModel, StringComparer.OrdinalIgnoreCase))
+        {
+            result.Insert(0, defaultModel);
+        }
+        return result;
+    }
+
     private static void AddCoreNode(
         List<NodeTypeDescriptor> descriptors,
         string type,
@@ -540,16 +588,9 @@ public static class NodeTypeSchema
                 : Array.Empty<string>();
             if (isModelParameter)
             {
-                // 默认模型可能尚未出现在已加载的模型目录中；保留它作为首项，
-                // 否则下拉框会因为选中值不在列表里而显示空白。
-                var modelOptions = new List<string>(_modelOptions);
-                string defaultModel = FormatDefaultValue(definition);
-                if (defaultModel.Length > 0 &&
-                    !modelOptions.Contains(defaultModel, StringComparer.OrdinalIgnoreCase))
-                {
-                    modelOptions.Insert(0, defaultModel);
-                }
-                options = modelOptions;
+                // 按节点类型过滤模型（去光晕不能选超分模型）；默认模型即使尚未
+                // 出现在已加载目录中也会保留为首项，避免下拉框空白。
+                options = ModelOptionsFor(type, definition.Key, FormatDefaultValue(definition));
             }
 
             string hint = definition.Description;
