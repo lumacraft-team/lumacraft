@@ -972,7 +972,12 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     }
 
     private fun applyAiCaptureAdvice(scene: SceneType, stats: SceneStats) {
-        val advice = AiCaptureAdvisor.advise(scene, stats, qualityScores)
+        val advice = AiCaptureAdvisor.advise(
+            scene,
+            stats,
+            qualityScores,
+            engine.latestRawState()
+        )
         if (!AiCaptureAdvisor.changed(aiCaptureAdvice, advice)) {
             return
         }

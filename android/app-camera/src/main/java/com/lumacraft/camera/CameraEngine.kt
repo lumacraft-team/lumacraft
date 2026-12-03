@@ -56,6 +56,7 @@ import androidx.core.util.Consumer
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import com.lumacraft.camera.ai.AiLook
+import com.lumacraft.camera.ai.CameraRawState
 import com.lumacraft.camera.ai.SceneType
 import com.lumacraft.camera.capture.AutoOptimizer
 import com.lumacraft.camera.capture.CaptureMetadata
@@ -1295,6 +1296,12 @@ class CameraEngine(
                 )
         }
     }
+
+    /** 最近一帧的 ISO/快门，供 AI 相机顾问判断噪声与运动风险。 */
+    fun latestRawState(): CameraRawState = CameraRawState(
+        iso = latestIso,
+        exposureNs = latestExposureNs
+    )
 
     /** 拖动 EV 滑条时直接下发；仅改曝光补偿，不触发整组手动参数重建。 */
     fun setExposureCompensationIndex(index: Int) {

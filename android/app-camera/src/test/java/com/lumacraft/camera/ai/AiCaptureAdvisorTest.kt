@@ -43,6 +43,41 @@ class AiCaptureAdvisorTest {
     }
 
     @Test
+    fun highIsoFromCameraResultPrefersDenoise() {
+        val stats = SceneStats(
+            meanLuma = 0.55f,
+            meanSaturation = 0.30f,
+            contrast = 0.22f
+        )
+        val advice = AiCaptureAdvisor.advise(
+            SceneType.OTHER,
+            stats,
+            ImageQualityScores(aesthetic = 7f, technical = 6.5f),
+            CameraRawState(iso = 1600, exposureNs = 33_000_000L)
+        )
+
+        assertTrue("高 ISO/慢快门应优先降噪", advice.preferDenoise)
+        assertFalse(advice.preferSharpness)
+    }
+
+    @Test
+    fun lowIsoFastShutterAllowsHighQualitySharpening() {
+        val stats = SceneStats(
+            meanLuma = 0.52f,
+            meanSaturation = 0.28f,
+            contrast = 0.18f
+        )
+        val advice = AiCaptureAdvisor.advise(
+            SceneType.OTHER,
+            stats,
+            ImageQualityScores(aesthetic = 7.5f, technical = 7f),
+            CameraRawState(iso = 100, exposureNs = 8_000_000L)
+        )
+
+        assertTrue(advice.preferSharpness)
+    }
+
+    @Test
     fun brightSceneDoesNotPushExposureFurtherUp() {
         val stats = SceneStats(
             meanLuma = 0.82f,

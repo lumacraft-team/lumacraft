@@ -1,6 +1,13 @@
 package com.lumacraft.camera.ai
 
-import kotlin.math.abs
+/**
+ * 相机最近一帧的原始拍摄参数（来自 Camera2 CaptureResult）。
+ * 仅用于辅助判断噪声/锐化策略，不写回相机。
+ */
+data class CameraRawState(
+    val iso: Int?,
+    val exposureNs: Long?
+)
 
 /**
  * AI 相机原始管线建议：根据场景统计 + 端侧质量分，在拍摄前调整相机的
@@ -24,7 +31,8 @@ object AiCaptureAdvisor {
     fun advise(
         scene: SceneType,
         stats: SceneStats,
-        quality: ImageQualityScores? = null
+        quality: ImageQualityScores? = null,
+        raw: CameraRawState? = null
     ): AiCaptureAdvice {
         val targetLuma = when (scene) {
             SceneType.PORTRAIT -> 0.50f
@@ -54,13 +62,22 @@ object AiCaptureAdvisor {
             ev = (ev - 1).coerceIn(-2, 2)
         }
 
-        val preferDenoise = scene == SceneType.NIGHT ||
+        val iso = raw?.iso
+        val exposureNs = raw?.exposureNs
+        val highIso = iso != null && iso >= 800
+        val slowShutter = exposureNs != null && exposureNs >= 33_000_000L
+        val lowIsoFastShutter = iso != null && iso <= 200 &&
+            (exposureNs == null || exposureNs <= 16_000_000L)
+
+        val preferDenoise = highIso || slowShutter ||
+            scene == SceneType.NIGHT ||
             stats.meanLuma < 0.32f ||
             stats.darkRatio > 0.42f ||
             technical < 4.5f
         val preferSharpness = !preferDenoise && (
             scene == SceneType.LANDSCAPE ||
                 scene == SceneType.FOOD ||
+                (lowIsoFastShutter && stats.meanLuma >= 0.35f) ||
                 (scene == SceneType.OTHER && stats.contrast > 0.20f) ||
                 (quality != null && quality.aesthetic >= 7f && technical >= 6f)
             )
