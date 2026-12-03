@@ -1,0 +1,21 @@
+NIMA-LiteRT models
+===================
+
+Files:
+  nima_aesthetic_fp16.tflite
+  nima_technical_fp16.tflite
+
+Source:
+  https://huggingface.co/litert-community/NIMA-LiteRT
+
+License:
+  Apache License 2.0
+  https://www.apache.org/licenses/LICENSE-2.0
+
+These models are used for on-device aesthetic / technical image-quality
+assessment only. They run locally and do not send images or data anywhere.
+
+TensorFlow Lite runtime
+-----------------------
+org.tensorflow:tensorflow-lite (Apache License 2.0)
+https://www.tensorflow.org/lite

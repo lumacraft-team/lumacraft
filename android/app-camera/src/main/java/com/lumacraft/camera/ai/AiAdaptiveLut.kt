@@ -65,9 +65,10 @@ object AiAdaptiveLut {
     fun build(
         look: AiLook,
         stats: SceneStats = NEUTRAL_STATS,
-        scene: SceneType = SceneType.OTHER
+        scene: SceneType = SceneType.OTHER,
+        quality: ImageQualityScores? = null
     ): Lut3D {
-        val tuning = tune(look, stats, scene)
+        val tuning = tune(look, stats, scene, quality)
         val curve = buildChannelCurve(tuning)
         val size = PRESET_SIZE
         val denominator = (size - 1).toFloat()
@@ -91,7 +92,12 @@ object AiAdaptiveLut {
     }
 
     /** 由统计量推导动态参数；[scene] 只影响目标亮度与保护强度。 */
-    fun tune(look: AiLook, stats: SceneStats, scene: SceneType): Tuning {
+    fun tune(
+        look: AiLook,
+        stats: SceneStats,
+        scene: SceneType,
+        quality: ImageQualityScores? = null
+    ): Tuning {
         val safeLuma = stats.meanLuma.coerceIn(0f, 1f)
         val targetLuma = when (scene) {
             SceneType.PORTRAIT -> 0.48f
@@ -113,9 +119,9 @@ object AiAdaptiveLut {
             else -> 0f
         }
         val contrastCap = when (scene) {
-            SceneType.PORTRAIT -> 0.12f
-            SceneType.DOCUMENT -> 0.22f
-            else -> 0.30f
+            SceneType.PORTRAIT -> 0.26f
+            SceneType.DOCUMENT -> 0.35f
+            else -> 0.50f
         }
         val contrast = (look.contrast + contrastAdaptive).coerceIn(0f, contrastCap)
 
@@ -128,7 +134,7 @@ object AiAdaptiveLut {
         if (scene == SceneType.PORTRAIT) saturation *= 0.98f
         // 画面里肤色面积越大，越收敛饱和度，避免“关公脸”。
         if (stats.skinRatio > 0.15f) saturation *= 0.97f
-        saturation = saturation.coerceIn(0.70f, 1.35f)
+        saturation = saturation.coerceIn(0.60f, 1.60f)
 
         val warmth = stats.warmRatio - stats.skyRatio
         var temperature = look.temperature
@@ -136,24 +142,24 @@ object AiAdaptiveLut {
             temperature -= 0.05f * ((warmth - 0.25f) * 4f).coerceIn(0f, 1f)
         }
         if (scene == SceneType.NIGHT) temperature -= 0.04f
-        temperature = temperature.coerceIn(-0.30f, 0.30f)
+        temperature = temperature.coerceIn(-0.40f, 0.40f)
 
-        val tint = look.tint.coerceIn(-0.20f, 0.20f)
+        val tint = look.tint.coerceIn(-0.25f, 0.25f)
 
         val shadowLift = (
             look.shadowLift +
                 if (stats.darkRatio > 0.50f) 0.03f else 0f +
                 if (scene == SceneType.NIGHT) 0.04f else 0f
-            ).coerceIn(0f, 0.18f)
+            ).coerceIn(0f, 0.24f)
 
         val highlightRolloff = (
             look.highlightRolloff +
                 if (stats.brightRatio > 0.12f) 0.06f else 0f -
                 if (scene == SceneType.DOCUMENT) 0.06f else 0f
-            ).coerceIn(0.02f, 0.40f)
+            ).coerceIn(0.02f, 0.50f)
 
         val fade = (look.fade + if (stats.contrast > 0.32f) 0.02f else 0f)
-            .coerceIn(0f, 0.20f)
+            .coerceIn(0f, 0.28f)
 
         val skinProtection = if (stats.skinRatio > 0.08f) {
             maxOf(look.skinProtection, 0.50f)
@@ -161,13 +167,29 @@ object AiAdaptiveLut {
             look.skinProtection.coerceIn(0f, 1f)
         }
 
+        // 端侧 NIMA 小模型辅助：技术分低说明噪声/模糊/曝光风险高，少加对比、略提暗部；
+        // 审美分低时补一点对比与饱和，审美分高时收敛，避免把好画面调过头。
+        var finalContrast = contrast
+        var finalSaturation = saturation
+        var finalShadowLift = shadowLift
+        if (quality != null) {
+            val aesthetic = ((quality.aesthetic - 1f) / 9f).coerceIn(0f, 1f)
+            val technical = ((quality.technical - 1f) / 9f).coerceIn(0f, 1f)
+            finalContrast = (finalContrast + (0.5f - aesthetic) * 0.08f)
+                .coerceIn(0f, contrastCap)
+            finalSaturation = (finalSaturation * (1f + (0.5f - aesthetic) * 0.12f))
+                .coerceIn(0.60f, 1.60f)
+            finalShadowLift = (finalShadowLift + (0.5f - technical) * 0.05f)
+                .coerceIn(0f, 0.24f)
+        }
+
         return Tuning(
             exposureEv = exposureEv,
-            contrast = contrast,
-            saturation = saturation,
+            contrast = finalContrast,
+            saturation = finalSaturation,
             temperature = temperature,
             tint = tint,
-            shadowLift = shadowLift,
+            shadowLift = finalShadowLift,
             highlightRolloff = highlightRolloff,
             fade = fade,
             shadowTint = look.shadowTint,
@@ -231,7 +253,7 @@ object AiAdaptiveLut {
         // 分离色调：阴影/高光按亮度的平方加权，避免中间调被大面积染色。
         val shadowWeight = (1f - luma) * (1f - luma)
         val highlightWeight = luma * luma
-        val tintScale = 0.12f * (1f - 0.6f * skin)
+        val tintScale = 0.24f * (1f - 0.6f * skin)
         tuning.shadowTint?.let { tint ->
             r += tint[0] * shadowWeight * tintScale
             g += tint[1] * shadowWeight * tintScale
@@ -244,13 +266,13 @@ object AiAdaptiveLut {
         }
 
         // 色温/色调：暗部权重更高，模拟白平衡偏移。
-        val warm = tuning.temperature * (1f - 0.65f * skin) * (0.06f + 0.10f * (1f - luma))
+        val warm = tuning.temperature * (1f - 0.65f * skin) * (0.10f + 0.16f * (1f - luma))
         r += warm
         b -= warm
         val tint = tuning.tint * (1f - 0.65f * skin)
-        g += tint * 0.06f
-        r -= tint * 0.03f
-        b -= tint * 0.03f
+        g += tint * 0.10f
+        r -= tint * 0.05f
+        b -= tint * 0.05f
 
         out[0] = r.coerceIn(0f, 1f)
         out[1] = g.coerceIn(0f, 1f)

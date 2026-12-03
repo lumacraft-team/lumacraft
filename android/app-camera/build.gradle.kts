@@ -14,7 +14,7 @@ android {
         applicationId = "com.lumacraft.camera"
         minSdk = 26
         targetSdk = 34
-        versionCode = 15
+        versionCode = 16
         versionName = "1.3.0"
     }
 
@@ -75,6 +75,10 @@ dependencies {
     implementation("androidx.camera:camera-video:1.3.1")
 
     implementation(project(":shared"))
+
+    // 端侧小模型：NIMA 技术/审美质量评估（Apache-2.0，约 6.4MB ×2，离线运行）。
+    // 不使用 GMS / ML Kit / Play Services；TFLite 只在本地解释模型。
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
     testImplementation("junit:junit:4.13.2")
 }

@@ -26,7 +26,10 @@ import android.util.Size
 import android.view.Display
 import android.view.Surface
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfoUnavailableException
 import androidx.camera.core.CameraSelector
@@ -201,6 +204,8 @@ class CameraEngine(
 
     private var provider: ProcessCameraProvider? = null
     private var camera: Camera? = null
+    private var camera2Control: Camera2CameraControl? = null
+    private var aiEvBiasSteps = 0
     private var previewUseCase: Preview? = null
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
@@ -625,6 +630,7 @@ class CameraEngine(
         }
         bound = false
         camera = null
+        camera2Control = null
         lensIntrinsics = null
         previewUseCase = null
         imageCapture = null
@@ -832,6 +838,7 @@ class CameraEngine(
             }
             bound = false
             camera = null
+            camera2Control = null
             lensIntrinsics = null
             previewUseCase = null
             imageCapture = null
@@ -845,6 +852,7 @@ class CameraEngine(
         removeCameraStateObserver()
         bound = false
         camera = null
+        camera2Control = null
         lensIntrinsics = null
         previewUseCase = null
         imageCapture = null
@@ -1299,11 +1307,75 @@ class CameraEngine(
             val state = cam.cameraInfo.exposureState
             if (!state.isExposureCompensationSupported) return
             val range = state.exposureCompensationRange
-            val safe = index.coerceIn(range.lower, range.upper)
+            val safe = if (effectiveSettings.exposureManual) {
+                index.coerceIn(range.lower, range.upper)
+            } else {
+                (index + aiEvBiasSteps).coerceIn(range.lower, range.upper)
+            }
             val future = cam.cameraControl.setExposureCompensationIndex(safe)
             future.addListener({ runCatching { future.get() } }, mainExecutor)
         } catch (e: Exception) {
             Log.w(TAG, "设置曝光补偿失败", e)
+        }
+    }
+
+    /**
+     * AI 原始管线辅助：根据场景统计与端侧质量分调整曝光补偿偏移，并设置 Camera2 的
+     * NOISE_REDUCTION_MODE / EDGE_MODE。只改拍照前的相机出帧策略，不替代用户的
+     * 手动 ISO/快门；普通模式仍由系统 AE 保证正确曝光。
+     */
+    @OptIn(ExperimentalCamera2Interop::class)
+    fun applyAiCaptureAssist(evBiasSteps: Int, preferDenoise: Boolean, preferSharpness: Boolean) {
+        val safeBias = evBiasSteps.coerceIn(-2, 2)
+        val changed = safeBias != aiEvBiasSteps
+        aiEvBiasSteps = safeBias
+        if (!effectiveSettings.exposureManual && changed) {
+            applyExposureCompensation(effectiveSettings.evIndex)
+        }
+
+        val cam = camera ?: return
+        try {
+            val control = camera2Control
+                ?: Camera2CameraControl.from(cam.cameraControl).also { camera2Control = it }
+            val builder = CaptureRequestOptions.Builder()
+            builder.setCaptureRequestOption(
+                CaptureRequest.NOISE_REDUCTION_MODE,
+                if (preferDenoise) {
+                    CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY
+                } else {
+                    CameraMetadata.NOISE_REDUCTION_MODE_FAST
+                }
+            )
+            builder.setCaptureRequestOption(
+                CaptureRequest.EDGE_MODE,
+                if (preferSharpness) {
+                    CameraMetadata.EDGE_MODE_HIGH_QUALITY
+                } else {
+                    CameraMetadata.EDGE_MODE_FAST
+                }
+            )
+            val future = control.setCaptureRequestOptions(builder.build())
+            future.addListener({ runCatching { future.get() } }, mainExecutor)
+        } catch (e: Exception) {
+            // 部分设备不支持高质量 NR/EDGE，忽略即可，不影响拍照。
+            Log.w(TAG, "AI 相机管线参数下发失败", e)
+        }
+    }
+
+    /** 关闭 AI 相机辅助：撤销 EV 偏移与 Camera2 降噪/锐化覆盖，恢复系统默认。 */
+    @OptIn(ExperimentalCamera2Interop::class)
+    fun clearAiCaptureAssist() {
+        val hadAdvice = aiEvBiasSteps != 0
+        aiEvBiasSteps = 0
+        if (hadAdvice && !effectiveSettings.exposureManual) {
+            applyExposureCompensation(effectiveSettings.evIndex)
+        }
+        val control = camera2Control ?: return
+        try {
+            val future = control.clearCaptureRequestOptions()
+            future.addListener({ runCatching { future.get() } }, mainExecutor)
+        } catch (e: Exception) {
+            Log.w(TAG, "清除 AI 相机管线参数失败", e)
         }
     }
 

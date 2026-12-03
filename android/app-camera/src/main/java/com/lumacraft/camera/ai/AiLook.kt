@@ -50,9 +50,9 @@ enum class AiLook(
     /** 自然：只做画面需要的微调，尽量看不出“滤镜”。 */
     NATURAL(
         "ai-natural", "AI 自然", "按画面亮度/对比/色彩自动微调，保留真实观感",
-        baseExposureEv = 0f, contrast = 0.10f, saturation = 1.04f,
-        temperature = 0.02f, tint = 0f, shadowLift = 0.03f,
-        highlightRolloff = 0.16f, fade = 0.01f,
+        baseExposureEv = 0f, contrast = 0.22f, saturation = 1.12f,
+        temperature = 0.04f, tint = 0f, shadowLift = 0.04f,
+        highlightRolloff = 0.22f, fade = 0.01f,
         shadowTint = null, highlightTint = null, skinProtection = 0.55f,
         denoiseScale = 1f, sharpenScale = 1f, clarityScale = 1f
     ),
@@ -60,11 +60,11 @@ enum class AiLook(
     /** 人像：柔和高光、暖肤色、低清晰度，保护皮肤纹理。 */
     PORTRAIT(
         "ai-portrait", "AI 人像", "柔和高光与暖肤色，自动保护皮肤质感",
-        baseExposureEv = -0.02f, contrast = 0.07f, saturation = 1.02f,
-        temperature = 0.10f, tint = 0.02f, shadowLift = 0.04f,
-        highlightRolloff = 0.24f, fade = 0.02f,
-        shadowTint = floatArrayOf(0.30f, 0.18f, 0.10f),
-        highlightTint = floatArrayOf(0.35f, 0.22f, 0.12f),
+        baseExposureEv = -0.02f, contrast = 0.18f, saturation = 1.06f,
+        temperature = 0.16f, tint = 0.03f, shadowLift = 0.06f,
+        highlightRolloff = 0.30f, fade = 0.03f,
+        shadowTint = floatArrayOf(0.40f, 0.23f, 0.12f),
+        highlightTint = floatArrayOf(0.48f, 0.29f, 0.15f),
         skinProtection = 0.75f,
         denoiseScale = 1.05f, sharpenScale = 0.82f, clarityScale = 0.55f
     ),
@@ -72,35 +72,35 @@ enum class AiLook(
     /** 风光：压高光、提暗部、强化自然饱和度与层次。 */
     LANDSCAPE(
         "ai-landscape", "AI 风光", "压高光提暗部，强化天空与植被的层次",
-        baseExposureEv = 0.02f, contrast = 0.16f, saturation = 1.12f,
-        temperature = -0.02f, tint = 0f, shadowLift = 0.06f,
-        highlightRolloff = 0.24f, fade = 0f,
-        shadowTint = floatArrayOf(0.02f, 0.16f, 0.20f),
-        highlightTint = floatArrayOf(0.16f, 0.10f, 0.02f),
+        baseExposureEv = 0.02f, contrast = 0.38f, saturation = 1.40f,
+        temperature = -0.03f, tint = 0f, shadowLift = 0.08f,
+        highlightRolloff = 0.30f, fade = 0f,
+        shadowTint = floatArrayOf(0.02f, 0.24f, 0.30f),
+        highlightTint = floatArrayOf(0.24f, 0.14f, 0.02f),
         skinProtection = 0f,
-        denoiseScale = 1f, sharpenScale = 1.12f, clarityScale = 1.35f
+        denoiseScale = 1f, sharpenScale = 1.20f, clarityScale = 1.55f
     ),
 
     /** 电影：青橙分离、轻度褪色，兼顾城市与人物。 */
     CINEMATIC(
         "ai-cinematic", "AI 电影", "青橙分离与轻褪色，电影级冷暖对比",
-        baseExposureEv = 0f, contrast = 0.18f, saturation = 1.02f,
-        temperature = 0f, tint = 0f, shadowLift = 0.05f,
-        highlightRolloff = 0.18f, fade = 0.05f,
-        shadowTint = floatArrayOf(0.0f, 0.38f, 0.45f),
-        highlightTint = floatArrayOf(0.55f, 0.28f, 0.08f),
-        skinProtection = 0.35f,
-        denoiseScale = 1f, sharpenScale = 1f, clarityScale = 1.1f
+        baseExposureEv = 0f, contrast = 0.48f, saturation = 1.15f,
+        temperature = 0f, tint = 0f, shadowLift = 0.07f,
+        highlightRolloff = 0.24f, fade = 0.08f,
+        shadowTint = floatArrayOf(0.0f, 0.52f, 0.62f),
+        highlightTint = floatArrayOf(0.72f, 0.36f, 0.08f),
+        skinProtection = 0.30f,
+        denoiseScale = 1f, sharpenScale = 1f, clarityScale = 1.25f
     ),
 
     /** 胶片：低饱和、暖高光、轻微绿阴影与褪色。 */
     FILM(
         "ai-film", "AI 胶片", "低饱和暖调与轻微褪色，胶片般的柔和层次",
-        baseExposureEv = 0f, contrast = 0.08f, saturation = 0.94f,
-        temperature = 0.12f, tint = 0.02f, shadowLift = 0.06f,
-        highlightRolloff = 0.18f, fade = 0.12f,
-        shadowTint = floatArrayOf(0.10f, 0.28f, 0.16f),
-        highlightTint = floatArrayOf(0.45f, 0.32f, 0.14f),
+        baseExposureEv = 0f, contrast = 0.26f, saturation = 0.84f,
+        temperature = 0.18f, tint = 0.03f, shadowLift = 0.09f,
+        highlightRolloff = 0.24f, fade = 0.22f,
+        shadowTint = floatArrayOf(0.16f, 0.36f, 0.20f),
+        highlightTint = floatArrayOf(0.58f, 0.40f, 0.17f),
         skinProtection = 0.45f,
         denoiseScale = 1f, sharpenScale = 0.95f, clarityScale = 0.85f
     ),
@@ -108,23 +108,23 @@ enum class AiLook(
     /** 鲜艳：高饱和高对比，适合社交媒体直出。 */
     VIVID(
         "ai-vivid", "AI 鲜艳", "高饱和高对比，适合社交平台直接分享",
-        baseExposureEv = 0.01f, contrast = 0.15f, saturation = 1.22f,
-        temperature = 0.03f, tint = 0f, shadowLift = 0.03f,
-        highlightRolloff = 0.20f, fade = 0f,
+        baseExposureEv = 0.01f, contrast = 0.42f, saturation = 1.58f,
+        temperature = 0.04f, tint = 0f, shadowLift = 0.04f,
+        highlightRolloff = 0.26f, fade = 0f,
         shadowTint = null,
-        highlightTint = floatArrayOf(0.30f, 0.16f, 0.04f),
-        skinProtection = 0.35f,
-        denoiseScale = 1f, sharpenScale = 1.08f, clarityScale = 1.1f
+        highlightTint = floatArrayOf(0.42f, 0.22f, 0.05f),
+        skinProtection = 0.30f,
+        denoiseScale = 1f, sharpenScale = 1.18f, clarityScale = 1.30f
     ),
 
     /** 夜景：提暗部、稳高光、冷调夜景氛围，降噪优先。 */
     NIGHT(
         "ai-night", "AI 夜景", "提亮暗部与抑制噪点，保留夜景灯光氛围",
-        baseExposureEv = 0.06f, contrast = 0.10f, saturation = 1.06f,
-        temperature = -0.10f, tint = 0f, shadowLift = 0.10f,
-        highlightRolloff = 0.26f, fade = 0.02f,
-        shadowTint = floatArrayOf(0.02f, 0.10f, 0.30f),
-        highlightTint = floatArrayOf(0.35f, 0.25f, 0.08f),
+        baseExposureEv = 0.06f, contrast = 0.28f, saturation = 1.18f,
+        temperature = -0.18f, tint = 0f, shadowLift = 0.16f,
+        highlightRolloff = 0.32f, fade = 0.03f,
+        shadowTint = floatArrayOf(0.02f, 0.14f, 0.42f),
+        highlightTint = floatArrayOf(0.44f, 0.31f, 0.10f),
         skinProtection = 0.25f,
         denoiseScale = 1.25f, sharpenScale = 0.85f, clarityScale = 0.75f
     );

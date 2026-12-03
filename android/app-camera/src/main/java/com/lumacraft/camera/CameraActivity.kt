@@ -56,7 +56,11 @@ import com.google.android.material.slider.Slider
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.lumacraft.camera.ai.AiAdaptiveLut
+import com.lumacraft.camera.ai.AiCaptureAdvice
+import com.lumacraft.camera.ai.AiCaptureAdvisor
 import com.lumacraft.camera.ai.AiLook
+import com.lumacraft.camera.ai.ImageQualityModel
+import com.lumacraft.camera.ai.ImageQualityScores
 import com.lumacraft.camera.ai.SceneAnalyzer
 import com.lumacraft.camera.ai.SceneStats
 import com.lumacraft.camera.ai.SceneType
@@ -78,6 +82,7 @@ import com.lumacraft.shared.media.MediaPermissions
 import com.lumacraft.shared.media.MediaStoreRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import java.util.concurrent.Executors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -257,6 +262,16 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     private var aiSmoothedStats: SceneStats? = null
     private var aiLutRequestId = 0
     private var aiLastSignature: String? = null
+    private var qualityModel: ImageQualityModel? = null
+    private var qualityModelInitAttempted = false
+    private var releaseQualityAfterEval = false
+    private var qualityScores: ImageQualityScores? = null
+    private var qualityInFlight = false
+    private var lastQualityRunMs = 0L
+    private var aiCaptureAdvice: AiCaptureAdvice? = null
+    private val qualityExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "lumacraft-nima").apply { isDaemon = true }
+    }
 
     private var mode = CaptureMode.PHOTO
     private var flashMode = ImageCapture.FLASH_MODE_AUTO
@@ -444,6 +459,9 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         glPreview.releaseGl()
         if (::lutCatalog.isInitialized) lutCatalog.clearCache()
         if (::logFlattenCatalog.isInitialized) logFlattenCatalog.clearCache()
+        qualityExecutor.shutdownNow()
+        qualityModel?.close()
+        qualityModel = null
         super.onDestroy()
     }
 
@@ -901,6 +919,13 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             strength = if (aiActive) lutStrength else 0f,
             presetId = if (aiActive) preset?.id else null
         )
+        if (!aiActive && aiCaptureAdvice != null) {
+            aiCaptureAdvice = null
+            engine.clearAiCaptureAssist()
+        }
+        if (!aiActive) {
+            releaseQualityModelWhenIdle()
+        }
         engine.setSaveLutCopy(if (simpleMode) false else saveLutCopy)
     }
 
@@ -935,6 +960,8 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             result.scene
         }
         aiScene = scene
+        applyAiCaptureAdvice(scene, smoothed)
+        requestQualityAssist(pixels, width, height, look, scene, smoothed)
         val signature = statsSignature(look, scene, smoothed)
         if (signature == aiLastSignature && currentLut != null) {
             updateAiFilterChip(look, scene)
@@ -942,6 +969,126 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         }
         aiLastSignature = signature
         rebuildAiLut(look, scene, smoothed)
+    }
+
+    private fun applyAiCaptureAdvice(scene: SceneType, stats: SceneStats) {
+        val advice = AiCaptureAdvisor.advise(scene, stats, qualityScores)
+        if (!AiCaptureAdvisor.changed(aiCaptureAdvice, advice)) {
+            return
+        }
+        aiCaptureAdvice = advice
+        engine.applyAiCaptureAssist(
+            evBiasSteps = advice.evBiasSteps,
+            preferDenoise = advice.preferDenoise,
+            preferSharpness = advice.preferSharpness
+        )
+    }
+
+    /** 原画/原始模式：释放 NIMA 模型；若正在推理，等回调结束后再释放，避免竞态。 */
+    private fun releaseQualityModelWhenIdle() {
+        if (qualityInFlight) {
+            releaseQualityAfterEval = true
+            return
+        }
+        releaseQualityAfterEval = false
+        qualityScores = null
+        qualityModelInitAttempted = false
+        qualityModel?.close()
+        qualityModel = null
+    }
+
+    /**
+     * 端侧 NIMA 小模型低频辅助：约每 1.8 秒在后台评估一次技术/审美质量，
+     * 结果平滑后参与动态 LUT；模型缺失时完全不介入。
+     */
+    private fun requestQualityAssist(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        look: AiLook,
+        scene: SceneType,
+        stats: SceneStats
+    ) {
+        val model = qualityModel
+        if (model == null) {
+            // 只有选中 AI 风格时才加载两个 NIMA 模型；原画/原始模式完全不占用内存。
+            if (!qualityModelInitAttempted && !qualityExecutor.isShutdown) {
+                qualityModelInitAttempted = true
+                qualityExecutor.execute {
+                    val created = try {
+                        ImageQualityModel(applicationContext)
+                    } catch (error: RuntimeException) {
+                        Log.w("CameraActivity", "NIMA 模型加载失败：${error.message}")
+                        null
+                    }
+                    mainHandler.post {
+                        val stillAi = selectedPreset?.aiLook != null && !simpleMode &&
+                            mode == CaptureMode.PHOTO
+                        if (isAlive() && stillAi && created?.available == true) {
+                            qualityModel = created
+                        } else {
+                            created?.close()
+                        }
+                    }
+                }
+            }
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (qualityInFlight || now - lastQualityRunMs < 1800L) {
+            return
+        }
+        qualityInFlight = true
+        lastQualityRunMs = now
+        val snapshot = pixels.copyOf()
+        try {
+            qualityExecutor.execute {
+                val scores = try {
+                    model.evaluate(snapshot, width, height)
+                } catch (error: RuntimeException) {
+                    Log.w("CameraActivity", "NIMA 质量评估失败：${error.message}")
+                    null
+                }
+                mainHandler.post {
+                    qualityInFlight = false
+                    if (releaseQualityAfterEval) {
+                        releaseQualityAfterEval = false
+                        qualityScores = null
+                        qualityModelInitAttempted = false
+                        qualityModel?.close()
+                        qualityModel = null
+                        return@post
+                    }
+                    if (!isAlive() || scores == null) {
+                        return@post
+                    }
+                    val previous = qualityScores
+                    qualityScores = if (previous == null) {
+                        Log.i(
+                            "CameraActivity",
+                            "NIMA 质量评估：审美 %.2f / 技术 %.2f".format(
+                                scores.aesthetic, scores.technical
+                            )
+                        )
+                        scores
+                    } else {
+                        ImageQualityScores(
+                            aesthetic = previous.aesthetic + (scores.aesthetic - previous.aesthetic) * 0.35f,
+                            technical = previous.technical + (scores.technical - previous.technical) * 0.35f
+                        )
+                    }
+                    if (selectedPreset?.aiLook != look) {
+                        return@post
+                    }
+                    aiLastSignature = null
+                    applyAiCaptureAdvice(scene, aiSmoothedStats ?: stats)
+                    rebuildAiLut(look, scene, aiSmoothedStats ?: stats)
+                }
+            }
+        } catch (error: RuntimeException) {
+            qualityInFlight = false
+            Log.w("CameraActivity", "无法调度 NIMA 评估：${error.message}")
+        }
     }
 
     /** 指数平滑：0.35 新值权重，兼顾跟随速度与画面稳定性。 */
@@ -989,7 +1136,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         val presetId = selectedPreset?.id ?: return
         lifecycleScope.launch {
             val lut = withContext(Dispatchers.Default) {
-                AiAdaptiveLut.build(look, stats, scene)
+                AiAdaptiveLut.build(look, stats, scene, qualityScores)
             }
             if (!isAlive() || simpleMode || requestId != aiLutRequestId ||
                 selectedPreset?.id != presetId
