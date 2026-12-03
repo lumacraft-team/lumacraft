@@ -227,6 +227,7 @@ public sealed class WorkflowNodeViewModel : ObservableObject
             {
                 "load" => SummarizeLoad(),
                 "resize" => SummarizeResize(),
+                "modelAi" => $"模型 AI · {GetParameterText("maxEdge")}px",
                 "upscale" => SummarizeUpscale(),
                 "lut" => SummarizeLut(),
                 "curves" => SummarizeCurves(),

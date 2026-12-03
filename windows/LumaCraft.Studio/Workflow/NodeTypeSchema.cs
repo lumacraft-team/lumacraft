@@ -204,6 +204,36 @@ public static class NodeTypeSchema
             },
             new NodeTypeDescriptor
             {
+                Type = "modelAi",
+                DisplayName = "模型 AI",
+                Glyph = "1K",
+                AccentColor = "#F59E0B",
+                Category = "AI 增强",
+                Description = "AI 模型前处理：最长边大于阈值时等比缩放到阈值，小于等于时跳过；默认 1K=1024。",
+                Parameters =
+                [
+                    new ParameterDescriptor
+                    {
+                        Key = "maxEdge",
+                        Label = "最长边（1K=1024）",
+                        Kind = ParameterKind.Integer,
+                        DefaultText = "1024",
+                        Min = 256,
+                        Max = 16384,
+                        Hint = "大于该值才缩放，小于等于直接跳过"
+                    },
+                    new ParameterDescriptor
+                    {
+                        Key = "lossless",
+                        Label = "无损压缩（输出 PNG）",
+                        Kind = ParameterKind.Boolean,
+                        DefaultText = "true",
+                        Hint = "缩放后强制下游保存为 PNG，避免再被 JPEG 有损压缩"
+                    }
+                ]
+            },
+            new NodeTypeDescriptor
+            {
                 Type = "upscale",
                 DisplayName = "超分放大",
                 Glyph = "",

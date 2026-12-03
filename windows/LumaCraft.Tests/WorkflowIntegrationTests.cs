@@ -59,6 +59,70 @@ public sealed class WorkflowIntegrationTests
     }
 
     [Fact]
+    public async Task ModelAi_LargeImageDownscalesTo1KAndForcesLosslessPng()
+    {
+        using var temp = new TempDirectory();
+        string inputPath = CreateInputPng(temp, 2048, 1024);
+
+        string json = ("""
+            {
+              "name": "模型 AI 大图测试",
+              "nodes": [
+                {"id":"load","type":"load","params":{"path":__INPUT_JSON__}},
+                {"id":"prep","type":"modelAi","params":{"maxEdge":1024,"lossless":true}},
+                {"id":"save","type":"save","params":{"format":"jpeg","suffix":"_model","overwrite":true,"directory":__DIR_JSON__}}
+              ],
+              "edges": [["load","prep"],["prep","save"]]
+            }
+            """)
+            .Replace("__INPUT_JSON__", JsonSerializer.Serialize(inputPath), StringComparison.Ordinal)
+            .Replace("__DIR_JSON__", JsonSerializer.Serialize(temp.Path), StringComparison.Ordinal);
+
+        NodeRegistry registry = NodeRegistry.CreateDefault();
+        WorkflowGraph graph = WorkflowGraph.FromJson(json, registry);
+        var engine = new WorkflowEngine(registry);
+        using WorkflowExecutionResult result = await engine.ExecuteAsync(graph);
+
+        Assert.Single(result.SavedFiles);
+        Assert.EndsWith("input_model.png", result.SavedFiles[0], StringComparison.OrdinalIgnoreCase);
+        using SKBitmap output = SkiaImageCodec.DecodeFile(result.SavedFiles[0]);
+        Assert.Equal(1024, output.Width);
+        Assert.Equal(512, output.Height);
+    }
+
+    [Fact]
+    public async Task ModelAi_SmallImageSkipsResize()
+    {
+        using var temp = new TempDirectory();
+        string inputPath = CreateInputPng(temp, 640, 480);
+
+        string json = ("""
+            {
+              "name": "模型 AI 小图测试",
+              "nodes": [
+                {"id":"load","type":"load","params":{"path":__INPUT_JSON__}},
+                {"id":"prep","type":"modelAi","params":{"maxEdge":1024,"lossless":true}},
+                {"id":"save","type":"save","params":{"format":"png","suffix":"_skip","overwrite":true,"directory":__DIR_JSON__}}
+              ],
+              "edges": [["load","prep"],["prep","save"]]
+            }
+            """)
+            .Replace("__INPUT_JSON__", JsonSerializer.Serialize(inputPath), StringComparison.Ordinal)
+            .Replace("__DIR_JSON__", JsonSerializer.Serialize(temp.Path), StringComparison.Ordinal);
+
+        NodeRegistry registry = NodeRegistry.CreateDefault();
+        WorkflowGraph graph = WorkflowGraph.FromJson(json, registry);
+        var engine = new WorkflowEngine(registry);
+        using WorkflowExecutionResult result = await engine.ExecuteAsync(graph);
+
+        Assert.Single(result.SavedFiles);
+        using SKBitmap output = SkiaImageCodec.DecodeFile(result.SavedFiles[0]);
+        Assert.Equal(640, output.Width);
+        Assert.Equal(480, output.Height);
+        Assert.Contains(result.Logs, static entry => entry.Message.Contains("跳过缩放", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task LosslessCompress_ForcesFinalPngWithoutColorLoss()
     {
         using var temp = new TempDirectory();
