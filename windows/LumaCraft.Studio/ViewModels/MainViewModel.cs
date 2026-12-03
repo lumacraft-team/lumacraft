@@ -1834,7 +1834,7 @@ public sealed class MainViewModel : ObservableObject
                 UiLog.Info($"已生成调色工作流“{name}”（{Canvas.Nodes.Count} 个节点）。", "工作流");
             }
 
-            AutoSaveGradeWorkflow();
+            AutoSaveGradeWorkflow(force: !quiet);
             return true;
         }
         catch (Exception ex)
@@ -1866,7 +1866,7 @@ public sealed class MainViewModel : ObservableObject
     }
 
     /// <summary>自动生成的工作流可选自动保存；失败只记录日志，不影响调色。</summary>
-    private void AutoSaveGradeWorkflow()
+    private void AutoSaveGradeWorkflow(bool force = false)
     {
         if (!Canvas.IsGradeGenerated || !Canvas.IsDirty)
         {
@@ -1874,7 +1874,7 @@ public sealed class MainViewModel : ObservableObject
         }
 
         DateTime now = DateTime.UtcNow;
-        if (now - _lastGradeAutoSaveUtc < TimeSpan.FromSeconds(2))
+        if (!force && now - _lastGradeAutoSaveUtc < TimeSpan.FromSeconds(2))
         {
             return;
         }
@@ -1917,6 +1917,9 @@ public sealed class MainViewModel : ObservableObject
             ShowBanner("无法应用调色", Grade.WorkflowStatusText, null, true);
             return;
         }
+        // 运行前强制落盘：否则 2 秒自动保存节流可能让曲线等修改只存在于内存，
+        // 用户重新加载工作流时又回到旧参数。
+        AutoSaveGradeWorkflow(force: true);
 
         _gradeApplyInProgress = true;
         Grade.CancelPreview();

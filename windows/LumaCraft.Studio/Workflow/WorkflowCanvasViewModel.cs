@@ -996,11 +996,37 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         _isGradeBuilding = true;
         try
         {
-            foreach (WorkflowNodeViewModel node in Nodes)
+            // 1) 已存在的阶段就地更新；2) 缺失阶段按固定顺序插入链中。
+            //    之前只更新已有节点，工作流没有 curves 节点时，新增的 RGB 曲线会被静默丢弃。
+            foreach (GradeWorkflowStage stage in stages.Values)
             {
-                if (stages.TryGetValue(node.Type, out GradeWorkflowStage? stage))
+                var matches = Nodes
+                    .Where(node => string.Equals(node.Type, stage.Type, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (matches.Count > 0)
                 {
-                    ApplyStageParameters(node, stage.Parameters);
+                    foreach (WorkflowNodeViewModel node in matches)
+                    {
+                        ApplyStageParameters(node, stage.Parameters);
+                    }
+                    changed = true;
+                }
+                else if (InsertGradeStageNode(stage) is not null)
+                {
+                    changed = true;
+                }
+            }
+
+            // 3) 调色页已归零/移除的阶段，删除对应旧节点并把前后节点重新连起来。
+            var planTypes = new HashSet<string>(stages.Keys, StringComparer.OrdinalIgnoreCase);
+            foreach (WorkflowNodeViewModel node in Nodes.ToList())
+            {
+                if (GradeStageRank(node.Type) <= 0 || planTypes.Contains(node.Type))
+                {
+                    continue;
+                }
+                if (RemoveGradeStageNode(node))
+                {
                     changed = true;
                 }
             }
@@ -1018,6 +1044,139 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         {
             _isGradeBuilding = false;
         }
+    }
+
+    /// <summary>调色阶段在固定链中的顺序；非调色节点返回 -1。</summary>
+    private static int GradeStageRank(string type) => type.ToLowerInvariant() switch
+    {
+        "load" => 0,
+        "colorwheels" => 1,
+        "curves" => 2,
+        "coloradjust" => 3,
+        "lut" => 4,
+        "denoise" => 5,
+        "sharpen" => 6,
+        "upscale" => 7,
+        "save" => 8,
+        _ => -1
+    };
+
+    /// <summary>在现有链中按调色阶段顺序插入缺失节点，不破坏自定义节点。</summary>
+    private WorkflowNodeViewModel? InsertGradeStageNode(GradeWorkflowStage stage)
+    {
+        NodeTypeDescriptor? descriptor = NodeTypeSchema.Find(stage.Type);
+        if (descriptor is null)
+        {
+            return null;
+        }
+
+        int rank = GradeStageRank(stage.Type);
+        if (rank <= 0 || rank >= 8)
+        {
+            return null;
+        }
+
+        WorkflowNodeViewModel? anchor = Nodes
+            .Where(node => GradeStageRank(node.Type) > rank && GradeStageRank(node.Type) < 8)
+            .OrderBy(node => GradeStageRank(node.Type))
+            .FirstOrDefault()
+            ?? Nodes.FirstOrDefault(node => string.Equals(node.Type, "save", StringComparison.OrdinalIgnoreCase));
+
+        if (anchor is not null &&
+            Edges.Count(edge => string.Equals(edge.To, anchor.Id, StringComparison.OrdinalIgnoreCase)) > 1)
+        {
+            // 分支汇合点不擅自改线，交给整图替换或用户手动处理。
+            return null;
+        }
+
+        WorkflowEdgeViewModel? incoming = anchor is null
+            ? null
+            : Edges.FirstOrDefault(edge => string.Equals(edge.To, anchor.Id, StringComparison.OrdinalIgnoreCase));
+        if (incoming is not null)
+        {
+            Edges.Remove(incoming);
+        }
+
+        double x = anchor?.X ?? (Nodes.Count == 0 ? 48 : Nodes.Max(node => node.X) + 260);
+        double y = anchor?.Y ?? 96;
+        if (incoming is not null)
+        {
+            WorkflowNodeViewModel? predecessor = Nodes.FirstOrDefault(node =>
+                string.Equals(node.Id, incoming.From, StringComparison.OrdinalIgnoreCase));
+            if (predecessor is not null)
+            {
+                x = (predecessor.X + x) / 2;
+                y = (predecessor.Y + y) / 2;
+            }
+        }
+
+        string id = CreateUniqueId(stage.Type);
+        var parameters = descriptor.Parameters
+            .Select(static parameter => new ParameterViewModel(parameter))
+            .ToList();
+        var node = new WorkflowNodeViewModel(id, descriptor, parameters, x, y);
+        ApplyStageParameters(node, stage.Parameters);
+        node.ResetExecutionState();
+        node.Changed = MarkManualEdit;
+        Nodes.Add(node);
+
+        if (incoming is not null)
+        {
+            Edges.Add(new WorkflowEdgeViewModel(incoming.From, id));
+        }
+        if (anchor is not null)
+        {
+            Edges.Add(new WorkflowEdgeViewModel(id, anchor.Id));
+        }
+        else if (Nodes.Count > 1)
+        {
+            WorkflowNodeViewModel? previous = Nodes
+                .Where(candidate => !ReferenceEquals(candidate, node))
+                .OrderBy(candidate => GradeStageRank(candidate.Type) < 0 ? int.MaxValue : GradeStageRank(candidate.Type))
+                .LastOrDefault();
+            if (previous is not null)
+            {
+                Edges.Add(new WorkflowEdgeViewModel(previous.Id, id));
+            }
+        }
+        return node;
+    }
+
+    /// <summary>删除单个调色阶段节点，并把其前驱与后继直接相连；分支节点不处理。</summary>
+    private bool RemoveGradeStageNode(WorkflowNodeViewModel node)
+    {
+        int incomingCount = Edges.Count(edge =>
+            string.Equals(edge.To, node.Id, StringComparison.OrdinalIgnoreCase));
+        int outgoingCount = Edges.Count(edge =>
+            string.Equals(edge.From, node.Id, StringComparison.OrdinalIgnoreCase));
+        if (incomingCount > 1 || outgoingCount > 1)
+        {
+            return false;
+        }
+
+        WorkflowEdgeViewModel? incoming = Edges.FirstOrDefault(edge =>
+            string.Equals(edge.To, node.Id, StringComparison.OrdinalIgnoreCase));
+        WorkflowEdgeViewModel? outgoing = Edges.FirstOrDefault(edge =>
+            string.Equals(edge.From, node.Id, StringComparison.OrdinalIgnoreCase));
+        if (incoming is not null)
+        {
+            Edges.Remove(incoming);
+        }
+        if (outgoing is not null)
+        {
+            Edges.Remove(outgoing);
+        }
+        if (incoming is not null && outgoing is not null)
+        {
+            Edges.Add(new WorkflowEdgeViewModel(incoming.From, outgoing.To));
+        }
+
+        if (ReferenceEquals(SelectedNode, node))
+        {
+            SelectedNode = null;
+        }
+        Nodes.Remove(node);
+        return true;
     }
 
     /// <summary>
