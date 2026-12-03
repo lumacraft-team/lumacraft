@@ -42,6 +42,26 @@ public sealed class MqttTunnelTests
     }
 
     [Fact]
+    public void Capabilities_NegotiateAndClamp()
+    {
+        byte[] proposal = MqttTunnelProtocol.EncodeCapabilities(32 * 1024, 16);
+        Assert.True(MqttTunnelProtocol.TryNegotiate(proposal, out int chunk, out int window));
+        Assert.Equal(32 * 1024, chunk);
+        Assert.Equal(16, window);
+
+        // 空 payload 是旧版客户端：回落到 4 KiB / 8 帧。
+        Assert.False(MqttTunnelProtocol.TryNegotiate([], out chunk, out window));
+        Assert.Equal(MqttTunnelProtocol.DefaultChunkSize, chunk);
+        Assert.Equal(MqttTunnelProtocol.DefaultWindowFrames, window);
+
+        // 越界值必须被夹紧到协议范围。
+        byte[] extreme = MqttTunnelProtocol.EncodeCapabilities(1024 * 1024, 999);
+        Assert.True(MqttTunnelProtocol.TryNegotiate(extreme, out chunk, out window));
+        Assert.Equal(MqttTunnelProtocol.MaxChunkSize, chunk);
+        Assert.Equal(MqttTunnelProtocol.MaxWindowFrames, window);
+    }
+
+    [Fact]
     public void Topics_AreStableAndDirectional()
     {
         Assert.Equal(
@@ -90,6 +110,43 @@ public sealed class MqttTunnelTests
         await phone.ReadExactlyAsync(replyReceived, timeout.Token);
         await reply;
         Assert.Equal(download, replyReceived);
+    }
+
+    [Fact]
+    public async Task Stream_TransfersNegotiatedLargeChunks()
+    {
+        byte[] key = MqttTunnelProtocol.DeriveKey(P2PKeyHex);
+        const uint session = 0x0BADF00D;
+        var phoneLink = new MemoryLink(key);
+        var pcLink = new MemoryLink(key);
+
+        // 协商后的 32 KiB × 16 帧：验证跨越多个窗口的大块传输。
+        await using var phone = new MqttTunnelStream(
+            phoneLink,
+            MqttTunnelProtocol.UpTopic(DeviceId),
+            MqttTunnelProtocol.DownTopic(DeviceId),
+            key,
+            session,
+            chunkSize: 32 * 1024,
+            windowFrames: 16);
+        await using var pc = new MqttTunnelStream(
+            pcLink,
+            MqttTunnelProtocol.DownTopic(DeviceId),
+            MqttTunnelProtocol.UpTopic(DeviceId),
+            key,
+            session,
+            chunkSize: 32 * 1024,
+            windowFrames: 16);
+        phoneLink.Peer = pc;
+        pcLink.Peer = phone;
+
+        byte[] payload = RandomNumberGenerator.GetBytes(320 * 1024);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        Task write = phone.WriteAsync(payload, timeout.Token).AsTask();
+        byte[] received = new byte[payload.Length];
+        await pc.ReadExactlyAsync(received, timeout.Token);
+        await write;
+        Assert.Equal(payload, received);
     }
 
     [Fact]

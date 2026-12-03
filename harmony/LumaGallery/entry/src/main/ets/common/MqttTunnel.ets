@@ -15,13 +15,19 @@ import {
  * 与 Android MqttTunnel.kt、Windows MqttTunnel.cs 对齐：
  * - up/down 两个方向主题，避免自己收到自己的消息；
  * - 整帧 AES-256-GCM，密钥由 p2pKey 派生，AAD 绑定主题；
- * - 4 KiB 分片、8 帧窗口、累计 ACK、1.2 秒重传；
- * - 只适合小图：单会话上限 8 MiB。
+ * - 默认 4 KiB/8 帧；新客户端在 OPEN 中协商（最大 64 KiB/32 帧），旧客户端仍走 4 KiB/8 帧；
+ * - 单会话上限 64 MiB。
  */
 
-export const MQTT_TUNNEL_MAX_FRAME_PAYLOAD: number = 4096;
-export const MQTT_TUNNEL_WINDOW_FRAMES: number = 8;
-export const MQTT_TUNNEL_MAX_SESSION_BYTES: number = 8 * 1024 * 1024;
+export const MQTT_TUNNEL_MAX_FRAME_PAYLOAD: number = 65520;
+export const MQTT_TUNNEL_DEFAULT_CHUNK_SIZE: number = 4096;
+export const MQTT_TUNNEL_DEFAULT_WINDOW_FRAMES: number = 8;
+export const MQTT_TUNNEL_MAX_CHUNK_SIZE: number = 64 * 1024;
+export const MQTT_TUNNEL_MAX_WINDOW_FRAMES: number = 32;
+export const MQTT_TUNNEL_INITIAL_CHUNK_SIZE: number = 32 * 1024;
+export const MQTT_TUNNEL_INITIAL_WINDOW_FRAMES: number = 16;
+export const MQTT_TUNNEL_CAPABILITY_BYTES: number = 4;
+export const MQTT_TUNNEL_MAX_SESSION_BYTES: number = 64 * 1024 * 1024;
 export const MQTT_TUNNEL_MAX_FRAME_BYTES: number =
   4 + 1 + 12 + 15 + MQTT_TUNNEL_MAX_FRAME_PAYLOAD + 16;
 export const MQTT_TUNNEL_MAX_RETRIES: number = 8;
@@ -50,6 +56,31 @@ export function mqttTunnelUpTopic(deviceId: string): string {
 
 export function mqttTunnelDownTopic(deviceId: string): string {
   return `lumacraft/p2p/v3/${deviceId.trim().toLowerCase()}/lct1/down`;
+}
+
+/** OPEN/OPEN_ACK 能力字段：分片 KiB + 窗口帧数。 */
+export function encodeTunnelCapabilities(chunkSize: number, windowFrames: number): Uint8Array {
+  const chunkKb = Math.max(4, Math.min(MQTT_TUNNEL_MAX_CHUNK_SIZE / 1024,
+    Math.floor(chunkSize / 1024)));
+  const window = Math.max(1, Math.min(MQTT_TUNNEL_MAX_WINDOW_FRAMES, windowFrames));
+  const bytes = new Uint8Array(MQTT_TUNNEL_CAPABILITY_BYTES);
+  const view = new DataView(bytes.buffer);
+  view.setUint16(0, chunkKb, false);
+  view.setUint16(2, window, false);
+  return bytes;
+}
+
+/** 返回 [chunkSize, windowFrames]；空 payload 表示旧版电脑，返回 null。 */
+export function negotiateTunnelCapabilities(payload: Uint8Array): number[] | null {
+  if (payload.length < MQTT_TUNNEL_CAPABILITY_BYTES) {
+    return null;
+  }
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const chunkKb = view.getUint16(0, false);
+  const window = view.getUint16(2, false);
+  const chunkSize = Math.max(4, Math.min(MQTT_TUNNEL_MAX_CHUNK_SIZE / 1024, chunkKb)) * 1024;
+  const windowFrames = Math.max(1, Math.min(MQTT_TUNNEL_MAX_WINDOW_FRAMES, window));
+  return [chunkSize, windowFrames];
 }
 
 /** 由 p2pKey 派生独立的隧道密钥，不复用信令密钥。 */
@@ -181,6 +212,8 @@ export class MqttTunnelTransport {
   private finRetries: number = 0;
   private closed: boolean = false;
   private faultText: string = '';
+  private chunkSize: number = MQTT_TUNNEL_DEFAULT_CHUNK_SIZE;
+  private windowFrames: number = MQTT_TUNNEL_DEFAULT_WINDOW_FRAMES;
   private onData: (data: Uint8Array) => void = (data: Uint8Array): void => {};
   private onEof: () => void = (): void => {};
 
@@ -203,6 +236,20 @@ export class MqttTunnelTransport {
   bind(onData: (data: Uint8Array) => void, onEof: () => void): void {
     this.onData = onData;
     this.onEof = onEof;
+  }
+
+  /** 协商完成后更新发送侧参数；接收侧与分片边界无关。 */
+  configure(chunkSize: number, windowFrames: number): void {
+    this.chunkSize = Math.max(1024, Math.min(MQTT_TUNNEL_MAX_CHUNK_SIZE, chunkSize));
+    this.windowFrames = Math.max(1, Math.min(MQTT_TUNNEL_MAX_WINDOW_FRAMES, windowFrames));
+  }
+
+  chunkSizeBytes(): number {
+    return this.chunkSize;
+  }
+
+  windowFrameCount(): number {
+    return this.windowFrames;
   }
 
   isOpen(): boolean {
@@ -251,7 +298,7 @@ export class MqttTunnelTransport {
       this.outOfOrder.set(seq, payload);
     }
     if (this.recvNext > MQTT_TUNNEL_MAX_SESSION_BYTES) {
-      this.fault('MQTT 中继单次会话超过 8 MiB，已中止');
+      this.fault('MQTT 中继单次会话超过 64 MiB，已中止');
       return;
     }
     if (this.finOffset >= 0 && this.recvNext >= this.finOffset &&
@@ -295,7 +342,7 @@ export class MqttTunnelTransport {
   }
 
   private async acquireWindow(token: CancelToken): Promise<void> {
-    while (this.unacked.size >= MQTT_TUNNEL_WINDOW_FRAMES) {
+    while (this.unacked.size >= this.windowFrames) {
       token.throwIfCancelled();
       if (this.faultText.length > 0) {
         throw new Error(this.faultText);
@@ -315,7 +362,7 @@ export class MqttTunnelTransport {
     }
     let offset: number = 0;
     while (offset < bytes.length) {
-      const size = Math.min(MQTT_TUNNEL_MAX_FRAME_PAYLOAD, bytes.length - offset);
+      const size = Math.min(this.chunkSize, bytes.length - offset);
       await this.acquireWindow(token);
       const chunk = new Uint8Array(size);
       chunk.set(bytes.subarray(offset, offset + size));
@@ -438,6 +485,9 @@ export class MqttTunnelConnector {
         }
         let accepted: boolean = false;
         let rejected: string = '';
+        let ackPayload: Uint8Array = new Uint8Array(0);
+        const proposal = encodeTunnelCapabilities(
+          MQTT_TUNNEL_INITIAL_CHUNK_SIZE, MQTT_TUNNEL_INITIAL_WINDOW_FRAMES);
         const aes = new AesGcmContext(key);
         const tunnel = new MqttTunnelTransport(
           mqtt, key, upTopic, downTopic, session,
@@ -459,6 +509,7 @@ export class MqttTunnelConnector {
               return;
             }
             if (frame.type === MQTT_TUNNEL_TYPE_OPEN_ACK) {
+              ackPayload = frame.payload;
               accepted = true;
               return;
             }
@@ -477,7 +528,7 @@ export class MqttTunnelConnector {
         const deadline = Date.now() + MQTT_TUNNEL_OPEN_TIMEOUT_MS;
         while (Date.now() < deadline && !accepted && rejected.length === 0) {
           const open = await encodeTunnelFrame(aes, upTopic,
-            MQTT_TUNNEL_TYPE_OPEN, session, 0, 0, new Uint8Array(0));
+            MQTT_TUNNEL_TYPE_OPEN, session, 0, 0, proposal);
           await mqtt.publish(upTopic, open);
           const until = Date.now() + MQTT_TUNNEL_OPEN_RETRY_MS;
           while (Date.now() < until && !accepted && rejected.length === 0) {
@@ -491,7 +542,13 @@ export class MqttTunnelConnector {
         if (!accepted) {
           throw new Error('MQTT 中继等待电脑响应超时');
         }
-        log(`MQTT 小文件中继已连接（${pair.endpoint.toString()}）`);
+        const negotiated = negotiateTunnelCapabilities(ackPayload);
+        if (negotiated !== null) {
+          tunnel.configure(negotiated[0], negotiated[1]);
+        }
+        log(`MQTT 小文件中继已连接（${pair.endpoint.toString()}，` +
+          `${Math.floor(tunnel.chunkSizeBytes() / 1024)} KiB × ` +
+          `${tunnel.windowFrameCount()} 帧）`);
         return tunnel;
     } catch (err) {
       const message = (err as Error).message;

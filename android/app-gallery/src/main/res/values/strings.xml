@@ -305,6 +305,7 @@
     <string name="sync_p2p_status_disconnected">未连接电脑处理服务</string>
     <string name="sync_p2p_status_connecting">正在连接电脑处理服务…</string>
     <string name="sync_p2p_stage_direct">正在尝试局域网/直连…</string>
+    <string name="sync_p2p_stage_parallel">正在并行尝试直连与公共中继…</string>
     <string name="sync_p2p_stage_udp">正在尝试 UDP 打洞（公共 MQTT 信令）…</string>
     <string name="sync_p2p_stage_relay">正在尝试自建中继…</string>
     <string name="sync_p2p_stage_discover">正在重新发现电脑…</string>

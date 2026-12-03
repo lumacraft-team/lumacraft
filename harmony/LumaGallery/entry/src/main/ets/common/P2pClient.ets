@@ -1128,13 +1128,40 @@ export class P2pSession {
     }
 
     let lastError: Error | null = null;
-    P2pStageTracker.report('正在尝试局域网/直连…');
+    const deviceId = config.deviceId.trim().toLowerCase();
+
+    // 参考 Iroh：公共 MQTT 中继在直连开始前就发起，直连失败后直接接管，
+    // 不再等完 TCP/UDP 的全部超时才尝试中继。
+    let mqttSocket: P2pMqttSocket | null = null;
+    let mqttPromise: Promise<P2pSession> | null = null;
+    if (deviceId.length === 32) {
+      mqttSocket = new P2pMqttSocket();
+      const socket: P2pMqttSocket = mqttSocket;
+      mqttPromise = (async (): Promise<P2pSession> => {
+        await socket.connectMqtt(config, token);
+        const channel = await performHandshake(socket, key, config.deviceName, token);
+        return new P2pSession(socket, channel, config.tempDir);
+      })();
+      // 直连胜出时会丢弃该尝试，先挂拒绝处理避免未捕获异常。
+      mqttPromise.catch((): void => {});
+    }
+
+    P2pStageTracker.report(mqttPromise !== null && hosts.length > 0
+      ? '正在并行尝试直连与公共中继…' : '正在尝试局域网/直连…');
     for (let i = 0; i < hosts.length; i++) {
       token.throwIfCancelled();
       const p2pSocket = new P2pSocket();
       try {
         await p2pSocket.connect(hosts[i], config.port, P2P_CONNECT_TIMEOUT_MS);
         const channel = await performHandshake(p2pSocket, key, config.deviceName, token);
+        if (mqttSocket !== null) {
+          await mqttSocket.close();
+        }
+        if (mqttPromise !== null) {
+          mqttPromise.then((session: P2pSession): void => {
+            session.close().catch((): void => {});
+          }).catch((): void => {});
+        }
         return new P2pSession(p2pSocket, channel, config.tempDir);
       } catch (err) {
         lastError = err as Error;
@@ -1142,9 +1169,21 @@ export class P2pSession {
       }
     }
 
+    if (mqttPromise !== null) {
+      P2pStageTracker.report('正在尝试公共 MQTT 中继…');
+      try {
+        return await mqttPromise;
+      } catch (err) {
+        lastError = err as Error;
+        Logger.warn(`MQTT 小文件中继失败：${(err as Error).message}`);
+        if (mqttSocket !== null) {
+          await mqttSocket.close();
+        }
+      }
+    }
+
     // 公共 STUN + MQTT 信令 + UDP 打洞：仅当配对记录带 deviceId 时尝试；
     // 失败不阻塞中继回退。
-    const deviceId = config.deviceId.trim().toLowerCase();
     if (deviceId.length === 32) {
       token.throwIfCancelled();
       P2pStageTracker.report('正在尝试 UDP 打洞…');

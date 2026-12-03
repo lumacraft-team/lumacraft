@@ -32,12 +32,21 @@ import javax.crypto.spec.SecretKeySpec
  * - 方向主题：.../lct1/up（手机→电脑）、.../lct1/down（电脑→手机）；
  * - 整帧 AES-256-GCM，密钥由 p2pKey 派生，broker 只能看到密文；
  * - 4 KiB 分片、8 帧窗口、累计 ACK、1.2 秒超时重传；
- * - 只适合小图：单会话上限 8 MiB，速度受公共 broker 限制。
+ * - 默认 4 KiB/8 帧；新客户端在 OPEN 中协商（最大 64 KiB/32 帧）；单会话上限 64 MiB。
  */
 object MqttTunnelProtocol {
-    const val MAX_FRAME_PAYLOAD = 4096
-    const val WINDOW_FRAMES = 8
-    const val MAX_SESSION_BYTES = 8 * 1024 * 1024
+    /** 单帧 payload 的协议上限（长度字段为 u16）。 */
+    const val MAX_FRAME_PAYLOAD = 65520
+    const val DEFAULT_CHUNK_SIZE = 4096
+    const val DEFAULT_WINDOW_FRAMES = 8
+    const val MAX_CHUNK_SIZE = 64 * 1024
+    const val MAX_WINDOW_FRAMES = 32
+
+    /** 公共 broker 是共享资源，单会话限制 64 MiB。 */
+    const val MAX_SESSION_BYTES = 64 * 1024 * 1024
+    const val CAPABILITY_BYTES = 4
+    const val INITIAL_CHUNK_SIZE = 32 * 1024
+    const val INITIAL_WINDOW_FRAMES = 16
     const val MAX_FRAME_BYTES = 4 + 1 + 12 + 15 + MAX_FRAME_PAYLOAD + 16
     const val MAX_RETRIES = 8
     const val OPEN_RETRY_MS = 1200L
@@ -50,6 +59,26 @@ object MqttTunnelProtocol {
     const val TYPE_ACK: Int = 4
     const val TYPE_FIN: Int = 5
     const val TYPE_RESET: Int = 6
+
+    /** OPEN/OPEN_ACK 能力字段：分片 KiB + 窗口帧数。 */
+    fun encodeCapabilities(chunkSize: Int, windowFrames: Int): ByteArray {
+        val chunkKb = (chunkSize / 1024).coerceIn(4, MAX_CHUNK_SIZE / 1024)
+        val window = windowFrames.coerceIn(1, MAX_WINDOW_FRAMES)
+        return ByteBuffer.allocate(CAPABILITY_BYTES).order(ByteOrder.BIG_ENDIAN)
+            .putShort(chunkKb.toShort())
+            .putShort(window.toShort())
+            .array()
+    }
+
+    /** 空 payload 视为旧版客户端（4 KiB/8 帧）。 */
+    fun tryNegotiate(payload: ByteArray): Pair<Int, Int>? {
+        if (payload.size < CAPABILITY_BYTES) return null
+        val buffer = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        val chunkKb = buffer.short.toInt() and 0xFFFF
+        val window = buffer.short.toInt() and 0xFFFF
+        val chunkSize = chunkKb.coerceIn(4, MAX_CHUNK_SIZE / 1024) * 1024
+        return chunkSize to window.coerceIn(1, MAX_WINDOW_FRAMES)
+    }
 
     fun upTopic(deviceId: String): String =
         "lumacraft/p2p/v3/${deviceId.lowercase()}/lct1/up"
@@ -271,7 +300,9 @@ class MqttTunnelStream(
     private val recvTopic: String,
     private val key: ByteArray,
     val session: Int,
-    private val onFault: (String) -> Unit = {}
+    private val onFault: (String) -> Unit = {},
+    initialChunkSize: Int = MqttTunnelProtocol.DEFAULT_CHUNK_SIZE,
+    initialWindowFrames: Int = MqttTunnelProtocol.DEFAULT_WINDOW_FRAMES
 ) : java.io.Closeable {
 
     private class Segment(val data: ByteArray, var lastSentMs: Long, var retries: Int = 0)
@@ -280,7 +311,9 @@ class MqttTunnelStream(
     private val eof = ByteArray(0)
     private val unacked = TreeMap<Int, Segment>()
     private val outOfOrder = TreeMap<Int, ByteArray>()
-    private val window = Semaphore(MqttTunnelProtocol.WINDOW_FRAMES)
+    private val chunkSize = initialChunkSize.coerceIn(1024, MqttTunnelProtocol.MAX_CHUNK_SIZE)
+    private val windowFrames = initialWindowFrames.coerceIn(1, MqttTunnelProtocol.MAX_WINDOW_FRAMES)
+    private val window = Semaphore(windowFrames)
     private val stateLock = Any()
     private val closed = AtomicBoolean(false)
     private val faultRef = AtomicReference<IOException?>(null)
@@ -331,7 +364,7 @@ class MqttTunnelStream(
                 }
             }
             if (recvNext > MqttTunnelProtocol.MAX_SESSION_BYTES) {
-                fault(IOException("MQTT 中继单次会话超过 8 MiB，已中止"))
+                fault(IOException("MQTT 中继单次会话超过 64 MiB，已中止"))
                 return
             }
             val fin = finOffset
@@ -414,10 +447,10 @@ class MqttTunnelStream(
         mqtt.publish(sendTopic, frame)
     }
 
-    private fun sendControl(type: Int, seq: Int, ack: Int) {
+    private fun sendControl(type: Int, seq: Int, ack: Int, payload: ByteArray = ByteArray(0)) {
         try {
             val frame = MqttTunnelProtocol.encodeFrame(
-                key, sendTopic, type, session, seq, ack, ByteArray(0)
+                key, sendTopic, type, session, seq, ack, payload
             )
             mqtt.publish(sendTopic, frame)
         } catch (e: Exception) {
@@ -431,7 +464,7 @@ class MqttTunnelStream(
         var cursor = offset
         val end = offset + length
         while (cursor < end) {
-            val size = minOf(MqttTunnelProtocol.MAX_FRAME_PAYLOAD, end - cursor)
+            val size = minOf(chunkSize, end - cursor)
             val chunk = data.copyOfRange(cursor, cursor + size)
             window.acquire()
             faultRef.get()?.let {
@@ -484,7 +517,7 @@ class MqttTunnelStream(
             readQueue.offer(eof)
             // 唤醒卡在窗口等待的写线程；流已失效，它们会读到 faultRef 后抛错。
             try {
-                window.release(MqttTunnelProtocol.WINDOW_FRAMES)
+                window.release(windowFrames)
             } catch (ignored: Exception) {
                 // 忽略。
             }
@@ -561,30 +594,37 @@ object MqttTunnelConnector {
             val session = SecureRandom().nextInt().let { if (it == 0) 1 else it }
             val accepted = CountDownLatch(1)
             val rejected = AtomicReference<String?>(null)
+            val ackPayload = AtomicReference<ByteArray?>(null)
             val pending = ArrayList<MqttTunnelFrame>()
-
-            stream = MqttTunnelStream(
-                mqtt, upTopic, downTopic, key, session,
-                onFault = { message -> log(message) }
+            var tunnel: MqttTunnelStream? = null
+            val proposal = MqttTunnelProtocol.encodeCapabilities(
+                MqttTunnelProtocol.INITIAL_CHUNK_SIZE,
+                MqttTunnelProtocol.INITIAL_WINDOW_FRAMES
             )
-            val tunnel = stream
+
             mqtt.startReadLoop { topic, payload ->
                 if (topic != downTopic) return@startReadLoop
                 val frame = MqttTunnelProtocol.decodeFrame(key, topic, payload)
                     ?: return@startReadLoop
                 if (frame.session != session) return@startReadLoop
                 when (frame.type) {
-                    MqttTunnelProtocol.TYPE_OPEN_ACK -> accepted.countDown()
+                    MqttTunnelProtocol.TYPE_OPEN_ACK -> {
+                        ackPayload.set(frame.payload)
+                        accepted.countDown()
+                    }
                     MqttTunnelProtocol.TYPE_RESET -> {
                         rejected.set("电脑拒绝建立 MQTT 中继会话")
                         accepted.countDown()
                     }
                     else -> synchronized(pending) {
                         if (accepted.count > 0L) {
-                            if (pending.size < 32) pending.add(frame)
+                            if (pending.size < 32) {
+                                pending.add(frame)
+                            }
                         } else {
-                            tunnel.handleFrame(frame)
+                            tunnel?.handleFrame(frame)
                         }
+                        Unit
                     }
                 }
             }
@@ -593,7 +633,7 @@ object MqttTunnelConnector {
             while (System.currentTimeMillis() < deadline) {
                 if (accepted.count == 0L) break
                 val open = MqttTunnelProtocol.encodeFrame(
-                    key, upTopic, MqttTunnelProtocol.TYPE_OPEN, session, 0, 0, ByteArray(0)
+                    key, upTopic, MqttTunnelProtocol.TYPE_OPEN, session, 0, 0, proposal
                 )
                 mqtt.publish(upTopic, open)
                 if (accepted.await(MqttTunnelProtocol.OPEN_RETRY_MS, TimeUnit.MILLISECONDS)) {
@@ -605,12 +645,27 @@ object MqttTunnelConnector {
             }
             rejected.get()?.let { throw P2pConnectionException(it) }
 
+            val negotiated = MqttTunnelProtocol.tryNegotiate(
+                ackPayload.get() ?: ByteArray(0)
+            )
+            val chunkSize = negotiated?.first ?: MqttTunnelProtocol.DEFAULT_CHUNK_SIZE
+            val windowFrames = negotiated?.second ?: MqttTunnelProtocol.DEFAULT_WINDOW_FRAMES
+            stream = MqttTunnelStream(
+                mqtt, upTopic, downTopic, key, session,
+                onFault = { message -> log(message) },
+                initialChunkSize = chunkSize,
+                initialWindowFrames = windowFrames
+            )
             synchronized(pending) {
-                for (frame in pending) tunnel.handleFrame(frame)
+                tunnel = stream
+                for (frame in pending) stream.handleFrame(frame)
                 pending.clear()
             }
-            log("MQTT 小文件中继已连接（$endpoint）")
-            return tunnel
+            log(
+                "MQTT 小文件中继已连接（$endpoint，" +
+                    "${chunkSize / 1024} KiB × $windowFrames 帧）"
+            )
+            return stream
         } catch (e: Exception) {
             try {
                 stream?.close()

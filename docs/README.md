@@ -35,6 +35,7 @@
 | [release-notes-1.2.0.md](release-notes-1.2.0.md) | v1.2.0 发行说明：CUDA 运行库自适应、P2P 候选过滤、LaMa 去水印、OCR→文档独立输出 | 全员/发布 |
 | [release-notes-1.2.1.md](release-notes-1.2.1.md) | v1.2.1 发行说明：工作流↔调色双向同步、AI 预览、保存命名与导出、手机 AI 滤镜直接出片 | 全员/发布 |
 | [release-notes-1.2.2.md](release-notes-1.2.2.md) | v1.2.2 发行说明：Android SUBACK 修复、LCT1 公共 MQTT 中继、TLS/并行 broker、默认工作流、去水印 CPU 限制 | 全员/发布 |
+| [release-notes-2.2.3.md](release-notes-2.2.3.md) | v2.2.3 发行说明：公共 MQTT 中继主通道化、直连/中继并行建链、LCT1 32 KiB×16 帧协商、三端对齐 | 全员/发布 |
 | [known-issues.md](known-issues.md) | 已知限制与后续路线（诚实披露） | 全员 |
 | [testing.md](testing.md) | 测试分层（单元/构建/集成/真实端到端/模拟器/华为云）与当前状态 | 开发/测试 |
 

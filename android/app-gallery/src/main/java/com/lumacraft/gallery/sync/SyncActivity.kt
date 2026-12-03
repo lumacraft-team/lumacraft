@@ -17,9 +17,15 @@ import com.google.android.material.snackbar.Snackbar
 import com.lumacraft.gallery.R
 import com.lumacraft.gallery.databinding.ActivitySyncBinding
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import java.util.Locale
 
 /**
@@ -862,117 +868,155 @@ class SyncActivity : AppCompatActivity() {
         p2pClient = null
         val key = manager.p2pKey()
             ?: throw P2pConnectionException(getString(R.string.sync_p2p_status_no_key))
-        val client = SecureP2pClient(this, key, manager.deviceName())
+        val relay = manager.relayInfo()
+        // p2pHosts 可能来自旧配对（例如电脑网卡切换后只剩不可达地址）；
+        // 把当前 HTTP 同步实际使用的电脑 IP 也加入直连/打洞候选，避免旧记录卡死。
+        val hosts = LinkedHashSet<String>()
+        hosts.addAll(manager.p2pHosts())
+        store.savedEndpoint()?.ip?.takeIf { SyncProtocol.isValidIpHost(it) }?.let { hosts.add(it) }
+        selectedEndpoint?.ip?.takeIf { SyncProtocol.isValidIpHost(it) }?.let { hosts.add(it) }
+        val candidateHosts = hosts.toList()
+        // UDP 只依赖 deviceId + p2pKey；即使没有登记 p2pHosts 也应先尝试打洞。
+        val deviceId = store.deviceId.trim().lowercase(java.util.Locale.US)
+        if (candidateHosts.isEmpty() && relay == null && deviceId.length != 32) {
+            throw P2pConnectionException(getString(R.string.sync_p2p_need_pair))
+        }
+
+        // 参考 Iroh 的并行建链：公共 MQTT 中继立刻开始连接，直连只给 2.5 秒窗口。
+        // 局域网直连通常 <1 秒；跨网络时不再让 SYN 超时把等待拖到几十秒。
+        val directClient = SecureP2pClient(this, key, manager.deviceName())
+        val tunnelClient = SecureP2pClient(this, key, manager.deviceName())
+        val tunnelScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        var directError: Exception? = null
+        var keepDirect = false
+        var keepTunnel = false
         try {
-            val relay = manager.relayInfo()
-            // p2pHosts 可能来自旧配对（例如电脑网卡切换后只剩不可达地址）；
-            // 把当前 HTTP 同步实际使用的电脑 IP 也加入直连/打洞候选，避免旧记录卡死。
-            val hosts = LinkedHashSet<String>()
-            hosts.addAll(manager.p2pHosts())
-            store.savedEndpoint()?.ip?.takeIf { SyncProtocol.isValidIpHost(it) }?.let { hosts.add(it) }
-            selectedEndpoint?.ip?.takeIf { SyncProtocol.isValidIpHost(it) }?.let { hosts.add(it) }
-            val candidateHosts = hosts.toList()
-            // UDP 只依赖 deviceId + p2pKey；即使没有登记 p2pHosts 也应先尝试打洞。
-            val deviceId = store.deviceId.trim().lowercase(java.util.Locale.US)
-            if (candidateHosts.isEmpty() && relay == null && deviceId.length != 32) {
-                throw P2pConnectionException(getString(R.string.sync_p2p_need_pair))
-            }
-
-            // 就近原则：局域网 IPv4 → 公网 IPv6 TCP → UDP 打洞（STUN/MQTT）→ 中继。
-            var directError: Exception? = null
-            if (candidateHosts.isNotEmpty()) {
-                binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_direct)
-                try {
-                    client.connectDirectCandidates(candidateHosts, manager.p2pPort())
-                    p2pClient = client
-                    return client
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (e: Exception) {
-                    directError = e
-                }
-            }
-
-            // 配对时登记的安装级 deviceId 用于 MQTT 主题；旧配对没有 deviceId 时跳过 UDP。
-            if (deviceId.length == 32) {
-                binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_udp)
-                try {
-                    client.connectUdp(deviceId, manager.p2pPort(), candidateHosts)
-                    p2pClient = client
-                    return client
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (e: Exception) {
-                    // UDP 打洞失败不阻塞中继/重新发现。
-                    directError = e
-                }
-            }
-
-            var lastError: Exception? = directError
-            if (relay != null) {
-                binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_relay)
-                try {
-                    client.connectRelay(relay)
-                    p2pClient = client
-                    return client
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (e: Exception) {
-                    lastError = e
+            val tunnel = if (deviceId.length == 32) {
+                tunnelScope.async {
+                    runCatching { tunnelClient.connectMqttTunnel(deviceId) }
                 }
             } else {
-                // 没有自建中继：DHCP 变化时重新发现同一台电脑，更新地址后重试一次。
-                binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_discover)
+                null
+            }
+
+            if (candidateHosts.isNotEmpty()) {
+                binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_parallel)
                 try {
-                    val discovered = try {
-                        manager.discoverComputers()
+                    withTimeout(2_500L) {
+                        directClient.connectDirectCandidates(candidateHosts, manager.p2pPort())
+                    }
+                    tunnel?.cancel()
+                    tunnelClient.close()
+                    keepDirect = true
+                    p2pClient = directClient
+                    return directClient
+                } catch (timeout: TimeoutCancellationException) {
+                    directError = timeout
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (e: Exception) {
+                    directError = e
+                }
+                directClient.close()
+            }
+
+            if (tunnel != null) {
+                binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_mqtt)
+                val result = tunnel.await()
+                if (result.isSuccess) {
+                    keepTunnel = true
+                    p2pClient = tunnelClient
+                    return tunnelClient
+                }
+                directError = (result.exceptionOrNull() as? Exception) ?: directError
+                tunnelClient.close()
+            }
+
+            // 中继未建立或旧配对没有 deviceId：保留原有 UDP → 自建中继 → 重新发现 → MQTT 兜底。
+            val fallback = SecureP2pClient(this, key, manager.deviceName())
+            try {
+                var lastError: Exception? = directError
+                if (deviceId.length == 32) {
+                    binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_udp)
+                    try {
+                        fallback.connectUdp(deviceId, manager.p2pPort(), candidateHosts)
+                        p2pClient = fallback
+                        return fallback
                     } catch (cancel: CancellationException) {
                         throw cancel
-                    } catch (other: Exception) {
-                        emptyList()
+                    } catch (e: Exception) {
+                        // UDP 打洞失败不阻塞中继/重新发现。
+                        lastError = e
                     }
-                    val savedName = store.computerName
-                    val candidate = discovered.firstOrNull {
-                        !savedName.isNullOrBlank() && it.name.equals(savedName, ignoreCase = true)
-                    } ?: discovered.firstOrNull()
-                    if (candidate != null) {
-                        store.updateEndpoint(candidate.ip, candidate.port, candidate.name)
-                        client.connectDirect(candidate.ip, manager.p2pPort())
-                        p2pClient = client
-                        return client
+                }
+
+                if (relay != null) {
+                    binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_relay)
+                    try {
+                        fallback.connectRelay(relay)
+                        p2pClient = fallback
+                        return fallback
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (e: Exception) {
+                        lastError = e
                     }
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (e: Exception) {
-                    lastError = e
+                } else {
+                    // 没有自建中继：DHCP 变化时重新发现同一台电脑，更新地址后重试一次。
+                    binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_discover)
+                    try {
+                        val discovered = try {
+                            manager.discoverComputers()
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (other: Exception) {
+                            emptyList()
+                        }
+                        val savedName = store.computerName
+                        val candidate = discovered.firstOrNull {
+                            !savedName.isNullOrBlank() && it.name.equals(savedName, ignoreCase = true)
+                        } ?: discovered.firstOrNull()
+                        if (candidate != null) {
+                            store.updateEndpoint(candidate.ip, candidate.port, candidate.name)
+                            fallback.connectDirect(candidate.ip, manager.p2pPort())
+                            p2pClient = fallback
+                            return fallback
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
                 }
-            }
 
-            // 最后兜底：公共 MQTT 小文件中继。不依赖公网 IP，但只适合小图。
-            if (deviceId.length == 32) {
-                binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_mqtt)
-                try {
-                    client.connectMqttTunnel(deviceId)
-                    p2pClient = client
-                    return client
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (e: Exception) {
-                    lastError = e
+                // 最后兜底：公共 MQTT 小文件中继再试一次（首次可能在电脑侧尚未就绪）。
+                if (deviceId.length == 32) {
+                    binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_mqtt)
+                    try {
+                        fallback.connectMqttTunnel(deviceId)
+                        p2pClient = fallback
+                        return fallback
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (e: Exception) {
+                        lastError = e
+                    }
                 }
-            }
 
-            throw (lastError ?: P2pConnectionException(
-                getString(R.string.sync_p2p_need_pair)))
-        } catch (e: CancellationException) {
-            client.close()
-            throw e
-        } catch (e: Exception) {
-            client.close()
-            throw e
+                throw (lastError ?: P2pConnectionException(
+                    getString(R.string.sync_p2p_need_pair)))
+            } catch (e: CancellationException) {
+                fallback.close()
+                throw e
+            } catch (e: Exception) {
+                fallback.close()
+                throw e
+            }
+        } finally {
+            tunnelScope.cancel()
+            if (!keepDirect) directClient.close()
+            if (!keepTunnel) tunnelClient.close()
         }
-        p2pClient = client
-        return client
     }
 
     private fun populateWorkflows(list: List<WorkflowInfo>) {
