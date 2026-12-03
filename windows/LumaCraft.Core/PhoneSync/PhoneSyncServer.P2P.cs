@@ -1858,37 +1858,60 @@ public sealed partial class PhoneSyncServer
 
         Task jobTask = Task.Run(async () =>
         {
+            PhoneProcessingResult? result = null;
+            bool processingFailed = false;
             try
             {
-                PhoneProcessingResult result = await host.ProcessAsync(
-                    new PhoneProcessingRequest(
-                        jobId, request.TransferId, imagePath, request.WorkflowId!, outputDirectory),
-                    progressRelay,
-                    jobCts.Token).ConfigureAwait(false);
+                try
+                {
+                    result = await host.ProcessAsync(
+                        new PhoneProcessingRequest(
+                            jobId, request.TransferId, imagePath, request.WorkflowId!, outputDirectory),
+                        progressRelay,
+                        jobCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    processingFailed = true;
+                    await SendEncryptedJsonSafeAsync(
+                        stream,
+                        channel,
+                        gate,
+                        P2PMessageType.JobError,
+                        new { jobId, message = "任务已取消。" },
+                        serverToken).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    processingFailed = true;
+                    RaiseDiagnostic($"P2P 处理任务失败（{jobId}）：{SafeTruncate(ex.Message, 160)}");
+                    await SendEncryptedJsonSafeAsync(
+                        stream,
+                        channel,
+                        gate,
+                        P2PMessageType.JobError,
+                        new { jobId, message = SafeTruncate(ex.Message, 300) },
+                        serverToken).ConfigureAwait(false);
+                }
 
-                await SendJobResultAsync(stream, channel, gate, jobId, result, jobCts.Token)
-                    .ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                await SendEncryptedJsonSafeAsync(
-                    stream,
-                    channel,
-                    gate,
-                    P2PMessageType.JobError,
-                    new { jobId, message = "任务已取消。" },
-                    serverToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                RaiseDiagnostic($"P2P 处理任务失败（{jobId}）：{SafeTruncate(ex.Message, 160)}");
-                await SendEncryptedJsonSafeAsync(
-                    stream,
-                    channel,
-                    gate,
-                    P2PMessageType.JobError,
-                    new { jobId, message = SafeTruncate(ex.Message, 300) },
-                    serverToken).ConfigureAwait(false);
+                if (!processingFailed && result is not null)
+                {
+                    try
+                    {
+                        await SendJobResultAsync(stream, channel, gate, jobId, result, jobCts.Token)
+                            .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // 会话已结束：结果已写入“电脑处理结果”，手机可稍后重新下载。
+                    }
+                    catch (Exception ex)
+                    {
+                        RaiseDiagnostic(
+                            $"结果已保存，但回传失败（{jobId}）：{SafeTruncate(ex.Message, 160)}；" +
+                            "可在手机“电脑结果”里重新下载。");
+                    }
+                }
             }
             finally
             {

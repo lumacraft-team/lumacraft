@@ -58,15 +58,24 @@ export function mqttTunnelDownTopic(deviceId: string): string {
   return `lumacraft/p2p/v3/${deviceId.trim().toLowerCase()}/lct1/down`;
 }
 
-/** OPEN/OPEN_ACK 能力字段：分片 KiB + 窗口帧数。 */
-export function encodeTunnelCapabilities(chunkSize: number, windowFrames: number): Uint8Array {
+/** OPEN/OPEN_ACK 能力字段：分片 KiB + 窗口帧数；可选追加手机所在 broker（host:port）。 */
+export function encodeTunnelCapabilities(chunkSize: number, windowFrames: number,
+  endpoint: string = ''): Uint8Array {
   const chunkKb = Math.max(4, Math.min(MQTT_TUNNEL_MAX_CHUNK_SIZE / 1024,
     Math.floor(chunkSize / 1024)));
   const window = Math.max(1, Math.min(MQTT_TUNNEL_MAX_WINDOW_FRAMES, windowFrames));
-  const bytes = new Uint8Array(MQTT_TUNNEL_CAPABILITY_BYTES);
+  let endpointBytes = new Uint8Array(0);
+  if (endpoint.length > 0) {
+    endpointBytes = utf8Encode(endpoint.trim());
+    if (endpointBytes.length > 64) {
+      endpointBytes = endpointBytes.subarray(0, 64);
+    }
+  }
+  const bytes = new Uint8Array(MQTT_TUNNEL_CAPABILITY_BYTES + endpointBytes.length);
   const view = new DataView(bytes.buffer);
   view.setUint16(0, chunkKb, false);
   view.setUint16(2, window, false);
+  bytes.set(endpointBytes, MQTT_TUNNEL_CAPABILITY_BYTES);
   return bytes;
 }
 
@@ -494,7 +503,8 @@ export class MqttTunnelConnector {
         let rejected: string = '';
         let ackPayload: Uint8Array = new Uint8Array(0);
         const proposal = encodeTunnelCapabilities(
-          MQTT_TUNNEL_INITIAL_CHUNK_SIZE, MQTT_TUNNEL_INITIAL_WINDOW_FRAMES);
+          MQTT_TUNNEL_INITIAL_CHUNK_SIZE, MQTT_TUNNEL_INITIAL_WINDOW_FRAMES,
+          `${pair.endpoint.host}:${pair.endpoint.port}`);
         const aes = new AesGcmContext(key);
         const tunnel = new MqttTunnelTransport(
           mqtt, key, upTopic, downTopic, session,

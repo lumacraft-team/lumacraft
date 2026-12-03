@@ -11,6 +11,11 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Android 11+ 包可见性：允许检测并显式启动 LumaCamera。 -->
+    <queries>
+        <package android:name="com.lumacraft.camera" />
+    </queries>
+
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />

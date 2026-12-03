@@ -14,8 +14,8 @@ android {
         applicationId = "com.lumacraft.camera"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.2.5"
+        versionCode = 13
+        versionName = "1.2.6"
     }
 
     buildTypes {

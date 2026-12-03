@@ -62,15 +62,54 @@ public static class MqttTunnelProtocol
     public const byte TypeFin = 5;
     public const byte TypeReset = 6;
 
-    /// <summary>发起方在 OPEN 中提议的分片/窗口：分片 KiB、窗口帧数。</summary>
-    public static byte[] EncodeCapabilities(int chunkSize, int windowFrames)
+    /// <summary>发起方在 OPEN 中提议的分片/窗口：分片 KiB、窗口帧数。[可选] 追加手机所在 broker</summary>
+    public static byte[] EncodeCapabilities(int chunkSize, int windowFrames, string? endpoint = null)
     {
-        byte[] payload = new byte[CapabilityBytes];
         int chunkKb = Math.Clamp(chunkSize / 1024, 4, MaxChunkSize / 1024);
         int window = Math.Clamp(windowFrames, 1, MaxWindowFrames);
+        byte[] endpointBytes = string.IsNullOrWhiteSpace(endpoint)
+            ? []
+            : Encoding.UTF8.GetBytes(endpoint.Trim());
+        if (endpointBytes.Length > 64)
+        {
+            endpointBytes = endpointBytes[..64];
+        }
+
+        byte[] payload = new byte[CapabilityBytes + endpointBytes.Length];
         BinaryPrimitives.WriteUInt16BigEndian(payload.AsSpan(0, 2), (ushort)chunkKb);
         BinaryPrimitives.WriteUInt16BigEndian(payload.AsSpan(2, 2), (ushort)window);
+        endpointBytes.CopyTo(payload.AsSpan(CapabilityBytes));
         return payload;
+    }
+
+    /// <summary>解析 OPEN 里可选的目标 broker（"host:port"）。</summary>
+    public static bool TryParseTarget(
+        ReadOnlySpan<byte> payload,
+        out string host,
+        out int port)
+    {
+        host = string.Empty;
+        port = 0;
+        if (payload.Length <= CapabilityBytes)
+        {
+            return false;
+        }
+
+        string text = Encoding.UTF8.GetString(payload[CapabilityBytes..]).Trim();
+        int colon = text.LastIndexOf(':');
+        if (colon <= 0 || colon >= text.Length - 1)
+        {
+            return false;
+        }
+
+        if (!int.TryParse(text[(colon + 1)..], out port) || port is < 1 or > 65535)
+        {
+            port = 0;
+            return false;
+        }
+
+        host = text[..colon].Trim();
+        return host.Length is > 0 and <= 253;
     }
 
     /// <summary>
@@ -248,6 +287,8 @@ public sealed class MqttTunnelStream : Stream
     private readonly uint _session;
     private readonly Action<string>? _diagnostic;
     private readonly Func<ValueTask>? _onDispose;
+    private readonly string? _targetHost;
+    private readonly int _targetPort;
     private readonly Channel<byte[]> _readQueue = Channel.CreateBounded<byte[]>(
         new BoundedChannelOptions(64)
         {
@@ -285,7 +326,9 @@ public sealed class MqttTunnelStream : Stream
         Action<string>? diagnostic = null,
         Func<ValueTask>? onDispose = null,
         int chunkSize = MqttTunnelProtocol.DefaultChunkSize,
-        int windowFrames = MqttTunnelProtocol.DefaultWindowFrames)
+        int windowFrames = MqttTunnelProtocol.DefaultWindowFrames,
+        string? targetHost = null,
+        int targetPort = 0)
     {
         _mqtt = mqtt;
         _sendTopic = sendTopic;
@@ -296,6 +339,8 @@ public sealed class MqttTunnelStream : Stream
         _onDispose = onDispose;
         _chunkSize = Math.Clamp(chunkSize, 1024, MqttTunnelProtocol.MaxChunkSize);
         _windowFrames = Math.Clamp(windowFrames, 1, MqttTunnelProtocol.MaxWindowFrames);
+        _targetHost = targetHost;
+        _targetPort = targetPort;
         _window = new SemaphoreSlim(_windowFrames, _windowFrames);
         _timerTask = Task.Run(TimerLoopAsync);
     }
@@ -533,6 +578,17 @@ public sealed class MqttTunnelStream : Stream
     public override void Write(byte[] buffer, int offset, int count) =>
         WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
 
+    /// <summary>已协商目标 broker 时只发那一条连接，避免等 4 条连接里的最慢一条。</summary>
+    private Task PublishFrameAsync(string topic, byte[] frame, CancellationToken cancellationToken)
+    {
+        if (_targetHost is not null && _targetPort > 0 && _mqtt is MqttBrokerPool pool)
+        {
+            return pool.PublishToAsync(_targetHost, _targetPort, topic, frame, cancellationToken);
+        }
+
+        return _mqtt.PublishAsync(topic, frame, cancellationToken);
+    }
+
     private async Task SendDataAsync(uint seq, byte[] payload, CancellationToken cancellationToken)
     {
         byte[] frame = MqttTunnelProtocol.EncodeFrame(
@@ -543,7 +599,7 @@ public sealed class MqttTunnelStream : Stream
             seq,
             0,
             payload);
-        await _mqtt.PublishAsync(_sendTopic, frame, cancellationToken).ConfigureAwait(false);
+        await PublishFrameAsync(_sendTopic, frame, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task SendControlAsync(byte type, uint seq, uint ack)
@@ -558,7 +614,7 @@ public sealed class MqttTunnelStream : Stream
                 seq,
                 ack,
                 ReadOnlySpan<byte>.Empty);
-            await _mqtt.PublishAsync(_sendTopic, frame, _cts.Token).ConfigureAwait(false);
+            await PublishFrameAsync(_sendTopic, frame, _cts.Token).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -860,6 +916,7 @@ public sealed class MqttTunnelServer : IAsyncDisposable
             frame.Payload,
             out int chunkSize,
             out int windowFrames);
+        MqttTunnelProtocol.TryParseTarget(frame.Payload, out string targetHost, out int targetPort);
         lock (_sessionLock)
         {
             MqttTunnelStream? existing = _sessions.GetValueOrDefault(deviceId);
@@ -901,7 +958,9 @@ public sealed class MqttTunnelServer : IAsyncDisposable
                     _diagnostic,
                     onDispose: null,
                     chunkSize: chunkSize,
-                    windowFrames: windowFrames);
+                    windowFrames: windowFrames,
+                    targetHost: targetHost,
+                    targetPort: targetPort);
                 if (!_sessions.TryAdd(deviceId, stream))
                 {
                     _ = stream.DisposeAsync();

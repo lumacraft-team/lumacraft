@@ -60,14 +60,23 @@ object MqttTunnelProtocol {
     const val TYPE_FIN: Int = 5
     const val TYPE_RESET: Int = 6
 
-    /** OPEN/OPEN_ACK 能力字段：分片 KiB + 窗口帧数。 */
-    fun encodeCapabilities(chunkSize: Int, windowFrames: Int): ByteArray {
+    /** OPEN/OPEN_ACK 能力字段：分片 KiB + 窗口帧数；可选追加手机所在 broker（host:port）。 */
+    fun encodeCapabilities(
+        chunkSize: Int,
+        windowFrames: Int,
+        endpoint: String? = null
+    ): ByteArray {
         val chunkKb = (chunkSize / 1024).coerceIn(4, MAX_CHUNK_SIZE / 1024)
         val window = windowFrames.coerceIn(1, MAX_WINDOW_FRAMES)
-        return ByteBuffer.allocate(CAPABILITY_BYTES).order(ByteOrder.BIG_ENDIAN)
-            .putShort(chunkKb.toShort())
-            .putShort(window.toShort())
-            .array()
+        val endpointBytes = endpoint?.trim()?.toByteArray(Charsets.UTF_8)
+            ?.let { if (it.size > 64) it.copyOf(64) else it }
+            ?: ByteArray(0)
+        val buffer = ByteBuffer.allocate(CAPABILITY_BYTES + endpointBytes.size)
+            .order(ByteOrder.BIG_ENDIAN)
+        buffer.putShort(chunkKb.toShort())
+        buffer.putShort(window.toShort())
+        buffer.put(endpointBytes)
+        return buffer.array()
     }
 
     /** 空 payload 视为旧版客户端（4 KiB/8 帧）。 */
@@ -611,7 +620,8 @@ object MqttTunnelConnector {
             var tunnel: MqttTunnelStream? = null
             val proposal = MqttTunnelProtocol.encodeCapabilities(
                 MqttTunnelProtocol.INITIAL_CHUNK_SIZE,
-                MqttTunnelProtocol.INITIAL_WINDOW_FRAMES
+                MqttTunnelProtocol.INITIAL_WINDOW_FRAMES,
+                "${endpoint.host}:${endpoint.port}"
             )
 
             mqtt.startReadLoop { topic, payload ->

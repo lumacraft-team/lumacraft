@@ -190,6 +190,32 @@ public sealed class MqttBrokerPool : IMqttTunnelPublisher, IAsyncDisposable
         return Task.WhenAll(tasks);
     }
 
+    /// <summary>
+    /// 只向手机当前所在的 broker 发布；找不到匹配项时回退到全部连接。
+    /// 用于 ACK/结果下行，避免每帧都等 4 条连接里的最慢一条。
+    /// </summary>
+    public Task PublishToAsync(
+        string? host,
+        int port,
+        string topic,
+        byte[] payload,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return PublishAsync(topic, payload, cancellationToken);
+        }
+
+        Entry[] entries = Snapshot();
+        Entry? target = entries.FirstOrDefault(entry =>
+            entry.Client.Connected &&
+            entry.Endpoint.Port == port &&
+            string.Equals(entry.Endpoint.Host, host, StringComparison.OrdinalIgnoreCase));
+        return target is null
+            ? PublishAsync(topic, payload, cancellationToken)
+            : PublishOneAsync(target, topic, payload, cancellationToken);
+    }
+
     private async Task PublishOneAsync(
         Entry entry,
         string topic,
