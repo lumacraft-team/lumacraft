@@ -833,6 +833,7 @@ public sealed class MqttTunnelServer : IAsyncDisposable
         // 否则两个线程都会看到 existing=none，失败的一方在 Dispose 时
         // 会向手机发 FIN(seq=0)，把刚建立的有效会话直接关掉。
         MqttTunnelStream? created = null;
+        MqttTunnelStream? replaced = null;
         byte replyType;
         string? replyReason = null;
         byte[] replyPayload = [];
@@ -843,19 +844,26 @@ public sealed class MqttTunnelServer : IAsyncDisposable
         lock (_sessionLock)
         {
             MqttTunnelStream? existing = _sessions.GetValueOrDefault(deviceId);
+            if (existing is not null && existing.Session != frame.Session)
+            {
+                // 手机发起了新会话：旧会话几乎总是被放弃的残留
+                // （例如并行建链时直连抢先成功，手机没来得及发 FIN）。
+                // 新会话优先，否则后续连接会一直被 RESET（“电脑拒绝建立”）。
+                if (_sessions.TryRemove(deviceId, out MqttTunnelStream? old))
+                {
+                    replaced = old;
+                }
+
+                existing = null;
+            }
+
             if (existing is not null)
             {
-                bool busy = existing.Session != frame.Session;
-                replyType = busy
-                    ? MqttTunnelProtocol.TypeReset
-                    : MqttTunnelProtocol.TypeOpenAck;
-                replyReason = busy ? "已有活动的 MQTT 中继会话。" : null;
-                if (!busy)
-                {
-                    replyPayload = MqttTunnelProtocol.EncodeCapabilities(
-                        existing.ChunkSize,
-                        existing.WindowFrames);
-                }
+                // 同一会话的重复 OPEN（多个 broker 同时投递）：只回 ACK，不重建。
+                replyType = MqttTunnelProtocol.TypeOpenAck;
+                replyPayload = MqttTunnelProtocol.EncodeCapabilities(
+                    existing.ChunkSize,
+                    existing.WindowFrames);
             }
             else
             {
@@ -890,8 +898,14 @@ public sealed class MqttTunnelServer : IAsyncDisposable
 
                 _diagnostic(
                     $"MQTT 小文件中继：手机 {deviceId[..Math.Min(8, deviceId.Length)]} 已建立隧道" +
-                    $"（{chunkSize / 1024} KiB × {windowFrames} 帧）。");
+                    $"（{chunkSize / 1024} KiB × {windowFrames} 帧）" +
+                    (replaced is null ? "。" : "，已替换旧会话。"));
             }
+        }
+
+        if (replaced is not null)
+        {
+            _ = replaced.DisposeAsync();
         }
 
         _ = SendControlAsync(key, deviceId, replyType, frame.Session, replyReason, replyPayload);
@@ -913,7 +927,9 @@ public sealed class MqttTunnelServer : IAsyncDisposable
             }
             finally
             {
-                _sessions.TryRemove(deviceId, out _);
+                // 只移除自己：旧会话的收尾不能误删刚替换上来的新会话。
+                _ = ((ICollection<KeyValuePair<string, MqttTunnelStream>>)_sessions).Remove(
+                    new KeyValuePair<string, MqttTunnelStream>(deviceId, active));
                 await active.DisposeAsync().ConfigureAwait(false);
             }
         });
