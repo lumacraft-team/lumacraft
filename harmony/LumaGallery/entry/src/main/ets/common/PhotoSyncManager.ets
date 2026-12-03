@@ -8,6 +8,8 @@ import { CancelToken, OperationCancelledError } from './Async';
 import { BleDiscovery, BleScanOutcome } from './BleDiscovery';
 import { Logger } from './Logger';
 import { PcGallerySaver, PcSaveItem, PcSaveStatus } from './PcGallerySaver';
+import { PcMediaCache } from './PcMediaCache';
+import { P2pKeepAlive } from './P2pKeepAlive';
 import { DiscoveredPc, PcMqttDiscovery } from './PcMqttDiscovery';
 import {
   P2pClient,
@@ -20,6 +22,7 @@ import {
 import { deriveLegacyP2pKey, randomBytesHex } from './P2pCrypto';
 import {
   isValidBleTicket,
+  PcMediaItem,
   P2pAuthError,
   P2pException,
   P2pNetworkError,
@@ -98,6 +101,39 @@ export class PcProcessOutcome {
 }
 
 /**
+ * 进程级 P2P 会话快照：页面切走/返回时从这里恢复连接状态、进度与结果。
+ * 连接与处理任务由 PhotoSyncManager 单例持有，页面销毁不会关闭或取消。
+ */
+export class PcSessionState {
+  connected: boolean = false;
+  connecting: boolean = false;
+  running: boolean = false;
+  downloading: boolean = false;
+  statusText: string = '';
+  progressPercent: number = 0;
+  progressText: string = '';
+  resultText: string = '';
+  savedCount: number = 0;
+  failures: SyncFailure[] = [];
+  workflows: P2pWorkflow[] = [];
+  selectedWorkflowId: string = '';
+}
+
+/** 电脑相册/处理结果列表结果；cacheOnly 表示处理任务进行中，只读本地缓存。 */
+export class PcMediaListOutcome {
+  items: PcMediaItem[] = [];
+  fromCache: boolean = false;
+  cacheOnly: boolean = false;
+  message: string = '';
+}
+
+/** 缩略图结果；fromCache 表示网络不可用或处理中使用了本地缓存。 */
+export class PcThumbOutcome {
+  bytes: Uint8Array = new Uint8Array(0);
+  fromCache: boolean = false;
+}
+
+/**
  * 手机 ↔ 电脑同步编排器。
  *
  * 负责：
@@ -126,7 +162,20 @@ export class PhotoSyncManager {
   private pcSession: P2pSession | null = null;
   private pcToken: CancelToken | null = null;
   private pcRunning: boolean = false;
+  private pcDownloading: boolean = false;
+  private pcConnecting: boolean = false;
   private pcLastJobIdValue: string = '';
+  private pcStatusTextValue: string = '未连接电脑处理通道';
+  private pcProgressPercentValue: number = 0;
+  private pcProgressTextValue: string = '';
+  private pcResultTextValue: string = '';
+  private pcSavedCountValue: number = 0;
+  private pcFailuresValue: SyncFailure[] = [];
+  private pcWorkflowsValue: P2pWorkflow[] = [];
+  private pcSelectedWorkflowIdValue: string = '';
+  private pcStateListener: ((state: PcSessionState) => void) | null = null;
+  private pcOpChain: Promise<void> = Promise.resolve();
+  private lastPcStateNotifyMs: number = 0;
 
   private started: boolean = false;
   private observerRegistered: boolean = false;
@@ -233,6 +282,48 @@ export class PhotoSyncManager {
 
   isPcRunning(): boolean {
     return this.pcRunning;
+  }
+
+  isPcDownloading(): boolean {
+    return this.pcDownloading;
+  }
+
+  /** P2P 通道正在连接、处理或下载：此时相册只读缓存，互斥操作按钮应禁用。 */
+  isPcBusy(): boolean {
+    return this.pcRunning || this.pcDownloading || this.pcConnecting;
+  }
+
+  /** 持久 P2P 会话是否仍可用；页面切走后仍由单例持有。 */
+  hasP2pSession(): boolean {
+    return this.pcSession !== null && this.pcSession.isOpen();
+  }
+
+  /** 进程级会话快照；页面 onPageShow 用它恢复进度/结果/连接状态。 */
+  pcState(): PcSessionState {
+    const state = new PcSessionState();
+    state.connected = this.hasP2pSession();
+    state.connecting = this.pcConnecting;
+    state.running = this.pcRunning;
+    state.downloading = this.pcDownloading;
+    state.statusText = this.pcStatusTextValue;
+    state.progressPercent = this.pcProgressPercentValue;
+    state.progressText = this.pcProgressTextValue;
+    state.resultText = this.pcResultTextValue;
+    state.savedCount = this.pcSavedCountValue;
+    state.failures = this.pcFailuresValue.slice();
+    state.workflows = this.pcWorkflowsValue.slice();
+    state.selectedWorkflowId = this.pcSelectedWorkflowIdValue;
+    return state;
+  }
+
+  setPcStateListener(listener: ((state: PcSessionState) => void) | null): void {
+    this.pcStateListener = listener;
+  }
+
+  /** 记住用户选择的工作流，切页返回后恢复。 */
+  selectWorkflow(workflowId: string): void {
+    this.pcSelectedWorkflowIdValue = workflowId.trim();
+    this.notifyPcState(true);
   }
 
   /** 最近一次自动同步状态文案；页面可通过 setStatusListener 订阅更新。 */
@@ -561,8 +652,20 @@ export class PhotoSyncManager {
     }
     await this.closePcSession();
     this.pcRunning = false;
+    this.pcDownloading = false;
+    this.pcConnecting = false;
     this.pcToken = null;
     this.pcLastJobIdValue = '';
+    this.pcStatusTextValue = '未连接电脑处理通道';
+    this.pcProgressPercentValue = 0;
+    this.pcProgressTextValue = '';
+    this.pcResultTextValue = '';
+    this.pcSavedCountValue = 0;
+    this.pcFailuresValue = [];
+    this.pcWorkflowsValue = [];
+    this.pcSelectedWorkflowIdValue = '';
+    P2pKeepAlive.stop(this.context);
+    this.notifyPcState(true);
     this.store.clearPairing();
     this.autoStatus = '已解除配对，自动同步已关闭';
     this.notifyStatus();
@@ -1047,6 +1150,7 @@ export class PhotoSyncManager {
     const existing = this.pcSession;
     if (existing !== null) {
       if (existing.isOpen()) {
+        this.syncKeepAlive();
         return existing;
       }
       try {
@@ -1058,9 +1162,8 @@ export class PhotoSyncManager {
     }
     let config = await this.buildP2pConfig();
     try {
-      const session = await P2pClient.open(config, token);
-      this.pcSession = session;
-      return session;
+      const opened = await P2pClient.open(config, token);
+      return this.acceptPcSession(opened);
     } catch (err) {
       // 保存的 IP 可能因 DHCP 变化失效：UDP 发现同一台电脑后更新地址重试一次。
       if (!(err instanceof P2pNetworkError) || config.useRelay ||
@@ -1092,9 +1195,18 @@ export class PhotoSyncManager {
       this.store.updateEndpoint(candidate.ip, candidate.port, candidate.name);
       config = await this.buildP2pConfig();
       const retry = await P2pClient.open(config, token);
-      this.pcSession = retry;
-      return retry;
+      return this.acceptPcSession(retry);
     }
+  }
+
+  /** 保存新会话并开启后台保活；页面切走后由单例继续持有。 */
+  private acceptPcSession(session: P2pSession): P2pSession {
+    this.pcSession = session;
+    this.pcStatusTextValue = '已连接电脑处理通道';
+    // 连接保持期间申请后台持续任务；接口不可用时静默降级。
+    P2pKeepAlive.ensure(this.context);
+    this.notifyPcState(true);
+    return session;
   }
 
   private async closePcSession(): Promise<void> {
@@ -1107,24 +1219,108 @@ export class PhotoSyncManager {
         // 已断开
       }
     }
+    this.syncKeepAlive();
   }
 
-  /** 连接电脑并拉取工作流列表；每次调用使用独立短连接。 */
+  /**
+   * 等待已排队的相册请求全部结束。
+   * 关闭相册后仍可能有在途缩略图请求（按要求不取消），开始处理前必须让它们
+   * 先在该会话上完成，避免处理帧与缩略图响应交叉。
+   */
+  private waitPcOpsIdle(): Promise<void> {
+    return this.pcOpChain.then((): void => {
+    }, (): void => {
+    });
+  }
+
+  /** P2P 请求串行化：同一会话上的列表/缩略图/下载不能交叉读写帧。 */
+  private enqueuePcOp<T>(task: () => Promise<T>): Promise<T> {
+    const result: Promise<T> = this.pcOpChain.then((): Promise<T> => {
+      return task();
+    });
+    this.pcOpChain = result.then((): void => {
+    }, (): void => {
+    });
+    return result;
+  }
+
+  /**
+   * 连接 P2P 通道并（可选）刷新工作流；已有连接直接复用，不关闭。
+   * 页面切走不会调用 cancel/close，连接由本单例持有。
+   */
+  async refreshP2p(loadWorkflows: boolean): Promise<void> {
+    await this.init();
+    if (!this.store.isPaired()) {
+      throw new SyncProtocolError('尚未配对电脑');
+    }
+    if (!this.hasP2pKey()) {
+      this.pcStatusTextValue = '电脑处理通道不可用，请重新配对电脑';
+      this.notifyPcState(true);
+      throw new SyncProtocolError(this.pcStatusTextValue);
+    }
+    if (this.pcRunning || this.pcDownloading || this.pcConnecting) {
+      return;
+    }
+    this.pcConnecting = true;
+    this.pcStatusTextValue = '正在连接电脑处理通道…';
+    this.notifyPcState(true);
+    try {
+      const list = await this.enqueuePcOp((): Promise<P2pWorkflow[] | null> => {
+        return this.refreshP2pTask(loadWorkflows);
+      });
+      if (list !== null) {
+        this.setPcWorkflows(list);
+      }
+      this.pcStatusTextValue = '已连接电脑处理通道';
+    } catch (err) {
+      await this.handleP2pFailure(err as Error);
+      this.pcStatusTextValue = `连接失败：${failureReason(err as Error)}`;
+      throw err as Error;
+    } finally {
+      this.pcConnecting = false;
+      this.notifyPcState(true);
+      this.syncKeepAlive();
+    }
+  }
+
+  private async refreshP2pTask(loadWorkflows: boolean): Promise<P2pWorkflow[] | null> {
+    const token = new CancelToken();
+    const session = await this.openPcSession(token);
+    if (!loadWorkflows) {
+      return null;
+    }
+    return await session.listWorkflows(token);
+  }
+
+  /** 连接电脑并拉取工作流列表；会话保留供后续相册/处理复用。 */
   async listWorkflows(): Promise<P2pWorkflow[]> {
     await this.init();
     if (!this.store.isPaired()) {
       throw new SyncProtocolError('尚未配对电脑');
     }
-    if (this.syncing) {
-      throw new SyncProtocolError('另一个同步任务正在进行，请稍候');
+    if (this.pcRunning || this.pcDownloading) {
+      throw new P2pProtocolError('电脑正在处理任务，请稍后再试');
     }
-    const token = new CancelToken();
-    try {
-      const session = await this.openPcSession(token);
-      return await session.listWorkflows(token);
-    } finally {
-      await this.closePcSession();
+    await this.refreshP2p(true);
+    return this.pcWorkflowsValue.slice();
+  }
+
+  private setPcWorkflows(list: P2pWorkflow[]): void {
+    this.pcWorkflowsValue = list;
+    let keep = '';
+    if (this.pcSelectedWorkflowIdValue.length > 0) {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].id === this.pcSelectedWorkflowIdValue) {
+          keep = list[i].id;
+          break;
+        }
+      }
     }
+    if (keep.length === 0 && list.length > 0) {
+      keep = list[0].id;
+    }
+    this.pcSelectedWorkflowIdValue = keep;
+    this.notifyPcState(true);
   }
 
   /**
@@ -1238,7 +1434,7 @@ export class PhotoSyncManager {
       outcome.message = '尚未配对电脑';
       return outcome;
     }
-    if (this.syncing) {
+    if (this.syncing || this.pcRunning || this.pcDownloading) {
       outcome.message = '另一个同步任务正在进行，请稍候';
       return outcome;
     }
@@ -1250,6 +1446,15 @@ export class PhotoSyncManager {
     this.pcToken = token;
     this.pcRunning = true;
     this.syncing = true;
+    this.pcProgressPercentValue = 0;
+    this.pcProgressTextValue = '准备处理…';
+    this.pcResultTextValue = '';
+    this.pcSavedCountValue = 0;
+    this.pcFailuresValue = [];
+    this.pcStatusTextValue = this.hasP2pSession()
+      ? '已连接电脑处理通道' : '正在连接电脑处理通道…';
+    this.notifyPcState(true);
+    P2pKeepAlive.ensure(this.context);
     let saved = 0;
     let cancelled = false;
     let connectionFailure = '';
@@ -1257,6 +1462,8 @@ export class PhotoSyncManager {
     const pendingSaves: PcSaveItem[] = [];
     let useDialogForRest = false;
     try {
+      // 关闭相册后仍可能有在途缩略图请求：先等它们完成再占用会话。
+      await this.waitPcOpsIdle();
       for (let index = 0; index < items.length; index++) {
         if (token.isCancelled()) {
           cancelled = true;
@@ -1361,10 +1568,18 @@ export class PhotoSyncManager {
       for (let i = 0; i < pendingSaves.length; i++) {
         await removeFileQuietly(pendingSaves[i].path);
       }
-      await this.closePcSession();
       this.syncing = false;
       this.pcRunning = false;
       this.pcToken = null;
+      // 取消时 abort() 已关闭 socket；正常完成后保留连接供相册/下次处理复用。
+      if (cancelled) {
+        await this.closePcSession();
+        this.pcStatusTextValue = '未连接电脑处理通道';
+      }
+      this.pcProgressPercentValue = 0;
+      this.pcProgressTextValue = '';
+      this.notifyPcState(true);
+      this.syncKeepAlive();
     }
     outcome.savedCount = saved;
     outcome.cancelled = cancelled;
@@ -1383,6 +1598,21 @@ export class PhotoSyncManager {
         outcome.message += `\n${connectionFailure}`;
       }
     }
+    // 结果与状态写入进程级单例：页面切走后回来仍能看到进度结果。
+    this.pcSavedCountValue = saved;
+    this.pcFailuresValue = failures.slice();
+    this.pcResultTextValue = outcome.message;
+    this.pcProgressPercentValue = 0;
+    this.pcProgressTextValue = '';
+    if (connectionFailure.length > 0) {
+      this.pcStatusTextValue = `连接失败：${connectionFailure}`;
+    } else if (this.hasP2pSession()) {
+      this.pcStatusTextValue = '已连接电脑处理通道';
+    } else {
+      this.pcStatusTextValue = '未连接电脑处理通道';
+    }
+    this.notifyPcState(true);
+    this.syncKeepAlive();
     return outcome;
   }
 
@@ -1401,17 +1631,21 @@ export class PhotoSyncManager {
   private emitPcProgress(callback: ((progress: PcProcessProgress) => void) | null,
     stage: P2pStage, current: number, total: number, fileName: string,
     fraction: number, jobPercent: number): void {
+    const progress = new PcProcessProgress();
+    progress.stage = stage;
+    progress.current = current;
+    progress.total = total;
+    progress.fileName = fileName;
+    progress.fraction = Math.max(0, Math.min(1, fraction));
+    progress.jobPercent = Math.max(0, Math.min(100, jobPercent));
+    // 进度写入单例（限频 100ms），页面隐藏时也保持最新快照。
+    this.pcProgressPercentValue = Math.floor(progress.fraction * 100);
+    this.pcProgressTextValue = buildPcProgressText(progress);
+    this.notifyPcState(false);
     if (callback === null) {
       return;
     }
     try {
-      const progress = new PcProcessProgress();
-      progress.stage = stage;
-      progress.current = current;
-      progress.total = total;
-      progress.fileName = fileName;
-      progress.fraction = Math.max(0, Math.min(1, fraction));
-      progress.jobPercent = Math.max(0, Math.min(100, jobPercent));
       callback(progress);
     } catch (err) {
       // 进度回调异常不影响处理
@@ -1419,8 +1653,216 @@ export class PhotoSyncManager {
   }
 
   // ---------------------------------------------------------------------
+  // 电脑相册 / 处理结果（LIST_ALBUM / ALBUM_FILES / GET_THUMB / GET_RESULT）
+  // ---------------------------------------------------------------------
+
+  /**
+   * 打开电脑相册或“处理结果”列表。
+   * 处理任务/连接进行中时只读本地缓存，避免向同一条 P2P 会话插入请求。
+   */
+  async listPcMedia(kind: string, cacheOnly: boolean): Promise<PcMediaListOutcome> {
+    await this.init();
+    const safeKind = kind === 'result' ? 'result' : 'album';
+    const cached = await PcMediaCache.loadItems(this.context, safeKind);
+    const outcome = new PcMediaListOutcome();
+    const useCacheOnly = cacheOnly || this.isPcBusy();
+    if (useCacheOnly) {
+      outcome.items = cached;
+      outcome.fromCache = true;
+      outcome.cacheOnly = true;
+      outcome.message = cached.length > 0 ? '处理中：缓存预览' : '处理中：暂无缓存预览';
+      return outcome;
+    }
+    try {
+      const items = await this.enqueuePcOp((): Promise<PcMediaItem[]> => {
+        return this.listRemoteMedia(safeKind);
+      });
+      await PcMediaCache.saveItems(this.context, safeKind, items);
+      outcome.items = items;
+      outcome.fromCache = false;
+      outcome.cacheOnly = false;
+      outcome.message = items.length > 0 ? '轻点图片下载原文件' : '该目录暂无图片';
+      return outcome;
+    } catch (err) {
+      await this.handleP2pFailure(err as Error);
+      // 相册打开失败也会结束连接尝试：同步连接状态，避免页面停在“正在连接”。
+      if (this.isConnectionFailure(err as Error)) {
+        this.pcConnecting = false;
+        this.pcStatusTextValue = `连接失败：${failureReason(err as Error)}`;
+        this.notifyPcState(true);
+      }
+      if (cached.length > 0) {
+        outcome.items = cached;
+        outcome.fromCache = true;
+        outcome.cacheOnly = false;
+        outcome.message = `连接失败，显示缓存预览：${failureReason(err as Error)}`;
+        return outcome;
+      }
+      throw err as Error;
+    }
+  }
+
+  private async listRemoteMedia(kind: string): Promise<PcMediaItem[]> {
+    // 已进入串行队列：任务开始前处理循环会等待队列清空，这里可安全复用会话。
+    const token = new CancelToken();
+    const session = await this.openPcSession(token);
+    if (kind === 'result') {
+      return await session.listPcResults(token);
+    }
+    return await session.listPcAlbum(token);
+  }
+
+  /**
+   * 读取缩略图：处理中/明确要求缓存时只读本地缓存；在线时网络优先并写入缓存，
+   * 失败回退缓存。缓存也没有时返回 null，由页面显示占位。
+   */
+  async loadPcMediaThumb(kind: string, id: string,
+    cacheOnly: boolean): Promise<PcThumbOutcome | null> {
+    const safeKind = kind === 'result' ? 'result' : 'album';
+    const safeId = id.trim();
+    if (safeId.length === 0) {
+      return null;
+    }
+    if (cacheOnly || this.isPcBusy()) {
+      const cached = await PcMediaCache.loadThumb(this.context, safeKind, safeId);
+      return cached === null ? null : makeThumbOutcome(cached, true);
+    }
+    try {
+      const bytes = await this.enqueuePcOp((): Promise<Uint8Array> => {
+        return this.loadRemoteThumb(safeKind, safeId);
+      });
+      await PcMediaCache.saveThumb(this.context, safeKind, safeId, bytes);
+      return makeThumbOutcome(bytes, false);
+    } catch (err) {
+      await this.handleP2pFailure(err as Error);
+      if (this.isConnectionFailure(err as Error)) {
+        this.pcConnecting = false;
+        this.pcStatusTextValue = `连接失败：${failureReason(err as Error)}`;
+        this.notifyPcState(true);
+      }
+      const cached = await PcMediaCache.loadThumb(this.context, safeKind, safeId);
+      return cached === null ? null : makeThumbOutcome(cached, true);
+    }
+  }
+
+  private async loadRemoteThumb(kind: string, id: string): Promise<Uint8Array> {
+    // 已进入串行队列；处理循环启动前会等待队列清空，避免帧交叉。
+    const token = new CancelToken();
+    const session = await this.openPcSession(token);
+    return await session.loadPcThumb(kind, id, token);
+  }
+
+  /** 下载电脑相册原文件/处理结果并保存到系统相册；返回保存后的文件名。 */
+  async downloadPcMedia(kind: string, id: string, displayName: string): Promise<string> {
+    await this.init();
+    if (!this.store.isPaired()) {
+      throw new SyncProtocolError('尚未配对电脑');
+    }
+    if (this.pcRunning || this.pcDownloading) {
+      throw new P2pProtocolError('电脑正在处理任务，请稍后再试');
+    }
+    const safeKind = kind === 'result' ? 'result' : 'album';
+    const name = displayName.trim().length > 0 ? displayName.trim() : '相册文件';
+    this.pcDownloading = true;
+    this.pcStatusTextValue = `正在下载：${name}`;
+    this.notifyPcState(true);
+    P2pKeepAlive.ensure(this.context);
+    try {
+      const photo = await this.enqueuePcOp((): Promise<P2pProcessedPhoto> => {
+        return this.downloadRemoteMedia(safeKind, id);
+      });
+      const savedName = await this.saveDownloadedPhoto(photo);
+      this.pcResultTextValue = `已保存：${savedName}`;
+      this.pcStatusTextValue = this.hasP2pSession()
+        ? '已连接电脑处理通道' : '未连接电脑处理通道';
+      this.notifyPcState(true);
+      return savedName;
+    } catch (err) {
+      await this.handleP2pFailure(err as Error);
+      this.pcConnecting = false;
+      this.pcStatusTextValue = `下载失败：${failureReason(err as Error)}`;
+      this.notifyPcState(true);
+      throw err as Error;
+    } finally {
+      this.pcDownloading = false;
+      this.notifyPcState(true);
+      this.syncKeepAlive();
+    }
+  }
+
+  private async downloadRemoteMedia(kind: string, id: string): Promise<P2pProcessedPhoto> {
+    const token = new CancelToken();
+    const session = await this.openPcSession(token);
+    if (kind === 'result') {
+      return await session.downloadPcResult(id, token);
+    }
+    return await session.downloadPcAlbum(id, token);
+  }
+
+  private async saveDownloadedPhoto(photo: P2pProcessedPhoto): Promise<string> {
+    try {
+      const attempt = await this.gallerySaver.saveOne(photo.resultPath, photo.savedName);
+      if (attempt.status === PcSaveStatus.OK) {
+        return photo.savedName;
+      }
+      if (attempt.status === PcSaveStatus.NEED_DIALOG) {
+        const batch = await this.gallerySaver.saveBatch(
+          [new PcSaveItem(photo.resultPath, photo.savedName)]);
+        if (batch.saved > 0) {
+          return photo.savedName;
+        }
+        throw new P2pProtocolError(batch.cancelled ? '保存已取消' : '保存到相册失败');
+      }
+      throw new P2pProtocolError(attempt.reason.length > 0
+        ? attempt.reason : '保存到相册失败');
+    } finally {
+      await removeFileQuietly(photo.resultPath);
+    }
+  }
+
+  // ---------------------------------------------------------------------
   // 内部实现
   // ---------------------------------------------------------------------
+
+  private isConnectionFailure(err: Error): boolean {
+    return err instanceof P2pNetworkError || err instanceof P2pProtocolError ||
+      err instanceof P2pAuthError;
+  }
+
+  /** 连接类错误后丢弃死会话；认证失败同时标记需要重新配对。 */
+  private async handleP2pFailure(err: Error): Promise<void> {
+    if (err instanceof P2pAuthError) {
+      this.markRepairRequired();
+      await this.closePcSession();
+      return;
+    }
+    if (err instanceof P2pNetworkError || err instanceof P2pProtocolError) {
+      await this.closePcSession();
+    }
+  }
+
+  private notifyPcState(force: boolean): void {
+    const now = Date.now();
+    if (!force && now - this.lastPcStateNotifyMs < 100) {
+      return;
+    }
+    this.lastPcStateNotifyMs = now;
+    const listener = this.pcStateListener;
+    if (listener === null) {
+      return;
+    }
+    try {
+      listener(this.pcState());
+    } catch (err) {
+      // 页面已销毁或回调异常时忽略
+    }
+  }
+
+  /** 连接/处理/下载任一存在时保持后台持续任务；全部停止后释放。 */
+  private syncKeepAlive(): void {
+    P2pKeepAlive.sync(this.context,
+      this.hasP2pSession() || this.pcRunning || this.pcDownloading || this.pcConnecting);
+  }
 
   private markRepairRequired(): void {
     this.store.needsRepair = true;
@@ -1560,6 +2002,43 @@ async function removeFileQuietly(path: string): Promise<void> {
   } catch (err) {
     // 文件不存在或已被清理
   }
+}
+
+function makeThumbOutcome(bytes: Uint8Array, fromCache: boolean): PcThumbOutcome {
+  const outcome = new PcThumbOutcome();
+  outcome.bytes = bytes;
+  outcome.fromCache = fromCache;
+  return outcome;
+}
+
+/** 与页面一致的进度文案：批次位置 + 阶段 + 百分比（处理阶段附电脑进度）。 */
+function buildPcProgressText(progress: PcProcessProgress): string {
+  const percent = Math.floor(progress.fraction * 100);
+  let text = `${progress.current}/${progress.total} · ${progress.fileName}\n` +
+    `${phaseLabel(progress.stage)} · ${percent}%`;
+  if (progress.stage === P2pStage.PROCESSING && progress.jobPercent > 0) {
+    text += `（电脑 ${Math.floor(progress.jobPercent)}%）`;
+  }
+  return text;
+}
+
+function phaseLabel(stage: P2pStage): string {
+  if (stage === P2pStage.CONNECTING) {
+    return '连接电脑';
+  }
+  if (stage === P2pStage.UPLOADING) {
+    return '上传原图';
+  }
+  if (stage === P2pStage.PROCESSING) {
+    return '电脑处理中';
+  }
+  if (stage === P2pStage.DOWNLOADING) {
+    return '接收结果';
+  }
+  if (stage === P2pStage.SAVING) {
+    return '保存到相册';
+  }
+  return '完成';
 }
 
 function isPhotoPermissionDenied(err: Error): boolean {

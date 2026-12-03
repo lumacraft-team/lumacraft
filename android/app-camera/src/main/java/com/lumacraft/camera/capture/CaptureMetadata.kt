@@ -87,6 +87,15 @@ data class CaptureMetadata(
     val lut: String? = null,
     val flatProfile: Boolean = false,
     val gyroCsv: String? = null,
+    /**
+     * 录像开始瞬间的 `SystemClock.elapsedRealtimeNanos()`。
+     * 与 `SensorEvent.timestamp` 同一时钟，SLAM 导出据此把 IMU 对齐到视频第 0 帧。
+     */
+    val videoStartElapsedNs: Long? = null,
+    /** 录像开始瞬间的 Unix 墙钟毫秒，用于与外部日志/其他设备对齐。 */
+    val videoStartWallMs: Long? = null,
+    /** 录像时长（纳秒）；来自 CameraX RecordingStats。 */
+    val videoDurationNs: Long? = null,
     val app: String = APP_NAME
 ) {
 
@@ -162,6 +171,9 @@ data class CaptureMetadata(
         if (!lut.isNullOrBlank()) json.put("lut", lut.take(120))
         json.put("flatProfile", flatProfile)
         if (!gyroCsv.isNullOrBlank()) json.put("gyroCsv", gyroCsv.take(160))
+        putPositive(json, "videoStartElapsedNs", videoStartElapsedNs)
+        putPositive(json, "videoStartWallMs", videoStartWallMs)
+        putPositive(json, "videoDurationNs", videoDurationNs)
         json.put("app", app)
         return json
     }
@@ -288,6 +300,12 @@ data class CaptureMetadata(
                     lut = json.optString("lut", "").takeIf { it.isNotBlank() }?.take(120),
                     flatProfile = json.optBoolean("flatProfile", false),
                     gyroCsv = json.optString("gyroCsv", "").takeIf { it.isNotBlank() }?.take(160),
+                    videoStartElapsedNs = json.optLong("videoStartElapsedNs", -1L)
+                        .takeIf { it > 0L },
+                    videoStartWallMs = json.optLong("videoStartWallMs", -1L)
+                        .takeIf { it > 0L },
+                    videoDurationNs = json.optLong("videoDurationNs", -1L)
+                        .takeIf { it > 0L },
                     app = json.optString("app", APP_NAME).take(64)
                 )
             } catch (e: Exception) {

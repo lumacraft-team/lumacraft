@@ -18,6 +18,9 @@ public static class UploadFileName
     /// <summary>清理后的文件名最大长度（Windows 单段限制 255，留出重名后缀余量）。</summary>
     public const int MaxFileNameLength = 180;
 
+    /// <summary>SLAM 数据集相对目录的最大层级（base/cam0 = 2，留出余量）。</summary>
+    public const int MaxRelativeDepth = 4;
+
     private const string ReservedNames = "CON PRN AUX NUL COM1 COM2 COM3 COM4 COM5 COM6 COM7 COM8 COM9 LPT1 LPT2 LPT3 LPT4 LPT5 LPT6 LPT7 LPT8 LPT9";
 
     private static readonly char[] WindowsInvalidChars = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
@@ -46,6 +49,57 @@ public static class UploadFileName
 
         fileName = Sanitize(decoded);
         return fileName.Length > 0;
+    }
+
+    /// <summary>
+    /// 解析可选的 `X-Luma-Relative-Path` 请求头（percent-encoded UTF-8），
+    /// 得到同步目录下的相对文件夹分段。用于 SLAM 数据集等需要保持
+    /// `<base>/cam0`、`<base>/imu0` 结构的传输。
+    ///
+    /// 拒绝空段/`.`/`..`/过多层级，避免路径穿越；每段再走 <see cref="Sanitize"/>。
+    /// </summary>
+    public static bool TryNormalizeRelativeDirectory(string? encodedHeader, out string[] segments)
+    {
+        segments = [];
+        if (string.IsNullOrWhiteSpace(encodedHeader))
+        {
+            return false;
+        }
+
+        string decoded;
+        try
+        {
+            decoded = Uri.UnescapeDataString(encodedHeader.Trim());
+        }
+        catch (Exception ex) when (ex is UriFormatException or ArgumentException or FormatException)
+        {
+            return false;
+        }
+
+        string[] rawSegments = decoded
+            .Replace('\\', '/')
+            .Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (rawSegments.Length == 0 || rawSegments.Length > MaxRelativeDepth)
+        {
+            return false;
+        }
+
+        var result = new System.Collections.Generic.List<string>(rawSegments.Length);
+        foreach (string raw in rawSegments)
+        {
+            if (raw is "." or "..")
+            {
+                return false;
+            }
+            string safe = Sanitize(raw);
+            if (safe.Length == 0 || safe is "." or "..")
+            {
+                return false;
+            }
+            result.Add(safe);
+        }
+        segments = [.. result];
+        return true;
     }
 
     /// <summary>清理任意字符串（已解码）为安全文件名；不可用时返回空字符串。</summary>

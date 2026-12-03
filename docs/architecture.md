@@ -630,10 +630,18 @@ GET    /api/v1/workflows             # 桌面端工作流分发（后续）
   "lut": "film-kodak-gold",
   "flatProfile": false,
   "gyroCsv": "IMG_20261201_183000.gyro.csv",
+  "videoStartElapsedNs": 123456789000000,
+  "videoStartWallMs": 1764547200000,
+  "videoDurationNs": 8300000000,
   "app": "LumaCamera 1.0"
 }
 ```
 
+- `videoStartElapsedNs` 与 `SensorEvent.timestamp` 同为 `elapsedRealtimeNanos`，
+  录像旁车据此把陀螺仪/加速度对齐到视频首帧；照片不写这三个字段；
+- Android 录像陀螺仪 CSV 表头为 `t_ns,gx,gy,gz,qx,qy,qz,qw,ax,ay,az`，
+  旧 8 列读取端仍可兼容；Harmony 当前仍为 8 列（相机首版仅拍照）；
+- 相册经同签名 ContentProvider 读取旁车并生成 SLAM 数据集（见 phone-pc-sync.md）；
 - 读取端：相册/Windows 解析 EXIF + `LC_META`，用于自动调色先验与信息展示；
 - 容错：JSON 损坏、字段缺失、版本不识别 → 退回标准 EXIF；写入失败不影响成片；
 - 鸿蒙：媒体库写入 EXIF 受限时写应用沙箱旁车，支持分享导出。

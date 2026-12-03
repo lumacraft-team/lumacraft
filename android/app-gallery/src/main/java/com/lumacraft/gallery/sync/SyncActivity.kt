@@ -739,7 +739,7 @@ class SyncActivity : AppCompatActivity() {
         }
         try {
             pickPhotosLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
             )
         } catch (e: Exception) {
             snackbar(

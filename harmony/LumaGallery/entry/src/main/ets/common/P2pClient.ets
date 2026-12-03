@@ -34,6 +34,8 @@ import {
   encodeFrameHeader,
   encodeRelayHello,
   hexToBytesStrict,
+  isSafeMediaId,
+  isSafeResultId,
   isSafeWorkflowId,
   isValidHex64,
   isValidRelayHost,
@@ -45,9 +47,12 @@ import {
   parseFrameHeader,
   parseJobAccepted,
   parseJobPercent,
+  parsePcAlbum,
+  parsePcResults,
   parseResultBegin,
   parseWorkflows,
   p2pKeyId,
+  PcMediaItem,
   P2pAck,
   P2pAuthError,
   P2pChunk,
@@ -75,6 +80,8 @@ import {
   P2P_RELAY_DEFAULT_PORT,
   P2P_RELAY_WAIT_TIMEOUT_MS,
   P2P_TAG_BYTES,
+  P2P_THUMB_MAX_BYTES,
+  P2P_THUMB_MAX_SIZE,
   utf8Decode,
   utf8Encode
 } from './P2pProtocol';
@@ -196,6 +203,16 @@ class PutBeginJson {
 
 class TransferIdJson {
   transferId: string = '';
+}
+
+class MediaIdJson {
+  id: string = '';
+}
+
+class ThumbRequestJson {
+  kind: string = '';
+  id: string = '';
+  maxSize: number = P2P_THUMB_MAX_SIZE;
 }
 
 class CancelJson {
@@ -1266,6 +1283,109 @@ export class P2pSession {
     }
   }
 
+  /** 电脑“处理结果”文件夹里可重新下载的项（PC_RESULTS）。 */
+  async listPcResults(token: CancelToken): Promise<PcMediaItem[]> {
+    this.ensureOpen();
+    await this.sendJson(P2pType.LIST_RESULTS, '{}');
+    while (true) {
+      const frame = await this.nextFrame(JOB_LIST_TIMEOUT_MS, token);
+      if (frame.type === P2pType.PC_RESULTS) {
+        return parsePcResults(utf8Decode(frame.payload));
+      }
+      if (frame.type === P2pType.ERROR) {
+        throw remoteErrorFromPayload(frame.payload);
+      }
+      throw new P2pProtocolError(`等待电脑结果列表时收到帧类型 ${frame.type}`);
+    }
+  }
+
+  /** 列出电脑 Pictures 下的图片/视频（ALBUM_FILES，按时间倒序）。 */
+  async listPcAlbum(token: CancelToken): Promise<PcMediaItem[]> {
+    this.ensureOpen();
+    await this.sendJson(P2pType.LIST_ALBUM, '{}');
+    while (true) {
+      const frame = await this.nextFrame(JOB_LIST_TIMEOUT_MS, token);
+      if (frame.type === P2pType.ALBUM_FILES) {
+        return parsePcAlbum(utf8Decode(frame.payload));
+      }
+      if (frame.type === P2pType.ERROR) {
+        throw remoteErrorFromPayload(frame.payload);
+      }
+      throw new P2pProtocolError(`等待电脑相册列表时收到帧类型 ${frame.type}`);
+    }
+  }
+
+  /** 重新下载电脑上已保存的处理结果（GET_RESULT）；返回沙箱临时文件。 */
+  async downloadPcResult(id: string, token: CancelToken): Promise<P2pProcessedPhoto> {
+    this.ensureOpen();
+    const safeId = id.trim().toLowerCase();
+    if (!isSafeResultId(safeId)) {
+      throw new P2pProtocolError('结果 id 无效');
+    }
+    const request = new MediaIdJson();
+    request.id = safeId;
+    await this.sendJson(P2pType.GET_RESULT, JSON.stringify(request));
+    return this.receiveResult(safeId, '', null, token);
+  }
+
+  /** 从电脑相册下载一张图片/视频（GET_ALBUM_FILE）；保留原扩展名。 */
+  async downloadPcAlbum(id: string, token: CancelToken): Promise<P2pProcessedPhoto> {
+    this.ensureOpen();
+    const safeId = id.trim();
+    if (!isSafeMediaId(safeId)) {
+      throw new P2pProtocolError('相册文件路径无效');
+    }
+    const request = new MediaIdJson();
+    request.id = safeId;
+    await this.sendJson(P2pType.GET_ALBUM_FILE, JSON.stringify(request));
+    return this.receiveResult(safeId, '', null, token, true);
+  }
+
+  /** 低清缩略图：不落相册，直接返回 JPEG 字节供网格预览。 */
+  async loadPcThumb(kind: string, id: string, token: CancelToken): Promise<Uint8Array> {
+    this.ensureOpen();
+    const safeKind = kind.trim().toLowerCase();
+    const safeId = id.trim();
+    if ((safeKind !== 'album' && safeKind !== 'result') || !isSafeMediaId(safeId)) {
+      throw new P2pProtocolError('缩略图参数无效');
+    }
+    const request = new ThumbRequestJson();
+    request.kind = safeKind;
+    request.id = safeId;
+    request.maxSize = P2P_THUMB_MAX_SIZE;
+    await this.sendJson(P2pType.GET_THUMB, JSON.stringify(request));
+    const jobId = `thumb:${safeKind}:${safeId}`;
+    const photo = await this.receiveResult(jobId, '', null, token);
+    let file: fileIo.File | null = null;
+    try {
+      const stat = await fileIo.stat(photo.resultPath);
+      const size = Math.floor(stat.size);
+      if (size <= 0 || size > P2P_THUMB_MAX_BYTES) {
+        throw new P2pProtocolError('缩略图大小异常');
+      }
+      file = await fileIo.open(photo.resultPath, fileIo.OpenMode.READ_ONLY);
+      const target = new Uint8Array(size);
+      const read = await readFully(file.fd, target, size);
+      if (read !== size) {
+        throw new P2pProtocolError('缩略图读取不完整');
+      }
+      return target;
+    } finally {
+      if (file !== null) {
+        try {
+          await fileIo.close(file);
+        } catch (err) {
+          // 已关闭
+        }
+      }
+      try {
+        await fileIo.unlink(photo.resultPath);
+      } catch (err) {
+        // 临时文件可能已被清理
+      }
+    }
+  }
+
   /**
    * 上传一张照片并等待电脑处理结果。返回已校验的沙箱临时文件；
    * 相册保存由调用方完成（失败不会删除原图）。
@@ -1521,7 +1641,8 @@ export class P2pSession {
 
   private async receiveResult(jobId: string, fileName: string,
     onProgress: ((progress: P2pProgress) => void) | null,
-    token: CancelToken): Promise<P2pProcessedPhoto> {
+    token: CancelToken,
+    preserveLibraryExtension: boolean = false): Promise<P2pProcessedPhoto> {
     let outFile: fileIo.File | null = null;
     let tempPath = '';
     let begin: P2pResultBegin | null = null;
@@ -1550,7 +1671,9 @@ export class P2pSession {
           }
           const rawName = parsed.fileName.length > 0
             ? parsed.fileName : `LumaCraft_${jobId}.jpg`;
-          const safeName = sanitizeResultFilename(rawName);
+          const safeName = preserveLibraryExtension
+            ? sanitizeUploadFilename(rawName)
+            : sanitizeResultFilename(rawName);
           await ensureDir(this.tempDir);
           tempPath = `${this.tempDir}/${uniqueTempPrefix()}_${safeName}`;
           outFile = await fileIo.open(tempPath,
@@ -1613,8 +1736,11 @@ export class P2pSession {
           notifyProgress(onProgress, P2pStage.SAVING, fileName, 1, 100);
           const result = new P2pProcessedPhoto();
           result.jobId = jobId;
-          result.savedName = sanitizeResultFilename(
-            begin.fileName.length > 0 ? begin.fileName : `LumaCraft_${jobId}.jpg`);
+          const finalRawName = begin.fileName.length > 0
+            ? begin.fileName : `LumaCraft_${jobId}.jpg`;
+          result.savedName = preserveLibraryExtension
+            ? sanitizeUploadFilename(finalRawName)
+            : sanitizeResultFilename(finalRawName);
           result.resultPath = tempPath;
           result.bytes = begin.size;
           this.activeJobId = '';

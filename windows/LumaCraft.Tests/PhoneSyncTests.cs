@@ -164,6 +164,32 @@ public sealed class PhoneSyncTests
         Assert.Equal(string.Empty, fileName);
     }
 
+    [Fact]
+    public void UploadFileName_AcceptsSlamRelativeDirectory()
+    {
+        string encoded = Uri.EscapeDataString("LumaCamera_20261203_120000_123/imu0");
+
+        Assert.True(UploadFileName.TryNormalizeRelativeDirectory(encoded, out string[] segments));
+        Assert.Equal(
+            new[] { "LumaCamera_20261203_120000_123", "imu0" },
+            segments);
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData("../evil")]
+    [InlineData("base/../evil")]
+    [InlineData("base/%2e%2e/evil")]
+    [InlineData(@"base\..\evil")]
+    [InlineData("a/b/c/d/e")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void UploadFileName_RejectsUnsafeRelativeDirectory(string? raw)
+    {
+        Assert.False(UploadFileName.TryNormalizeRelativeDirectory(raw, out string[] segments));
+        Assert.Empty(segments);
+    }
+
     [Theory]
     [InlineData("CON.jpg", "_CON.jpg")]
     [InlineData("com1.txt", "_com1.txt")]
@@ -517,9 +543,16 @@ public sealed class PhoneSyncTests
         Assert.True(File.Exists(Path.Combine(syncDirectory, "evil.jpg")));
         Assert.False(File.Exists(Path.Combine(temp.Path, "evil.jpg")));
 
+        // SLAM 数据集：相对目录在同步目录内创建子文件夹
+        string nestedSaved = await UploadAsync(
+            http, token, "data.csv", payload, "LumaCamera_test/imu0");
+        string nestedPath = Path.Combine(syncDirectory, "LumaCamera_test", "imu0", nestedSaved);
+        Assert.True(File.Exists(nestedPath));
+        Assert.Equal(payload, await File.ReadAllBytesAsync(nestedPath));
+
         // 接收数 + 最近连接已持久化
         PhoneSyncSettings persisted = new PhoneSyncSettingsStore(store.SettingsPath).Load();
-        Assert.Equal(3, persisted.Received);
+        Assert.Equal(4, persisted.Received);
         Assert.NotNull(persisted.LastConnection);
         Assert.Single(persisted.Devices);
 
@@ -649,11 +682,16 @@ public sealed class PhoneSyncTests
         HttpClient http,
         string token,
         string rawFileName,
-        byte[] payload)
+        byte[] payload,
+        string? relativePath = null)
     {
         using var upload = new HttpRequestMessage(HttpMethod.Post, "/api/upload");
         upload.Headers.Add("X-Luma-Token", token);
         upload.Headers.Add("X-Luma-Filename", Uri.EscapeDataString(rawFileName));
+        if (!string.IsNullOrEmpty(relativePath))
+        {
+            upload.Headers.Add("X-Luma-Relative-Path", Uri.EscapeDataString(relativePath));
+        }
         upload.Content = new ByteArrayContent(payload);
 
         using HttpResponseMessage response = await http.SendAsync(upload);

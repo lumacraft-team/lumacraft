@@ -245,7 +245,7 @@
     <string name="sync_status_connecting">正在连接…</string>
     <string name="sync_status_saved_detail">已配对：%1$s（%2$s），正在验证连接…</string>
     <string name="sync_status_connected">已连接：%1$s</string>
-    <string name="sync_status_connected_detail">%1$s · 电脑已接收 %2$d 张\n保存到 %3$s</string>
+    <string name="sync_status_connected_detail">%1$s · 电脑已接收 %2$d 个文件\n保存到 %3$s</string>
     <string name="sync_status_connected_no_status">%1$s · 连接正常，电脑状态暂时未知</string>
     <string name="sync_status_token_invalid">配对已失效</string>
     <string name="sync_status_token_invalid_detail">电脑端可能已重置配对。请在电脑端重新打开「手机同步」窗口，再输入新的 6 位配对码。</string>
@@ -278,9 +278,9 @@
     <string name="sync_section_sync">同步</string>
     <string name="sync_auto_title">自动同步新照片</string>
     <string name="sync_auto_hint">开启后，应用运行期间新拍摄的照片会自动上传；不会补传开启前的旧照片。</string>
-    <string name="sync_pick_photos">选择照片同步</string>
+    <string name="sync_pick_photos">选择照片/视频同步</string>
     <string name="sync_need_pair_first">请先配对电脑</string>
-    <string name="sync_pick_limit">一次最多选择 50 张，已截取前 50 张</string>
+    <string name="sync_pick_limit">一次最多选择 50 个文件，已截取前 50 个</string>
     <string name="sync_progress_preparing">准备同步…</string>
     <string name="sync_progress_item">正在同步 %1$d / %2$d · %3$s</string>
     <string name="sync_result_success">同步完成：成功 %1$d 张</string>

@@ -4,7 +4,7 @@ import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { withTimeout } from './Async';
 import { Logger } from './Logger';
-import { sanitizeResultFilename } from './SyncProtocol';
+import { sanitizeUploadFilename } from './SyncProtocol';
 
 /**
  * 电脑处理结果保存到系统相册（PhotoAccessHelper）。
@@ -15,6 +15,7 @@ import { sanitizeResultFilename } from './SyncProtocol';
  *   由用户在系统相册 UI 中确认目标相册（可选择 LumaCraft）。
  *
  * 原图不会被删除或移动；结果以新资产保存。
+ * 除处理结果图片外，电脑相册下载的常见视频（mp4/mov/m4v/webm）也走同一入口。
  */
 
 export enum PcSaveStatus {
@@ -67,19 +68,26 @@ export class PcGallerySaver {
       attempt.reason = '结果文件为空';
       return attempt;
     }
-    const safeName = sanitizeResultFilename(displayName);
+    const safeName = sanitizeUploadFilename(displayName);
     const extension = harmonyExtension(extensionOf(safeName));
-    if (!isSupportedImageExtension(extension)) {
+    const isImage = isSupportedImageExtension(extension);
+    const isVideo = isSupportedVideoExtension(extension);
+    if (!isImage && !isVideo) {
       attempt.status = PcSaveStatus.FAILED;
-      attempt.reason = '电脑返回的结果不是 PNG/JPEG/WebP 图片';
+      attempt.reason = '不支持的图片/视频格式';
       return attempt;
     }
     const title = baseNameOf(safeName);
     let assetUri = '';
     try {
       const options: photoAccessHelper.CreateOptions = { title: title };
-      assetUri = await this.helper.createAsset(photoAccessHelper.PhotoType.IMAGE,
-        extension, options);
+      if (isImage) {
+        assetUri = await this.helper.createAsset(photoAccessHelper.PhotoType.IMAGE,
+          extension, options);
+      } else {
+        assetUri = await this.helper.createAsset(photoAccessHelper.PhotoType.VIDEO,
+          extension, options);
+      }
       await copyFileToUri(sourcePath, assetUri);
       attempt.status = PcSaveStatus.OK;
       attempt.savedUri = assetUri;
@@ -120,9 +128,11 @@ export class PcGallerySaver {
     const validItems: PcSaveItem[] = [];
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
-      const safeName = sanitizeResultFilename(item.name);
+      const safeName = sanitizeUploadFilename(item.name);
       const extension = harmonyExtension(extensionOf(safeName));
-      if (!isSupportedImageExtension(extension) || item.path.length === 0) {
+      const isImage = isSupportedImageExtension(extension);
+      const isVideo = isSupportedVideoExtension(extension);
+      if ((!isImage && !isVideo) || item.path.length === 0) {
         outcome.failedItems.push(item);
         continue;
       }
@@ -130,7 +140,8 @@ export class PcGallerySaver {
       const config: photoAccessHelper.PhotoCreationConfig = {
         title: baseNameOf(safeName),
         fileNameExtension: extension,
-        photoType: photoAccessHelper.PhotoType.IMAGE
+        photoType: isImage ? photoAccessHelper.PhotoType.IMAGE
+          : photoAccessHelper.PhotoType.VIDEO
       };
       configs.push(config);
       validItems.push(item);
@@ -232,7 +243,14 @@ function harmonyExtension(extension: string): string {
 
 function isSupportedImageExtension(extension: string): boolean {
   return extension === 'png' || extension === 'jpg' || extension === 'jpeg' ||
-    extension === 'webp';
+    extension === 'webp' || extension === 'heic' || extension === 'heif' ||
+    extension === 'gif' || extension === 'bmp';
+}
+
+/** 系统相册可直接写入的视频扩展名；mkv/avi 等由电脑端 Thumb/相册返回时会提示不支持。 */
+function isSupportedVideoExtension(extension: string): boolean {
+  return extension === 'mp4' || extension === 'mov' || extension === 'm4v' ||
+    extension === 'webm';
 }
 
 function isPermissionDenied(err: BusinessError): boolean {

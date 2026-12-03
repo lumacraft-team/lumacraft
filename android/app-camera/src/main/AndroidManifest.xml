@@ -43,6 +43,10 @@
         <package android:name="com.lumacraft.gallery" />
     </queries>
 
+    <!--
+        录像旁车导出：Provider 在代码中校验调用方签名，只向同签名应用开放
+        陀螺仪/时间戳文件，相册无需申请存储权限即可为 SLAM 数据集打包。
+    -->
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -64,6 +68,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <provider
+            android:name=".export.CaptureSidecarProvider"
+            android:authorities="com.lumacraft.camera.sidecars"
+            android:exported="true"
+            android:grantUriPermissions="false" />
     </application>
 
 </manifest>

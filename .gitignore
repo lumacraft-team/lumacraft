@@ -5,6 +5,9 @@ start.bat
 # === 本地构建工具（下载到项目内，不入库）===
 /.buildtools/
 
+# === Claude Code 本地配置（不入库）===
+/.claude/
+
 # === 操作系统 ===
 .DS_Store
 Thumbs.db

@@ -23,8 +23,8 @@ import kotlin.math.sqrt
  * 预览叠加层：三分网格、水平仪、点击对焦环。
  *
  * - 网格 3×3，可开关；
- * - 水平仪使用加速度计计算横滚角，绘制横纵两条参考线（十字），
- *   并对角度做自适应低通平滑（小抖动慢、大转动快），无加速度传感器时自动隐藏；
+ * - 水平仪使用加速度计计算横滚角，只绘制一条横线，
+ *   并对角度做 1€ 自适应低通平滑（静止抗抖、转动跟手），无加速度传感器时自动隐藏；
  * - 对焦环点击后播放一次缩放动画，1.4 秒后淡出；不拦截触摸事件。
  *
  * 传感器在 attach 时注册、detach 时注销，避免后台耗电与泄漏。
@@ -95,12 +95,6 @@ class CameraOverlayView @JvmOverloads constructor(
         strokeWidth = dp(2.2f)
         color = ContextCompat.getColor(context, R.color.lc_warning)
     }
-    /** 纵线比横线略淡，避免十字线过于抢眼；颜色跟随水平状态。 */
-    private val levelVerticalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = dp(1.2f)
-        color = VERTICAL_LEVEL_COLOR
-    }
     private val focusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = dp(2f)
@@ -116,12 +110,15 @@ class CameraOverlayView @JvmOverloads constructor(
     @Volatile
     private var rollDegrees = 0f
 
-    /** 平滑后的横滚角；低通滤波 + 大角度快速追赶，兼顾稳定与跟手。 */
+    /** 平滑后的横滚角；1€ 自适应低通，兼顾抗抖与跟手。 */
     @Volatile
     private var smoothedRollDegrees = 0f
 
     @Volatile
     private var hasSmoothedRoll = false
+
+    /** 1€ 滤波器：静止时截止频率低（稳），转动越快截止频率越高（跟手）。 */
+    private val levelFilter = OneEuroFilter()
 
     @Volatile
     private var hasGravity = false
@@ -176,22 +173,18 @@ class CameraOverlayView @JvmOverloads constructor(
             while (raw > 90f) raw -= 180f
             while (raw < -90f) raw += 180f
             if (!raw.isFinite()) return
-            // 低通平滑：小角度抖动使用慢速系数，大角度转动时加快追赶，
-            // 避免“线晃得很快”同时又不至于转手机后明显延迟。
+            // 1€ 自适应低通：按转动速度自动调整截止频率，静止时几乎不动，
+            // 转动时快速跟随；比固定 EMA 更接近小米/系统相机的水平仪手感。
             val previous = smoothedRollDegrees
             if (!hasSmoothedRoll) {
+                levelFilter.reset(raw, System.nanoTime() / 1_000_000_000.0)
                 smoothedRollDegrees = raw
                 hasSmoothedRoll = true
             } else {
-                var delta = raw - smoothedRollDegrees
-                while (delta > 90f) delta -= 180f
-                while (delta < -90f) delta += 180f
-                val alpha = if (abs(delta) > LEVEL_FAST_CATCHUP_DEGREES) {
-                    LEVEL_FAST_ALPHA
-                } else {
-                    LEVEL_SLOW_ALPHA
-                }
-                smoothedRollDegrees += delta * alpha
+                smoothedRollDegrees = levelFilter.filter(
+                    raw,
+                    System.nanoTime() / 1_000_000_000.0
+                )
             }
             rollDegrees = smoothedRollDegrees
             val changed = abs(smoothedRollDegrees - previous) >= LEVEL_MIN_DRAW_DELTA_DEGREES
@@ -300,19 +293,12 @@ class CameraOverlayView @JvmOverloads constructor(
         val centerX = rect.centerX()
         val centerY = rect.centerY()
         val tilt = abs(rollDegrees)
-        // 横纵两条参考线组成十字水平仪：横线判断左右倾斜，纵线判断前后俯仰带来的
-        // 视觉偏移；倾斜超过 5° 变琥珀色提醒。
+        // 只画一条连续横线；倾斜超过 5° 变琥珀色提醒。
         val paint = when {
             tilt >= LEVEL_WARNING_DEGREES -> levelWarningPaint
             tilt < LEVEL_MATCH_DEGREES -> levelAccentPaint
             else -> levelPaint
         }
-        levelVerticalPaint.color = when {
-            tilt >= LEVEL_WARNING_DEGREES -> VERTICAL_LEVEL_WARNING_COLOR
-            tilt < LEVEL_MATCH_DEGREES -> VERTICAL_LEVEL_ACCENT_COLOR
-            else -> VERTICAL_LEVEL_COLOR
-        }
-        levelVerticalPaint.strokeWidth = if (tilt >= LEVEL_WARNING_DEGREES) dp(2f) else dp(1.2f)
 
         canvas.save()
         // 旋转后的线仍不得越出取景框，避免看起来贴在屏幕/UI 边缘。
@@ -325,7 +311,6 @@ class CameraOverlayView @JvmOverloads constructor(
             rect.width() * rect.width() + rect.height() * rect.height()
         )
         canvas.drawLine(centerX - reach, centerY, centerX + reach, centerY, paint)
-        canvas.drawLine(centerX, centerY - reach, centerX, centerY + reach, levelVerticalPaint)
         canvas.restore()
     }
 
@@ -388,16 +373,47 @@ class CameraOverlayView @JvmOverloads constructor(
         private const val LEVEL_MATCH_DEGREES = 1.0f
         /** 角度达到该值视为明显倾斜（琥珀色提醒）。 */
         private const val LEVEL_WARNING_DEGREES = 5.0f
-        /** 小角度抖动时的平滑系数：越小越稳（15Hz 采样约 0.5s 时间常数）。 */
-        private const val LEVEL_SLOW_ALPHA = 0.09f
-        /** 大角度转动时的追赶系数，避免转手机后线条明显滞后。 */
-        private const val LEVEL_FAST_ALPHA = 0.30f
-        /** 超过该角度视为真实转动而非手抖。 */
-        private const val LEVEL_FAST_CATCHUP_DEGREES = 3.0f
         /** 小于该角度变化不重绘，减少无效 invalidate。 */
         private const val LEVEL_MIN_DRAW_DELTA_DEGREES = 0.03f
-        private const val VERTICAL_LEVEL_COLOR = 0x66FFFFFF
-        private const val VERTICAL_LEVEL_ACCENT_COLOR = 0xCC22D3EE.toInt()
-        private const val VERTICAL_LEVEL_WARNING_COLOR = 0xCCFBBF24.toInt()
+    }
+
+    /**
+     * 1€ 滤波器（One Euro Filter）：角度抖动抑制的经典开源算法。
+     * 静止时使用很低的截止频率（约 0.4 Hz）压住手抖；
+     * 转动速度越大，截止频率按 beta 提高，避免水平线明显滞后。
+     */
+    private class OneEuroFilter(
+        private val minCutoff: Float = 0.45f,
+        private val beta: Float = 0.012f,
+        private val derivativeCutoff: Float = 1.0f
+    ) {
+        private var value = Float.NaN
+        private var derivative = 0f
+        private var lastTimeSec = 0.0
+
+        fun reset(initial: Float, nowSec: Double) {
+            value = initial
+            derivative = 0f
+            lastTimeSec = nowSec
+        }
+
+        fun filter(raw: Float, nowSec: Double): Float {
+            if (value.isNaN()) {
+                reset(raw, nowSec)
+                return raw
+            }
+            val dt = (nowSec - lastTimeSec).coerceIn(0.001, 0.5)
+            val rawDerivative = ((raw - value) / dt).toFloat()
+            derivative += smoothing(derivativeCutoff, dt) * (rawDerivative - derivative)
+            val cutoff = minCutoff + beta * abs(derivative)
+            value += smoothing(cutoff, dt) * (raw - value)
+            lastTimeSec = nowSec
+            return value
+        }
+
+        private fun smoothing(cutoff: Float, dt: Double): Float {
+            val tau = 1.0 / (2.0 * Math.PI * cutoff)
+            return (1.0 / (1.0 + tau / dt)).toFloat().coerceIn(0f, 1f)
+        }
     }
 }

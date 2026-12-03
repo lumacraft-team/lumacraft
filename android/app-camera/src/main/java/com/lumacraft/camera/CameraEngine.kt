@@ -323,6 +323,8 @@ class CameraEngine(
     private var recordingSnapshot: CaptureMetadata? = null
     private var recordingGyroFile: File? = null
     private var recordingStarted = false
+    private var recordingStartElapsedNs = 0L
+    private var recordingStartWallMs = 0L
 
     // 掉帧监测。
     private var lastFrameCount: Long = 0L
@@ -2088,6 +2090,9 @@ class CameraEngine(
         when (event) {
             is VideoRecordEvent.Start -> {
                 recordingStarted = true
+                // 与 SensorEvent.timestamp 同一时钟；SLAM 导出用它把 IMU 对齐到视频起点。
+                recordingStartElapsedNs = SystemClock.elapsedRealtimeNanos()
+                recordingStartWallMs = System.currentTimeMillis()
                 if (gyroRecordingEnabled && gyroRecorder.isSupported) {
                     val base = recordingBaseName ?: buildFileBase()
                     val success = gyroRecorder.start(base)
@@ -2112,6 +2117,15 @@ class CameraEngine(
         val snapshot = recordingSnapshot
         val baseName = recordingBaseName ?: buildFileBase()
         val outputUri = runCatching { event.outputResults.outputUri }.getOrNull()
+        val durationNs = runCatching {
+            event.recordingStats.recordedDurationNanos
+        }.getOrDefault(0L)
+        // Start 事件缺失时用“当前时刻 - 时长”兜底，仍尽量给出可对齐的时间基准。
+        val startElapsedNs = recordingStartElapsedNs.takeIf { it > 0L }
+            ?: (SystemClock.elapsedRealtimeNanos() - durationNs).takeIf { durationNs > 0L }
+        val startWallMs = recordingStartWallMs.takeIf { it > 0L }
+            ?: (System.currentTimeMillis() - durationNs / 1_000_000L)
+                .takeIf { durationNs > 0L }
         try {
             recording?.close()
         } catch (e: Exception) {
@@ -2121,9 +2135,19 @@ class CameraEngine(
         recordingStarted = false
         recordingSnapshot = null
         recordingBaseName = null
+        recordingStartElapsedNs = 0L
+        recordingStartWallMs = 0L
 
         if (!event.hasError() && outputUri != null) {
-            writeVideoSidecar(outputUri, snapshot, gyroFile, baseName)
+            writeVideoSidecar(
+                outputUri,
+                snapshot,
+                gyroFile,
+                baseName,
+                startElapsedNs,
+                startWallMs,
+                durationNs
+            )
             mainHandler.post { callback.onRecordingStopped(outputUri) }
         } else {
             val message = videoErrorMessage(event)
@@ -2150,7 +2174,10 @@ class CameraEngine(
         uri: Uri,
         snapshot: CaptureMetadata?,
         gyroFile: File?,
-        baseName: String
+        baseName: String,
+        startElapsedNs: Long?,
+        startWallMs: Long?,
+        durationNs: Long
     ) {
         if (snapshot == null) return
         workScope.launch(Dispatchers.IO) {
@@ -2159,7 +2186,10 @@ class CameraEngine(
                 val metadata = snapshot.copy(
                     width = bounds?.width ?: 0,
                     height = bounds?.height ?: 0,
-                    gyroCsv = gyroFile?.name
+                    gyroCsv = gyroFile?.name,
+                    videoStartElapsedNs = startElapsedNs,
+                    videoStartWallMs = startWallMs,
+                    videoDurationNs = durationNs.takeIf { it > 0L }
                 )
                 // 视频无法写入 EXIF UserComment（ExifInterface 不支持 MP4），
                 // 因此写入应用外部目录的 .meta.json 旁车；相册/Windows 需按目录读取。

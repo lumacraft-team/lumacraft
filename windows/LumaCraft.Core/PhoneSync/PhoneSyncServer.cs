@@ -849,6 +849,37 @@ public sealed partial class PhoneSyncServer : IDisposable
             folder = _settings.SyncDirectory;
         }
 
+        // 可选相对目录：SLAM 数据集保持 <base>/cam0、<base>/imu0 结构。
+        // 所有分段都经过清理，并用 GetFullPath 二次校验必须仍在同步目录内。
+        string targetFolder = folder;
+        string? relativeHeader = head.GetHeader("X-Luma-Relative-Path");
+        if (!string.IsNullOrWhiteSpace(relativeHeader))
+        {
+            if (!UploadFileName.TryNormalizeRelativeDirectory(relativeHeader, out string[] segments))
+            {
+                await WriteJsonAsync(stream, 400, new { error = "invalid_path" }, cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            string combined = folder;
+            foreach (string segment in segments)
+            {
+                combined = Path.Combine(combined, segment);
+            }
+            string rootFull = Path.GetFullPath(folder);
+            string targetFull = Path.GetFullPath(combined);
+            string rootPrefix = rootFull.TrimEnd(
+                Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!targetFull.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                await WriteJsonAsync(stream, 400, new { error = "invalid_path" }, cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+            targetFolder = targetFull;
+        }
+
         string savedName = string.Empty;
         string fullPath = string.Empty;
         long copied = 0;
@@ -856,8 +887,8 @@ public sealed partial class PhoneSyncServer : IDisposable
 
         try
         {
-            Directory.CreateDirectory(folder);
-            using (FileStream file = UniqueFileWriter.CreateNew(folder, fileName, out savedName, out fullPath))
+            Directory.CreateDirectory(targetFolder);
+            using (FileStream file = UniqueFileWriter.CreateNew(targetFolder, fileName, out savedName, out fullPath))
             {
                 copied = await CopyExactAsync(
                     stream, head.BodyPrefix, file, contentLength, cancellationToken).ConfigureAwait(false);
@@ -901,7 +932,7 @@ public sealed partial class PhoneSyncServer : IDisposable
 
         try
         {
-            UploadCompleted?.Invoke(new PhoneSyncUploadReceipt(savedName, copied, folder, now));
+            UploadCompleted?.Invoke(new PhoneSyncUploadReceipt(savedName, copied, targetFolder, now));
         }
         catch (Exception ex)
         {

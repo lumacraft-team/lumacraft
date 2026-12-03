@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
 import java.net.SocketTimeoutException
@@ -94,35 +95,101 @@ class SyncClient(private val contentResolver: ContentResolver) {
         port: Int,
         token: String,
         fileName: String,
-        uri: Uri
+        uri: Uri,
+        relativePath: String? = null
     ): UploadReceipt = withContext(Dispatchers.IO) {
         validateTarget(host, port)
         if (token.isBlank()) throw SyncAuthException(null)
 
         val safeName = SyncProtocol.sanitizeUploadFilename(fileName, mimeType(uri))
         val length = resolveSize(uri)
-        if (length <= 0L) throw SyncFileException("照片为空或无法读取大小")
+        if (length <= 0L) throw SyncFileException("文件为空或无法读取大小")
         if (length > SyncProtocol.MAX_UPLOAD_BYTES) {
-            throw SyncFileException("照片超过 512 MB，无法上传")
+            throw SyncFileException("文件超过 512 MB，无法上传")
         }
+        uploadStream(
+            host = host,
+            port = port,
+            token = token,
+            safeName = safeName,
+            length = length,
+            relativePath = relativePath
+        ) {
+            try {
+                contentResolver.openInputStream(uri)
+            } catch (e: SecurityException) {
+                throw SyncFileException("没有读取该文件的权限", e)
+            } catch (e: Exception) {
+                throw SyncFileException("无法读取文件：${e.message ?: "未知错误"}", e)
+            } ?: throw SyncFileException("无法读取文件")
+        }
+    }
 
+    /**
+     * 上传临时文件（SLAM 数据集附件）。[relativePath] 是相对同步目录的文件夹，
+     * 例如 `LumaCamera_20261203_120000_000/imu0`。
+     */
+    suspend fun uploadFile(
+        host: String,
+        port: Int,
+        token: String,
+        fileName: String,
+        file: java.io.File,
+        relativePath: String? = null
+    ): UploadReceipt = withContext(Dispatchers.IO) {
+        validateTarget(host, port)
+        if (token.isBlank()) throw SyncAuthException(null)
+        if (!file.isFile) throw SyncFileException("文件不存在：$fileName")
+        val safeName = SyncProtocol.sanitizeUploadFilename(fileName, null)
+        val length = file.length()
+        if (length <= 0L) throw SyncFileException("文件为空：$fileName")
+        if (length > SyncProtocol.MAX_UPLOAD_BYTES) {
+            throw SyncFileException("文件超过 512 MB：$fileName")
+        }
+        uploadStream(
+            host = host,
+            port = port,
+            token = token,
+            safeName = safeName,
+            length = length,
+            relativePath = relativePath
+        ) { java.io.FileInputStream(file) }
+    }
+
+    private fun uploadStream(
+        host: String,
+        port: Int,
+        token: String,
+        safeName: String,
+        length: Long,
+        relativePath: String?,
+        open: () -> InputStream
+    ): UploadReceipt {
         val connection = openConnection("POST", host, port, "/api/upload", token)
-        try {
+        return try {
             connection.setRequestProperty(
                 "X-Luma-Filename",
                 SyncProtocol.percentEncode(safeName)
             )
+            relativePath?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                connection.setRequestProperty(
+                    "X-Luma-Relative-Path",
+                    SyncProtocol.percentEncode(it)
+                )
+            }
             connection.setRequestProperty("Content-Type", "application/octet-stream")
             connection.setFixedLengthStreamingMode(length)
             connection.doOutput = true
 
             val input = try {
-                contentResolver.openInputStream(uri)
+                open()
+            } catch (e: SyncFileException) {
+                throw e
             } catch (e: SecurityException) {
-                throw SyncFileException("没有读取该照片的权限", e)
+                throw SyncFileException("没有读取该文件的权限", e)
             } catch (e: Exception) {
-                throw SyncFileException("无法读取照片：${e.message ?: "未知错误"}", e)
-            } ?: throw SyncFileException("无法读取照片")
+                throw SyncFileException("无法读取文件：${e.message ?: "未知错误"}", e)
+            }
 
             input.use { source ->
                 connection.outputStream.use { output ->
@@ -136,7 +203,7 @@ class SyncClient(private val contentResolver: ContentResolver) {
                     }
                     output.flush()
                     if (total != length) {
-                        throw SyncFileException("照片在同步过程中发生变化，请重试")
+                        throw SyncFileException("文件在同步过程中发生变化，请重试")
                     }
                 }
             }
@@ -148,9 +215,9 @@ class SyncClient(private val contentResolver: ContentResolver) {
         } catch (e: SyncException) {
             throw e
         } catch (e: SocketTimeoutException) {
-            throw SyncNetworkException("上传照片超时：$safeName", e)
+            throw SyncNetworkException("上传文件超时：$safeName", e)
         } catch (e: IOException) {
-            throw SyncNetworkException("上传照片失败：${e.message ?: "网络错误"}", e)
+            throw SyncNetworkException("上传文件失败：${e.message ?: "网络错误"}", e)
         } finally {
             connection.disconnect()
         }

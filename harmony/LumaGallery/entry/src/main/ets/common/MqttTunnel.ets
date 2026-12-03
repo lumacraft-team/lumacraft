@@ -221,6 +221,8 @@ export class MqttTunnelTransport {
   private lastFinSentMs: number = 0;
   private finRetries: number = 0;
   private lastReceiveMs: number = Date.now();
+  private pendingAck: number = -1;
+  private ackScheduled: boolean = false;
   private closed: boolean = false;
   private faultText: string = '';
   private chunkSize: number = MQTT_TUNNEL_DEFAULT_CHUNK_SIZE;
@@ -274,7 +276,7 @@ export class MqttTunnelTransport {
     this.lastReceiveMs = Date.now();
     if (frame.type === MQTT_TUNNEL_TYPE_DATA) {
       this.handleData(frame.seq, frame.payload);
-      await this.sendControl(MQTT_TUNNEL_TYPE_ACK, 0, this.recvNext);
+      this.scheduleAck(this.recvNext);
       return;
     }
     if (frame.type === MQTT_TUNNEL_TYPE_ACK) {
@@ -417,6 +419,22 @@ export class MqttTunnelTransport {
       }
     }
     throw lastError !== undefined ? lastError : new Error('MQTT 所有连接均不可用');
+  }
+
+  /** 40ms 内只回一次累计 ACK，减少公共 broker 报文数。 */
+  private scheduleAck(ack: number): void {
+    this.pendingAck = ack;
+    if (this.ackScheduled) {
+      return;
+    }
+    this.ackScheduled = true;
+    setTimeout((): void => {
+      this.ackScheduled = false;
+      const latest: number = this.pendingAck;
+      if (latest >= 0) {
+        this.sendControl(MQTT_TUNNEL_TYPE_ACK, 0, latest).catch((): void => {});
+      }
+    }, 40);
   }
 
   private async sendData(seq: number, payload: Uint8Array): Promise<void> {

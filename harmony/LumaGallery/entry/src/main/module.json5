@@ -22,6 +22,9 @@
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
         "orientation": "unspecified",
+        "backgroundModes": [
+          "dataTransfer"
+        ],
         "skills": [
           {
             "entities": [
@@ -114,6 +117,9 @@
           ],
           "when": "inuse"
         }
+      },
+      {
+        "name": "ohos.permission.KEEP_BACKGROUND_RUNNING"
       }
     ]
   }

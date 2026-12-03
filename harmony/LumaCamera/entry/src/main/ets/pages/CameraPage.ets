@@ -4427,6 +4427,11 @@ struct GridOverlay {
  * 页面固定竖屏，因此无需像 Android 那样按 display rotation 重映射坐标；
  * 传感器缺失、权限拒绝或订阅失败时保持不绘制，绝不影响相机。
  */
+function levelOneEuroAlpha(cutoff: number, dt: number): number {
+  const tau: number = 1 / (2 * Math.PI * Math.max(0.01, cutoff));
+  return Math.min(1, Math.max(0, 1 / (1 + tau / dt)));
+}
+
 @Component
 struct LevelOverlay {
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
@@ -4436,6 +4441,9 @@ struct LevelOverlay {
   private rollRadians: number = 0;
   private smoothedDegrees: number = 0;
   private hasSmoothed: boolean = false;
+  private filterDerivative: number = 0;
+  private filterLastMs: number = 0;
+  private filterValue: number = Number.NaN;
 
   private onSensorData = (data: sensor.AccelerometerResponse): void => {
     const ax: number = Number(data.x);
@@ -4457,19 +4465,24 @@ struct LevelOverlay {
     while (raw < -90) {
       raw += 180;
     }
-    if (!this.hasSmoothed) {
+    // 1€ 自适应低通：静止时截止频率低、几乎不抖；转动时按速度提高截止频率跟随。
+    const nowMs: number = Date.now();
+    if (!this.hasSmoothed || !Number.isFinite(this.filterValue)) {
+      this.filterValue = raw;
+      this.filterDerivative = 0;
+      this.filterLastMs = nowMs;
       this.smoothedDegrees = raw;
       this.hasSmoothed = true;
     } else {
-      let delta: number = raw - this.smoothedDegrees;
-      while (delta > 90) {
-        delta -= 180;
-      }
-      while (delta < -90) {
-        delta += 180;
-      }
-      const alpha: number = Math.abs(delta) > 3 ? 0.30 : 0.09;
-      this.smoothedDegrees += delta * alpha;
+      const dt: number = Math.min(0.5, Math.max(0.001, (nowMs - this.filterLastMs) / 1000));
+      const rawDerivative: number = (raw - this.filterValue) / dt;
+      const dAlpha: number = levelOneEuroAlpha(1.0, dt);
+      this.filterDerivative += dAlpha * (rawDerivative - this.filterDerivative);
+      const cutoff: number = 0.45 + 0.012 * Math.abs(this.filterDerivative);
+      const alpha: number = levelOneEuroAlpha(cutoff, dt);
+      this.filterValue += alpha * (raw - this.filterValue);
+      this.filterLastMs = nowMs;
+      this.smoothedDegrees = this.filterValue;
     }
     this.rollRadians = this.smoothedDegrees * Math.PI / 180;
     this.hasGravity = true;
@@ -4531,14 +4544,6 @@ struct LevelOverlay {
     this.canvasContext.moveTo(-reach, 0);
     this.canvasContext.lineTo(reach, 0);
     this.canvasContext.stroke();
-    // 纵线略淡、略细，避免十字线压过取景画面。
-    this.canvasContext.globalAlpha = level || warning ? 0.75 : 0.5;
-    this.canvasContext.lineWidth = warning ? 1.6 : 1.0;
-    this.canvasContext.beginPath();
-    this.canvasContext.moveTo(0, -reach);
-    this.canvasContext.lineTo(0, reach);
-    this.canvasContext.stroke();
-    this.canvasContext.globalAlpha = 1;
     this.canvasContext.restore();
   }
 }

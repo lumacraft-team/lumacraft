@@ -93,6 +93,7 @@ LUMACRAFT_DISCOVER_V1
 ```
 X-Luma-Token: <token>
 X-Luma-Filename: <percent-encoded UTF-8 filename>
+X-Luma-Relative-Path: <可选，percent-encoded 相对文件夹>
 Content-Type: application/octet-stream
 Content-Length: <bytes>
 ```
@@ -103,7 +104,31 @@ Content-Length: <bytes>
 {"saved":"LumaCamera_20261201_221533_355.jpg","bytes":4523974}
 ```
 
-失败：401 token 无效；400 文件名为空/非法；413 超过 512 MB。
+失败：401 token 无效；400 文件名为空/非法或相对路径非法；413 超过 512 MB。
+
+`X-Luma-Relative-Path` 用于 SLAM 数据集：服务端在同步目录下创建
+`<base>/cam0`、`<base>/imu0` 等子目录。分段经过与文件名相同的清理，
+拒绝 `..`、绝对路径、超过 4 层；最终路径必须仍位于同步目录内。
+
+### 视频 + 传感器数据集
+
+Android 相册手动选择视频时，会读取 LumaCamera 通过同签名 ContentProvider
+导出的陀螺仪/加速度 CSV 和录像起始时间戳，生成：
+
+```
+<base>/
+  video.mp4
+  cam0/frames.csv
+  cam0/sensor.yaml
+  imu0/data.csv
+  imu0/sensor.yaml
+  meta.json
+  README.md
+```
+
+`frames.csv` 与 `imu0/data.csv` 的 `timestamp_ns` 均以视频首帧为 0；
+`elapsed_ns` 保留 `elapsedRealtimeNanos` 绝对值，`meta.json` 记录录像起始墙钟。
+没有相机旁车的旧视频仍会同步视频，但只包含帧时间戳、不含 IMU。
 
 ### GET /api/status
 
@@ -124,7 +149,7 @@ Content-Length: <bytes>
 
 - 首次：发现电脑 → 输入 6 位配对码 → 保存 token；
 - 再次：用已保存的 IP/端口 + token 调 `/api/ping` + `/api/status`，失败则重新发现，不要求再次配对；
-- 手动同步：系统照片选择器选多张 → 逐张上传；
+- 手动同步：系统照片选择器选照片/视频 → 逐张上传；视频会附带 SLAM 帧/IMU 时间戳文件；
 - 自动同步：开关开启时，MediaStore 中新增照片（按 DATE_ADDED 和已同步 id 记录）逐张上传；
 - token 失效（电脑重置/取消配对）时提示重新配对。
 

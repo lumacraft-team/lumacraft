@@ -18,8 +18,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 陀螺仪/旋转矢量 CSV 记录器（专业功能，可选）。
  *
- * 输出列：`t_ns,gx,gy,gz,qx,qy,qz,qw`
- * - 陀螺仪事件驱动写入，旋转矢量提供最近的四元数，保证每行完整；
+ * 输出列：`t_ns,gx,gy,gz,qx,qy,qz,qw,ax,ay,az`
+ * - 陀螺仪事件驱动写入，旋转矢量提供最近的四元数，加速度计提供最近一帧加速度，
+ *   保证每行完整；前三列之外新增列向后兼容旧读取端（按表头取列）；
+ * - 时间戳为 `SensorEvent.timestamp`（elapsedRealtimeNanos 时钟），可与视频开始时间对齐；
  * - 传感器回调在独立 HandlerThread，文件写入串行化；有界采样数，防止长时间录像撑爆存储；
  * - 无陀螺仪、权限拒绝、IO 异常均安全降级：返回 null，不影响录像；
  * - 采样率使用 SENSOR_DELAY_GAME（约 50Hz），足以作为 CV 防抖旁车；未使用 API 31 的
@@ -35,6 +37,7 @@ class GyroRecorder(context: Context) {
         appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val gyroscope = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val rotationVector = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+    private val accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
     private val lock = Any()
     private val recording = AtomicBoolean(false)
@@ -48,6 +51,9 @@ class GyroRecorder(context: Context) {
     @Volatile
     private var latestQuaternion: FloatArray = floatArrayOf(0f, 0f, 0f, 1f)
 
+    @Volatile
+    private var latestAccel: FloatArray = floatArrayOf(0f, 0f, 0f)
+
     val isSupported: Boolean get() = sensorManager != null && gyroscope != null
 
     val currentFile: File? get() = synchronized(lock) { targetFile }
@@ -57,6 +63,7 @@ class GyroRecorder(context: Context) {
             if (!recording.get()) return
             when (event.sensor.type) {
                 Sensor.TYPE_ROTATION_VECTOR -> updateQuaternion(event.values)
+                Sensor.TYPE_ACCELEROMETER -> updateAccel(event.values)
                 Sensor.TYPE_GYROSCOPE -> writeGyroSample(event.timestamp, event.values)
             }
         }
@@ -82,7 +89,7 @@ class GyroRecorder(context: Context) {
             val output = BufferedWriter(
                 OutputStreamWriter(FileOutputStream(file, false), Charsets.UTF_8)
             )
-            output.write("t_ns,gx,gy,gz,qx,qy,qz,qw\n")
+            output.write("t_ns,gx,gy,gz,qx,qy,qz,qw,ax,ay,az\n")
             output.flush()
 
             synchronized(lock) {
@@ -102,6 +109,14 @@ class GyroRecorder(context: Context) {
             if (!gyroRegistered) throw IllegalStateException("陀螺仪注册失败")
             rotationVector?.let {
                 // 旋转矢量是可选增强；注册失败不影响 CSV 的陀螺仪列。
+                runCatching {
+                    sensorManager?.registerListener(
+                        listener, it, SensorManager.SENSOR_DELAY_GAME, handler
+                    )
+                }
+            }
+            accelerometer?.let {
+                // 加速度计为 SLAM 导出增强列；注册失败时 ax/ay/az 保持 0。
                 runCatching {
                     sensorManager?.registerListener(
                         listener, it, SensorManager.SENSOR_DELAY_GAME, handler
@@ -171,6 +186,11 @@ class GyroRecorder(context: Context) {
         latestQuaternion = floatArrayOf(values[0], values[1], values[2], values[3])
     }
 
+    private fun updateAccel(values: FloatArray) {
+        if (values.size < 3) return
+        latestAccel = floatArrayOf(values[0], values[1], values[2])
+    }
+
     private fun writeGyroSample(timestampNs: Long, values: FloatArray) {
         if (values.size < 3) return
         synchronized(lock) {
@@ -178,10 +198,12 @@ class GyroRecorder(context: Context) {
             if (sampleCount >= MAX_SAMPLES) return
             val output = writer ?: return
             val q = latestQuaternion
+            val a = latestAccel
             try {
                 output.write(
                     "$timestampNs,${values[0]},${values[1]},${values[2]}," +
-                        "${q[0]},${q[1]},${q[2]},${q[3]}\n"
+                        "${q[0]},${q[1]},${q[2]},${q[3]}," +
+                        "${a[0]},${a[1]},${a[2]}\n"
                 )
                 sampleCount++
                 if (sampleCount % 200L == 0L) output.flush()

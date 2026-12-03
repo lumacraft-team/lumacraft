@@ -462,6 +462,10 @@ class MqttTunnelStream(
     @Volatile
     private var lastReceiveMs = System.currentTimeMillis()
 
+    // ACK 合并：连续 DATA 帧只回最新累计 ACK（约 25 次/秒），减少公共 broker 报文数。
+    private val pendingAck = java.util.concurrent.atomic.AtomicInteger(-1)
+    private val ackScheduled = AtomicBoolean(false)
+
     init {
         timer.scheduleAtFixedRate({ tick() }, 200, 200, TimeUnit.MILLISECONDS)
     }
@@ -509,7 +513,24 @@ class MqttTunnelStream(
                 readQueue.offer(eof)
             }
         }
-        sendControl(MqttTunnelProtocol.TYPE_ACK, 0, recvNext)
+        scheduleAck(recvNext)
+    }
+
+    /** 40ms 窗口内只发一次 ACK，携带期间最新的累计偏移。 */
+    private fun scheduleAck(ack: Int) {
+        pendingAck.set(ack)
+        if (!ackScheduled.compareAndSet(false, true)) return
+        try {
+            timer.schedule({
+                ackScheduled.set(false)
+                val latest = pendingAck.get()
+                if (latest >= 0) {
+                    sendControl(MqttTunnelProtocol.TYPE_ACK, 0, latest)
+                }
+            }, 40, TimeUnit.MILLISECONDS)
+        } catch (e: Exception) {
+            ackScheduled.set(false)
+        }
     }
 
     private fun deliver(payload: ByteArray) {

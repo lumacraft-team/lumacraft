@@ -31,6 +31,10 @@ export const P2P_IDLE_TIMEOUT_MS: number = 5 * 60 * 1000;
 export const P2P_RELAY_WAIT_TIMEOUT_MS: number = 65000;
 export const P2P_MAX_WORKFLOWS: number = 500;
 export const P2P_WORKFLOW_ID_MAX_LENGTH: number = 128;
+export const P2P_MAX_ALBUM_ITEMS: number = 600;
+export const P2P_MAX_PC_RESULTS: number = 200;
+export const P2P_THUMB_MAX_BYTES: number = 2 * 1024 * 1024;
+export const P2P_THUMB_MAX_SIZE: number = 480;
 
 export const BLE_MANUFACTURER_ID: number = 0xFFFF;
 export const BLE_SERVICE_PREFIX: string = 'L2B1';
@@ -46,6 +50,13 @@ export enum P2pType {
   ERROR = 5,
   LIST_WORKFLOWS = 10,
   WORKFLOWS = 11,
+  LIST_RESULTS = 12,
+  PC_RESULTS = 13,
+  GET_RESULT = 14,
+  LIST_ALBUM = 15,
+  ALBUM_FILES = 16,
+  GET_ALBUM_FILE = 17,
+  GET_THUMB = 18,
   PUT_BEGIN = 20,
   PUT_CHUNK = 21,
   PUT_END = 22,
@@ -612,6 +623,120 @@ export function parseWorkflows(raw: string): P2pWorkflow[] {
       workflow.name = id;
     }
     result.push(workflow);
+  }
+  return result;
+}
+
+/**
+ * 电脑相册（Pictures）或“处理结果”文件夹中的一项。
+ * kind = album | result；id 对相册是相对路径，对结果是 32 位十六进制 jobId。
+ */
+export class PcMediaItem {
+  kind: string = 'album';
+  id: string = '';
+  name: string = '';
+  size: number = 0;
+  isVideo: boolean = false;
+  modifiedMs: number = 0;
+}
+
+/** 相册文件相对路径校验（与电脑端 GET_ALBUM_FILE / GET_THUMB 规则一致）。 */
+export function isSafeMediaId(id: string): boolean {
+  if (id.length === 0 || id.length > 1024) {
+    return false;
+  }
+  return id.indexOf('..') < 0;
+}
+
+/** 处理结果 id 固定为 32 位十六进制 jobId。 */
+export function isSafeResultId(id: string): boolean {
+  return isHexOfLength(id, 32);
+}
+
+interface MediaItemJson {
+  id?: string;
+  name?: string;
+  fileName?: string;
+  size?: number;
+  mtimeMs?: number;
+  isVideo?: boolean;
+}
+
+interface MediaListJson {
+  items?: MediaItemJson[];
+}
+
+/** 解析 ALBUM_FILES；不合法条目直接跳过，最多保留 600 个。 */
+export function parsePcAlbum(raw: string): PcMediaItem[] {
+  const json = parseJsonObject<MediaListJson>(raw, 'ALBUM_FILES');
+  const result: PcMediaItem[] = [];
+  const list = json.items;
+  if (list === undefined || !Array.isArray(list)) {
+    return result;
+  }
+  for (let i = 0; i < list.length && result.length < P2P_MAX_ALBUM_ITEMS; i++) {
+    const item = list[i];
+    if (item === null || item === undefined) {
+      continue;
+    }
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!isSafeMediaId(id)) {
+      continue;
+    }
+    const size = typeof item.size === 'number' && Number.isFinite(item.size)
+      ? Math.floor(item.size) : -1;
+    if (size <= 0 || size > P2P_MAX_RESULT_BYTES) {
+      continue;
+    }
+    const rawName = typeof item.name === 'string' ? item.name.trim() : '';
+    const media = new PcMediaItem();
+    media.kind = 'album';
+    media.id = id;
+    media.name = rawName.length > 0
+      ? (rawName.length <= 180 ? rawName : rawName.substring(0, 180)) : id;
+    media.size = size;
+    media.isVideo = item.isVideo === true;
+    media.modifiedMs = typeof item.mtimeMs === 'number' && Number.isFinite(item.mtimeMs)
+      ? Math.floor(item.mtimeMs) : 0;
+    result.push(media);
+  }
+  return result;
+}
+
+/** 解析 PC_RESULTS；id 必须是 32 位十六进制 jobId。 */
+export function parsePcResults(raw: string): PcMediaItem[] {
+  const json = parseJsonObject<MediaListJson>(raw, 'PC_RESULTS');
+  const result: PcMediaItem[] = [];
+  const list = json.items;
+  if (list === undefined || !Array.isArray(list)) {
+    return result;
+  }
+  for (let i = 0; i < list.length && result.length < P2P_MAX_PC_RESULTS; i++) {
+    const item = list[i];
+    if (item === null || item === undefined) {
+      continue;
+    }
+    const id = typeof item.id === 'string' ? item.id.trim().toLowerCase() : '';
+    if (!isSafeResultId(id)) {
+      continue;
+    }
+    const size = typeof item.size === 'number' && Number.isFinite(item.size)
+      ? Math.floor(item.size) : -1;
+    if (size <= 0 || size > P2P_MAX_RESULT_BYTES) {
+      continue;
+    }
+    const rawFileName = typeof item.fileName === 'string' ? item.fileName.trim() : '';
+    const rawName = rawFileName.length > 0 ? rawFileName
+      : (typeof item.name === 'string' ? item.name.trim() : '');
+    const media = new PcMediaItem();
+    media.kind = 'result';
+    media.id = id;
+    media.name = rawName.length > 0
+      ? (rawName.length <= 180 ? rawName : rawName.substring(0, 180)) : id;
+    media.size = size;
+    media.isVideo = false;
+    media.modifiedMs = 0;
+    result.push(media);
   }
   return result;
 }

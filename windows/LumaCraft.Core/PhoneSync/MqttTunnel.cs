@@ -316,6 +316,8 @@ public sealed class MqttTunnelStream : Stream
     private long _lastFinSentMs;
     private int _finRetries;
     private long _lastReceiveMs = Environment.TickCount64;
+    private int _pendingAck = -1;
+    private int _ackScheduled;
     private Exception? _fault;
     private int _disposed;
 
@@ -464,8 +466,41 @@ public sealed class MqttTunnelStream : Stream
 
         if (ackNeeded)
         {
-            _ = SendControlAsync(MqttTunnelProtocol.TypeAck, 0, _recvNext);
+            ScheduleAck(_recvNext);
         }
+    }
+
+    /// <summary>40ms 内只发一次累计 ACK，减少 MQTT 报文与 broker 限流压力。</summary>
+    private void ScheduleAck(uint ack)
+    {
+        Volatile.Write(ref _pendingAck, (int)ack);
+        if (Interlocked.Exchange(ref _ackScheduled, 1) != 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(40).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // 忽略
+            }
+            finally
+            {
+                Volatile.Write(ref _ackScheduled, 0);
+            }
+
+            int latest = Volatile.Read(ref _pendingAck);
+            if (latest >= 0)
+            {
+                await SendControlAsync(MqttTunnelProtocol.TypeAck, 0, (uint)latest)
+                    .ConfigureAwait(false);
+            }
+        });
     }
 
     private void Deliver(byte[] payload)

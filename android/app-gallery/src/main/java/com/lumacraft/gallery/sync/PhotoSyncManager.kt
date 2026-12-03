@@ -363,8 +363,52 @@ class PhotoSyncManager(
             } catch (e: Exception) {
                 Log.w(TAG, "同步进度回调异常", e)
             }
+            var dataset: SlamDatasetBuilder.Dataset? = null
             try {
-                client.upload(endpoint.ip, endpoint.port, token, fileName, uri)
+                val mime = try {
+                    resolver.getType(uri)
+                } catch (e: Exception) {
+                    null
+                }
+                if (mime?.startsWith("video/", ignoreCase = true) == true) {
+                    // 视频：尝试把相机陀螺仪/帧时间戳整理成 SLAM 目录后上传；
+                    // 没有旁车（旧视频/第三方视频）时仍会上传视频和帧时间戳。
+                    dataset = SlamDatasetBuilder.build(
+                        context = appContext,
+                        uri = uri,
+                        displayName = fileName,
+                        mimeType = mime
+                    )
+                    if (dataset != null) {
+                        client.upload(
+                            endpoint.ip,
+                            endpoint.port,
+                            token,
+                            dataset.videoRelativePath.substringAfterLast('/'),
+                            uri,
+                            relativePath = dataset.videoRelativePath.substringBeforeLast('/')
+                        )
+                        for (attachment in dataset.attachments) {
+                            client.uploadFile(
+                                endpoint.ip,
+                                endpoint.port,
+                                token,
+                                attachment.file.name,
+                                attachment.file,
+                                relativePath = attachment.relativePath.substringBeforeLast('/')
+                            )
+                        }
+                        Log.i(
+                            TAG,
+                            "SLAM 数据集已同步：${dataset.folder}，" +
+                                "附件 ${dataset.attachments.size} 个"
+                        )
+                    } else {
+                        client.upload(endpoint.ip, endpoint.port, token, fileName, uri)
+                    }
+                } else {
+                    client.upload(endpoint.ip, endpoint.port, token, fileName, uri)
+                }
                 succeeded++
                 // 手动同步不推进自动同步水位，避免跳过中间的新照片。
                 markUriSynced(uri, advanceWatermark = false)
@@ -377,6 +421,8 @@ class PhotoSyncManager(
                 failures.add(SyncFailure(fileName, e.message ?: "上传失败"))
             } catch (e: Exception) {
                 failures.add(SyncFailure(fileName, e.message ?: "上传失败"))
+            } finally {
+                dataset?.tempDir?.deleteRecursively()
             }
         }
         return SyncRunResult.Completed(uris.size, succeeded, failures)
