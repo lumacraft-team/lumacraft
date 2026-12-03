@@ -204,31 +204,30 @@ public static class NodeTypeSchema
             },
             new NodeTypeDescriptor
             {
+                // 类型 id 保持 modelAi，兼容已保存的工作流；界面显示名按实际行为改为“AI 降采样”。
                 Type = "modelAi",
-                DisplayName = "模型 AI",
+                DisplayName = "AI 降采样",
                 Glyph = "1K",
                 AccentColor = "#F59E0B",
                 Category = "AI 增强",
-                Description = "AI 模型前处理：最长边大于阈值时等比缩放到阈值，小于等于时跳过；默认 1K=1024。",
+                Description = "按输入分辨率等比缩小；小于目标时跳过。",
                 Parameters =
                 [
                     new ParameterDescriptor
                     {
-                        Key = "maxEdge",
-                        Label = "最长边（1K=1024）",
-                        Kind = ParameterKind.Integer,
-                        DefaultText = "1024",
-                        Min = 256,
-                        Max = 16384,
-                        Hint = "大于该值才缩放，小于等于直接跳过"
+                        Key = "resolution",
+                        Label = "分辨率",
+                        Kind = ParameterKind.Choice,
+                        DefaultText = "1K",
+                        Options = ["720p", "1K", "2K"],
+                        AllowCustom = true
                     },
                     new ParameterDescriptor
                     {
                         Key = "lossless",
-                        Label = "无损压缩（输出 PNG）",
+                        Label = "无损输出（PNG）",
                         Kind = ParameterKind.Boolean,
-                        DefaultText = "true",
-                        Hint = "缩放后强制下游保存为 PNG，避免再被 JPEG 有损压缩"
+                        DefaultText = "true"
                     }
                 ]
             },

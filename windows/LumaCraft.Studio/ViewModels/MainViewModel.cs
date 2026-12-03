@@ -1872,9 +1872,12 @@ public sealed class MainViewModel : ObservableObject
         _gradeSyncInProgress = true;
         try
         {
-            bool preserveCustomNodes = Canvas.IsUserWorkflow &&
-                !string.IsNullOrWhiteSpace(Canvas.SourcePath) &&
-                Canvas.HasNonGradeNodes();
+            // 非调色节点（AI 降采样、去水印、OCR 等）只要存在就尽量保留：
+            // 已保存的用户工作流即使画布由调色页生成过也保留；未保存但已有手工节点的
+            // 画布（点击调色参数会把 IsGradeGenerated 置 false）同样不应被整图替换。
+            bool preserveCustomNodes = Canvas.HasNonGradeNodes() &&
+                (Canvas.IsUserWorkflow && !string.IsNullOrWhiteSpace(Canvas.SourcePath) ||
+                 !Canvas.IsGradeGenerated);
             bool updatedInPlace = preserveCustomNodes && Canvas.UpdateGradePlanInPlace(plan);
             if (!updatedInPlace)
             {

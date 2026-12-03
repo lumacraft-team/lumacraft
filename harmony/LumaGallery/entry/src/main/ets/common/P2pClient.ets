@@ -1,7 +1,8 @@
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { connection, socket } from '@kit.NetworkKit';
-import { CancelToken, delay, OperationCancelledError } from './Async';
+import { CancelToken, delay, OperationCancelledError, withTimeout } from './Async';
+import { LanDirectPolicy } from './LanDirectPolicy';
 import { P2pUdpConfig, UdpP2pConnector } from './UdpP2pConnector';
 import { MqttTunnelConnector, MqttTunnelTransport } from './MqttTunnel';
 import {
@@ -112,6 +113,8 @@ const HASH_CHUNK_BYTES: number = 1024 * 1024;
 const PROGRESS_CHUNK_INTERVAL: number = 8;
 const JOB_LIST_TIMEOUT_MS: number = 30000;
 const MAX_RELAY_LINE_BYTES: number = 128;
+/** 同一局域网直连优先窗口；跨网络不会等这么久，会直接进入远程路径。 */
+const LAN_DIRECT_TIMEOUT_MS: number = 3500;
 
 /** P2P 连接参数。relay 有效时走中继，否则局域网直连。 */
 export class P2pConnectConfig {
@@ -1147,8 +1150,34 @@ export class P2pSession {
     let lastError: Error | null = null;
     const deviceId = config.deviceId.trim().toLowerCase();
 
+    // 局域网优先（与 Android 端一致）：电脑候选与手机某个 IPv4 接口同子网时，
+    // 先独占尝试局域网 TCP；连不上才启动 MQTT/UDP 打洞/中继。
+    const lanHosts: string[] = await LanDirectPolicy.sameLanHosts(hosts);
+    if (lanHosts.length > 0) {
+      P2pStageTracker.report('检测到同一局域网，正在直连电脑…');
+      for (let i = 0; i < lanHosts.length; i++) {
+        token.throwIfCancelled();
+        const lanSocket = new P2pSocket();
+        try {
+          await withTimeout(
+            lanSocket.connect(lanHosts[i], config.port, P2P_CONNECT_TIMEOUT_MS),
+            LAN_DIRECT_TIMEOUT_MS,
+            '局域网直连超时'
+          );
+          const channel = await performHandshake(lanSocket, key, config.deviceName, token);
+          return new P2pSession(lanSocket, channel, config.tempDir);
+        } catch (err) {
+          lastError = err as Error;
+          await lanSocket.close();
+        }
+      }
+    }
+
+    const remoteHosts: string[] = hosts.filter((host: string): boolean =>
+      !lanHosts.some((lan: string): boolean => lan.toLowerCase() === host.toLowerCase()));
+
     // 参考 Iroh：公共 MQTT 中继在直连开始前就发起，直连失败后直接接管，
-    // 不再等完 TCP/UDP 的全部超时才尝试中继。
+    // 不再等完 TCP/UDP 的全部超时才尝试中继。局域网已在上面独占尝试过。
     let mqttSocket: P2pMqttSocket | null = null;
     let mqttPromise: Promise<P2pSession> | null = null;
     if (deviceId.length === 32) {
@@ -1163,13 +1192,13 @@ export class P2pSession {
       mqttPromise.catch((): void => {});
     }
 
-    P2pStageTracker.report(mqttPromise !== null && hosts.length > 0
+    P2pStageTracker.report(mqttPromise !== null && remoteHosts.length > 0
       ? '正在并行尝试直连与公共中继…' : '正在尝试局域网/直连…');
-    for (let i = 0; i < hosts.length; i++) {
+    for (let i = 0; i < remoteHosts.length; i++) {
       token.throwIfCancelled();
       const p2pSocket = new P2pSocket();
       try {
-        await p2pSocket.connect(hosts[i], config.port, P2P_CONNECT_TIMEOUT_MS);
+        await p2pSocket.connect(remoteHosts[i], config.port, P2P_CONNECT_TIMEOUT_MS);
         const channel = await performHandshake(p2pSocket, key, config.deviceName, token);
         if (mqttSocket !== null) {
           await mqttSocket.close();

@@ -31,12 +31,14 @@ import {
   P2pWorkflow,
   P2P_MAX_BATCH_PHOTOS
 } from './P2pProtocol';
+import { LanDirectPolicy } from './LanDirectPolicy';
 import { SyncDiscovery } from './SyncDiscovery';
 import { SyncHttpClient } from './SyncHttpClient';
 import { SyncStore } from './SyncStore';
 import {
   dedupeEndpoints,
   filenameFromUri,
+  isValidIpHost,
   isValidIpv4,
   isValidPairingCode,
   isValidPort,
@@ -1126,6 +1128,22 @@ export class PhotoSyncManager {
     const saved = this.store.savedEndpoint();
     if (saved !== null && saved.ip.length > 0 && !hosts.includes(saved.ip)) {
       hosts.push(saved.ip);
+    }
+    // 旧配对可能只保存了电脑换网前的地址：手机确有局域网接口时先短超时发现，
+    // 把电脑当前 IP 补进候选，避免同一 Wi-Fi 下仍走 P2P 中继。
+    const lanHosts = await LanDirectPolicy.sameLanHosts(hosts);
+    if (lanHosts.length === 0 && (await LanDirectPolicy.localSubnets()).length > 0) {
+      try {
+        const discovered = await this.discovery.discover();
+        for (let i = 0; i < discovered.length; i++) {
+          const ip = discovered[i].ip.trim();
+          if (ip.length > 0 && isValidIpHost(ip) && !hosts.includes(ip)) {
+            hosts.push(ip);
+          }
+        }
+      } catch (err) {
+        // 发现失败沿用旧候选，P2pClient 仍会走原有远程回退。
+      }
     }
     config.hosts = hosts;
     config.port = this.store.p2pPort;

@@ -990,15 +990,65 @@ class SyncActivity : AppCompatActivity() {
         hosts.addAll(manager.p2pHosts())
         store.savedEndpoint()?.ip?.takeIf { SyncProtocol.isValidIpHost(it) }?.let { hosts.add(it) }
         selectedEndpoint?.ip?.takeIf { SyncProtocol.isValidIpHost(it) }?.let { hosts.add(it) }
-        val candidateHosts = hosts.toList()
+        var candidateHosts = hosts.toList()
+
+        // 局域网优先：电脑候选地址与手机某个 IPv4 接口同子网时，
+        // 只尝试局域网 TCP；连不上才进入 MQTT/UDP 打洞/中继。
+        var lanHosts = LanDirectPolicy.sameLanHosts(candidateHosts)
+
+        // 旧配对记录的 p2pHosts 可能只保存了电脑换网前的地址。
+        // 手机确实有局域网接口时，先做一次短超时发现，把电脑当前 IP 补进候选，
+        // 否则同一 Wi-Fi 下仍会错误地走 P2P 中继。
+        if (lanHosts.isEmpty() && LanDirectPolicy.localSubnets().isNotEmpty()) {
+            binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_discover_lan)
+            val discovered = try {
+                withTimeout(2_000L) { manager.discoverComputers() }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                emptyList()
+            }
+            for (endpoint in discovered) {
+                val ip = endpoint.ip.trim()
+                if (ip.isNotEmpty() && SyncProtocol.isValidIpHost(ip)) {
+                    // 只补给当前可发现的电脑地址；配对密钥仍按原 deviceId 校验。
+                    hosts.add(ip)
+                }
+            }
+            if (discovered.isNotEmpty()) {
+                candidateHosts = hosts.toList()
+                lanHosts = LanDirectPolicy.sameLanHosts(candidateHosts)
+            }
+        }
+        if (lanHosts.isNotEmpty()) {
+            binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_lan)
+            val lanClient = SecureP2pClient(this, key, manager.deviceName())
+            try {
+                withTimeout(LAN_DIRECT_TIMEOUT_MS) {
+                    lanClient.connectDirectCandidates(lanHosts, manager.p2pPort())
+                }
+                p2pClient = lanClient
+                return lanClient
+            } catch (cancel: CancellationException) {
+                lanClient.close()
+                throw cancel
+            } catch (e: Exception) {
+                // 局域网直连失败（防火墙/AP 隔离/网段切换）：关闭后走远程路径。
+                lanClient.close()
+            }
+        }
+
+        // 非局域网地址（公网 IPv6 等）：参考 Iroh 的并行建链，公共 MQTT 中继
+        // 立刻开始连接，直连只给 2.5 秒窗口。局域网已在上面独占尝试过，这里跳过。
+        val remoteHosts = candidateHosts.filterNot { host ->
+            lanHosts.any { it.equals(host, ignoreCase = true) }
+        }
         // UDP 只依赖 deviceId + p2pKey；即使没有登记 p2pHosts 也应先尝试打洞。
         val deviceId = store.deviceId.trim().lowercase(java.util.Locale.US)
         if (candidateHosts.isEmpty() && relay == null && deviceId.length != 32) {
             throw P2pConnectionException(getString(R.string.sync_p2p_need_pair))
         }
 
-        // 参考 Iroh 的并行建链：公共 MQTT 中继立刻开始连接，直连只给 2.5 秒窗口。
-        // 局域网直连通常 <1 秒；跨网络时不再让 SYN 超时把等待拖到几十秒。
         val directClient = SecureP2pClient(this, key, manager.deviceName())
         val tunnelClient = SecureP2pClient(this, key, manager.deviceName())
         val tunnelScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -1014,11 +1064,11 @@ class SyncActivity : AppCompatActivity() {
                 null
             }
 
-            if (candidateHosts.isNotEmpty()) {
+            if (remoteHosts.isNotEmpty()) {
                 binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_parallel)
                 try {
                     withTimeout(2_500L) {
-                        directClient.connectDirectCandidates(candidateHosts, manager.p2pPort())
+                        directClient.connectDirectCandidates(remoteHosts, manager.p2pPort())
                     }
                     tunnel?.cancel()
                     tunnelClient.close()
@@ -1750,5 +1800,8 @@ class SyncActivity : AppCompatActivity() {
         const val MAX_FAILURE_LINES = 20
         const val RELAY_ROOM_LENGTH = 8
         const val EXTRA_REMOTE_ONLY = "com.lumacraft.gallery.extra.REMOTE_ONLY"
+
+        /** 同一局域网直连优先窗口；跨网络不会等这么久，会直接进入远程路径。 */
+        const val LAN_DIRECT_TIMEOUT_MS = 3_500L
     }
 }

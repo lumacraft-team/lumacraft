@@ -66,7 +66,7 @@ public sealed class WorkflowIntegrationTests
 
         string json = ("""
             {
-              "name": "模型 AI 大图测试",
+              "name": "AI 降采样大图测试",
               "nodes": [
                 {"id":"load","type":"load","params":{"path":__INPUT_JSON__}},
                 {"id":"prep","type":"modelAi","params":{"maxEdge":1024,"lossless":true}},
@@ -98,7 +98,7 @@ public sealed class WorkflowIntegrationTests
 
         string json = ("""
             {
-              "name": "模型 AI 小图测试",
+              "name": "AI 降采样小图测试",
               "nodes": [
                 {"id":"load","type":"load","params":{"path":__INPUT_JSON__}},
                 {"id":"prep","type":"modelAi","params":{"maxEdge":1024,"lossless":true}},
@@ -120,6 +120,83 @@ public sealed class WorkflowIntegrationTests
         Assert.Equal(640, output.Width);
         Assert.Equal(480, output.Height);
         Assert.Contains(result.Logs, static entry => entry.Message.Contains("跳过缩放", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ModelAi_ResolutionInputControlsOutputSize()
+    {
+        using var temp = new TempDirectory();
+        string inputPath = CreateInputPng(temp, 3000, 1500);
+
+        static async Task<(int Width, int Height)> RunAsync(
+            string resolution,
+            string suffix,
+            string directory,
+            string input)
+        {
+            string json = ("""
+                {
+                  "name": "AI 降采样分辨率测试",
+                  "nodes": [
+                    {"id":"load","type":"load","params":{"path":__INPUT_JSON__}},
+                    {"id":"prep","type":"modelAi","params":{"resolution":__RES__,"lossless":false}},
+                    {"id":"save","type":"save","params":{"format":"png","suffix":"___SUFFIX__","overwrite":true,"directory":__DIR_JSON__}}
+                  ],
+                  "edges": [["load","prep"],["prep","save"]]
+                }
+                """)
+                .Replace("__INPUT_JSON__", JsonSerializer.Serialize(input), StringComparison.Ordinal)
+                .Replace("__DIR_JSON__", JsonSerializer.Serialize(directory), StringComparison.Ordinal)
+                .Replace("__RES__", resolution, StringComparison.Ordinal)
+                .Replace("__SUFFIX__", suffix, StringComparison.Ordinal);
+
+            NodeRegistry registry = NodeRegistry.CreateDefault();
+            WorkflowGraph graph = WorkflowGraph.FromJson(json, registry);
+            var engine = new WorkflowEngine(registry);
+            using WorkflowExecutionResult result = await engine.ExecuteAsync(graph);
+            using SKBitmap output = SkiaImageCodec.DecodeFile(Assert.Single(result.SavedFiles));
+            return (output.Width, output.Height);
+        }
+
+        Assert.Equal((1440, 720), await RunAsync("\"720p\"", "_720p", temp.Path, inputPath));
+        Assert.Equal((1024, 512), await RunAsync("\"1K\"", "_1k", temp.Path, inputPath));
+        Assert.Equal((2048, 1024), await RunAsync("\"2K\"", "_2k", temp.Path, inputPath));
+        Assert.Equal((1200, 600), await RunAsync("\"1200\"", "_1200", temp.Path, inputPath));
+    }
+
+    [Fact]
+    public async Task ModelAi_WorksMidChain()
+    {
+        using var temp = new TempDirectory();
+        string inputPath = CreateInputPng(temp, 2048, 1024);
+
+        // AI 降采样位于 LUT 与锐化之间，仍然只降采样一次并继续后续节点。
+        string json = ("""
+            {
+              "name": "AI 降采样链中插入测试",
+              "nodes": [
+                {"id":"load","type":"load","params":{"path":__INPUT_JSON__}},
+                {"id":"lut","type":"lut","params":{"lut":"film","strength":0.5}},
+                {"id":"prep","type":"modelAi","params":{"maxEdge":1024,"lossless":true}},
+                {"id":"sharpen","type":"sharpen","params":{"amount":0.5}},
+                {"id":"save","type":"save","params":{"format":"jpeg","quality":80,"suffix":"_mid","overwrite":true,"directory":__DIR_JSON__}}
+              ],
+              "edges": [["load","lut"],["lut","prep"],["prep","sharpen"],["sharpen","save"]]
+            }
+            """)
+            .Replace("__INPUT_JSON__", JsonSerializer.Serialize(inputPath), StringComparison.Ordinal)
+            .Replace("__DIR_JSON__", JsonSerializer.Serialize(temp.Path), StringComparison.Ordinal);
+
+        NodeRegistry registry = NodeRegistry.CreateDefault();
+        WorkflowGraph graph = WorkflowGraph.FromJson(json, registry);
+        var engine = new WorkflowEngine(registry);
+        using WorkflowExecutionResult result = await engine.ExecuteAsync(graph);
+
+        Assert.Single(result.SavedFiles);
+        Assert.EndsWith("input_mid.png", result.SavedFiles[0], StringComparison.OrdinalIgnoreCase);
+        using SKBitmap output = SkiaImageCodec.DecodeFile(result.SavedFiles[0]);
+        Assert.Equal(1024, output.Width);
+        Assert.Equal(512, output.Height);
     }
 
     [Fact]

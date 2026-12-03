@@ -106,7 +106,11 @@ class PhotoSyncManager(
 
     /** 扫描局域网中的电脑；无 Wi-Fi/以太网时直接给出明确提示。 */
     suspend fun discoverComputers(): List<SyncEndpoint> {
-        ensureLocalNetwork()
+        // 双 Wi-Fi/热点等场景下 activeNetwork 可能是移动数据，但仍有可用的
+        // 局域网网卡；此时以网卡枚举结果为准，避免错过同网段电脑。
+        if (LanDirectPolicy.localSubnets().isEmpty()) {
+            ensureLocalNetwork()
+        }
         return discovery.discover()
     }
 
