@@ -48,8 +48,8 @@
 | 人像美化 | 轻量 | 肤色掩膜 + 模糊混合 + 提亮/暖肤，不做五官重塑；专业人像修图列为后续 |
 | 拍摄信息 | EXIF + 旁车 | Android 写入 EXIF UserComment（LC_META）；鸿蒙受媒体库限制写沙箱旁车并支持分享导出；GPS 需用户授权 |
 | 蓝牙 / 局域网互传 | 已实现（三端 P2P v2） | Android/Windows 已实测配对、免配对重连、手动/自动上传；新增 AES-256-GCM 分片 P2P、BLE 免码配对、远程中继与电脑处理回传；Harmony 已移植并通过构建。BLE/中继需硬件/真实公网节点验证；无服务器 NAT 穿透不在范围内 |
-| P2P 跨网络直连 | 已实现（v2.2.3 并行建链） | 直连与公共 MQTT 中继同时开始，先成功者胜出；直连只给 2.5 秒窗口，跨网络不再等完 TCP/UDP 全部超时；两路都失败后再尝试 UDP 打洞/自建中继/重新发现。对称 NAT/CGNAT 打洞可能失败，此时完全依赖公共中继，见 `docs/p2p-v3-phase2.md`、`docs/mqtt-tunnel.md` |
-| MQTT 小文件中继 | 已实现（三端，v2.2.3 提速） | 公共 broker、TLS 8883 优先；新客户端在 OPEN 中协商分片/窗口（默认提议 32 KiB × 16 帧，最大 64 KiB × 32 帧），旧客户端回落 4 KiB/8 帧；累计 ACK、1.2 秒重传；单会话上限 64 MiB。公共 broker 是共享设施，速度无 SLA；部分网络仍可能同时封 8883/1883 |
+| P2P 跨网络直连 | 已实现（v1.2.3 并行建链） | 直连与公共 MQTT 中继同时开始，先成功者胜出；直连只给 2.5 秒窗口，跨网络不再等完 TCP/UDP 全部超时；两路都失败后再尝试 UDP 打洞/自建中继/重新发现。对称 NAT/CGNAT 打洞可能失败，此时完全依赖公共中继，见 `docs/p2p-v3-phase2.md`、`docs/mqtt-tunnel.md` |
+| MQTT 小文件中继 | 已实现（三端，v1.2.3 提速） | 公共 broker、TLS 8883 优先；新客户端在 OPEN 中协商分片/窗口（默认提议 32 KiB × 16 帧，最大 64 KiB × 32 帧），旧客户端回落 4 KiB/8 帧；累计 ACK、1.2 秒重传；单会话上限 64 MiB。公共 broker 是共享设施，速度无 SLA；部分网络仍可能同时封 8883/1883 |
 | P2P 跨网段发现 | 已实现（v1.1.4） | 排除 `198.18.0.0/15` fake-IP，信令返回全部真实 IPv4/HTTP/P2P 端口；广播不可达时用加密 MQTT `discover`/`endpoints` 自动发现；需电脑 Studio 在线且设备已配对 |
 | CUDA 推理 | 已实现（v1.2.0） | 自动查找 `LUMACRAFT_CUDA_DIR`、用户运行库、便携 `cuda`、`CUDA_PATH`、系统 cuDNN 9；内嵌 ORT 1.32 按 CUDA 13 + cuDNN 9 构建，其他环境回退 CPU。`windows/scripts/install-cuda-runtime.ps1` 可安装匹配 cuDNN |
 | AI 去水印 | 已实现（v1.2.2 强化） | LaMa ONNX，掩膜模式 corner/bottom/rect/ocr/auto；运行前日志显示 CUDA/CPU 与工作尺寸；CPU 回退时最长边自动限制为 1024px，避免长时间无响应；默认最长边 1280。模型可选下载（Apache-2.0，训练数据商用授权需自行评估）；自动掩膜是启发式，复杂全屏水印需手动矩形 |

@@ -1,8 +1,8 @@
-# LumaCraft 2.2.3 发行说明
+# LumaCraft 1.2.3 发行说明
 
 发布日期：2026-12-03  
-版本号：**2.2.3**（Windows / Android / HarmonyOS 统一）  
-Tag：`v2.2.3`
+版本号：**1.2.3**（Windows / Android / HarmonyOS 统一）  
+Tag：`v1.2.3`
 
 本版把跨网络 P2P 改成“完全公共节点、无需自建服务器”的架构：
 公共 MQTT 中继从最后兜底升级为主通道，并与直连并行建链（参考 Iroh 的 relay-first 思路），
@@ -47,7 +47,7 @@ Tag：`v2.2.3`
 
 ## 5. 兼容性
 
-- Windows 2.2.3 与 Android/HarmonyOS 2.2.3 互通；
+- Windows 1.2.3 与 Android/HarmonyOS 1.2.3 互通；
 - 新版客户端连接旧版电脑时自动使用 4 KiB/8 帧；
 - 旧版客户端连接新版电脑不受影响；
 - 已配对设备无需重新配对（配对密钥与 deviceId 未变）。
@@ -60,11 +60,11 @@ Tag：`v2.2.3`
 
 ## 产物
 
-- `LumaCraft-Studio-Setup-2.2.3.exe`
-- `LumaCamera-2.2.3-release.apk`
-- `LumaGallery-2.2.3-release.apk`
-- `LumaCamera-2.2.3-unsigned.hap`
-- `LumaGallery-2.2.3-unsigned.hap`
+- `LumaCraft-Studio-Setup-1.2.3.exe`
+- `LumaCamera-1.2.3-release.apk`
+- `LumaGallery-1.2.3-release.apk`
+- `LumaCamera-1.2.3-unsigned.hap`
+- `LumaGallery-1.2.3-unsigned.hap`
 - `SHA256SUMS.txt`
 
 ## 已知限制
