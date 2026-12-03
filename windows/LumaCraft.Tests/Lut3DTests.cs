@@ -180,6 +180,32 @@ public sealed class Lut3DTests
     }
 
     [Fact]
+    public void AiLookPresets_HaveChineseNamesAndResolveAliases()
+    {
+        Assert.Equal("AI 自然", LutPresets.DisplayName("ai-natural"));
+        Assert.True(LutPresets.IsAiLook("AI 人像"));
+        Assert.True(LutPresets.IsAiLook("ai-cinematic"));
+
+        foreach (string name in new[]
+                 {
+                     "ai-natural", "ai-portrait", "ai-landscape", "ai-cinematic",
+                     "ai-film", "ai-vivid", "ai-night"
+                 })
+        {
+            Lut3D lut = LutPresets.Create(name);
+            Assert.Equal(LutPresets.PresetSize, lut.Size);
+        }
+
+        Lut3D byId = LutPresets.Create("ai-natural");
+        Lut3D byDisplay = LutPresets.Create("AI 自然");
+        var idColor = byId.Apply(0.2f, 0.5f, 0.8f, 1f);
+        var displayColor = byDisplay.Apply(0.2f, 0.5f, 0.8f, 1f);
+        Assert.Equal(idColor.R, displayColor.R, 4);
+        Assert.Equal(idColor.G, displayColor.G, 4);
+        Assert.Equal(idColor.B, displayColor.B, 4);
+    }
+
+    [Fact]
     public void LoadFile_ReadsCubeAndReportsMissingFile()
     {
         using var temp = new TempDirectory();

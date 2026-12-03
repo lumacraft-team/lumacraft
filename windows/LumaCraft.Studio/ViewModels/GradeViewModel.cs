@@ -732,7 +732,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
 
     public string SelectedLut
     {
-        get => string.IsNullOrWhiteSpace(_state.Lut) ? NoLutLabel : _state.Lut;
+        get => string.IsNullOrWhiteSpace(_state.Lut) ? NoLutLabel : LutPresets.DisplayName(_state.Lut);
         set
         {
             string lut = string.IsNullOrWhiteSpace(value) || string.Equals(value, NoLutLabel, StringComparison.Ordinal)
@@ -2060,7 +2060,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         {
             if (!string.Equals(preset, "identity", StringComparison.OrdinalIgnoreCase))
             {
-                LutOptions.Add(preset);
+                LutOptions.Add(LutPresets.DisplayName(preset));
             }
         }
 
