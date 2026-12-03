@@ -200,6 +200,34 @@ public sealed class GradingTests
     }
 
     [Fact]
+    public void SceneLookPresets_AllApplyAndKeepWheelsAndCurves()
+    {
+        Assert.Equal(7, SceneLookPresets.All.Count);
+        var state = new GradeState
+        {
+            Wheels = new ColorWheels
+            {
+                Lift = new ColorWheelValue(0.1f, -0.1f, 0.2f, 0.1f)
+            },
+            LumaCurve = "0,0;0.5,0.6;1,1"
+        };
+
+        foreach (SceneLookPreset preset in SceneLookPresets.All)
+        {
+            GradeState applied = preset.Apply(state);
+            Assert.Equal(state.Wheels, applied.Wheels);
+            Assert.Equal(state.LumaCurve, applied.LumaCurve);
+            Assert.Equal(preset.Lut, applied.Lut);
+            Assert.Equal(preset.Exposure, applied.Primaries.Exposure, 5);
+            Assert.Equal(preset.Shadows, applied.Adjustments.Shadows, 5);
+        }
+
+        Assert.NotNull(SceneLookPresets.Find("暖色美食"));
+        Assert.NotNull(SceneLookPresets.Find("outdoor-cool"));
+        Assert.Null(SceneLookPresets.Find("不存在"));
+    }
+
+    [Fact]
     public void HslCurves_Identity_LeavesPixelsUnchanged()
     {
         byte[] original = PatternRgba(12, 8);

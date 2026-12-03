@@ -106,6 +106,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     private int _dirtyReadoutMask;
     private bool _isDisposed;
     private string _selectedCurveChannel = "Luma";
+    private string _selectedSceneLook = SceneLookPresets.All[0].DisplayName;
     private string _workflowStatusText = "调色参数会自动同步到工作流";
     private HistogramData? _scopeHistogram;
     private HistogramData? _sourceHistogram;
@@ -197,6 +198,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             () => ResetWheel(2, "高光", nameof(GainX), nameof(GainY), nameof(GainMaster)));
         ResetOffsetCommand = new RelayCommand(
             () => ResetWheel(3, "偏移", nameof(OffsetX), nameof(OffsetY), nameof(OffsetMaster)));
+        ApplySceneLookCommand = new RelayCommand(ApplySelectedSceneLook);
     }
 
     /// <summary>预览帧就绪（BGRA、预览尺寸）。订阅方负责在 UI 线程创建 WriteableBitmap。</summary>
@@ -229,6 +231,18 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     public RelayCommand ResetGainCommand { get; }
 
     public RelayCommand ResetOffsetCommand { get; }
+
+    public RelayCommand ApplySceneLookCommand { get; }
+
+    /// <summary>大师场景预设名称列表（大疆 7 类场景 + 影视飓风一级调色流程）。</summary>
+    public IReadOnlyList<string> SceneLookOptions { get; } =
+        SceneLookPresets.All.Select(static preset => preset.DisplayName).ToArray();
+
+    public string SelectedSceneLook
+    {
+        get => _selectedSceneLook;
+        set => SetProperty(ref _selectedSceneLook, value);
+    }
 
     public bool CanUndo => _historyIndex > 0;
 
@@ -1242,6 +1256,32 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             _state,
             imageName ?? _imageName,
             new GradeWorkflowExport(_exportFormat, _exportQuality, _exportLossless));
+    }
+
+    private void ApplySelectedSceneLook()
+    {
+        SceneLookPreset? preset = SceneLookPresets.Find(SelectedSceneLook);
+        if (preset is null)
+        {
+            return;
+        }
+
+        GradeState next = preset.Apply(_state);
+        if (next == _state)
+        {
+            return;
+        }
+
+        Mutate(
+            next,
+            $"场景：{preset.DisplayName}",
+            string.Empty,
+            nameof(SelectedLut),
+            nameof(LutStrength));
+        QueueReadoutUpdate(0);
+        QueueReadoutUpdate(1);
+        QueueReadoutUpdate(2);
+        QueueReadoutUpdate(3);
     }
 
     /// <summary>取消当前预览渲染（例如应用全分辨率工作流前）。</summary>

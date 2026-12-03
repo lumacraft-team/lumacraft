@@ -370,6 +370,23 @@
                             </controls:GradeSection.SectionContent>
                         </controls:GradeSection>
 
+                        <!-- 大师场景：把专业拍摄/调色教程的场景参数一次写入主调色 -->
+                        <controls:GradeSection Title="大师场景"
+                                               Description="参考大疆 7 类场景取向与影视飓风一级调色流程：先校正曝光/白平衡，再对比度/饱和度，最后套风格 LUT。应用后仍保留色轮、曲线和局部节点，可继续二级调色。">
+                            <controls:GradeSection.SectionContent>
+                                <StackPanel>
+                                    <ComboBox Style="{StaticResource LumaComboBox}"
+                                              ItemsSource="{Binding Grade.SceneLookOptions}"
+                                              SelectedItem="{Binding Grade.SelectedSceneLook, Mode=TwoWay}" />
+                                    <Button Style="{StaticResource SecondaryButton}"
+                                            Content="应用场景参数"
+                                            Command="{Binding Grade.ApplySceneLookCommand}"
+                                            HorizontalAlignment="Left"
+                                            Margin="0,8,0,0" />
+                                </StackPanel>
+                            </controls:GradeSection.SectionContent>
+                        </controls:GradeSection>
+
                         <!-- LUT / 滤镜 -->
                         <controls:GradeSection Title="LUT / 滤镜"
                                                Description="内置预设或导入 .cube/.look（复制到 %LOCALAPPDATA%\LumaCraft\luts）；强度 0 表示关闭。">
