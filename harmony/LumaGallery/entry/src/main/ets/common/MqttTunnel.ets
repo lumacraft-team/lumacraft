@@ -201,7 +201,8 @@ class MqttTunnelSegment {
 
 /** 可靠字节流传输层：P2pMqttSocket 只负责把它接到 P2pSocket 的缓冲区。 */
 export class MqttTunnelTransport {
-  private readonly mqtt: Mqtt311Client;
+  private readonly mqtts: Mqtt311Client[];
+  private mqttIndex: number = 0;
   private readonly key: Uint8Array;
   private readonly aes: AesGcmContext;
   private readonly upTopic: string;
@@ -227,9 +228,9 @@ export class MqttTunnelTransport {
   private onData: (data: Uint8Array) => void = (data: Uint8Array): void => {};
   private onEof: () => void = (): void => {};
 
-  constructor(mqtt: Mqtt311Client, key: Uint8Array, upTopic: string,
+  constructor(mqtts: Mqtt311Client[], key: Uint8Array, upTopic: string,
     downTopic: string, session: number, onFault: (message: string) => void) {
-    this.mqtt = mqtt;
+    this.mqtts = mqtts;
     this.key = key;
     this.aes = new AesGcmContext(key);
     this.upTopic = upTopic;
@@ -385,17 +386,24 @@ export class MqttTunnelTransport {
     }
   }
 
+  /** 数据帧轮询分散到多条连接；电脑在所有 broker 都有订阅。 */
+  private nextClient(): Mqtt311Client {
+    const client = this.mqtts[this.mqttIndex % this.mqtts.length];
+    this.mqttIndex = (this.mqttIndex + 1) % this.mqtts.length;
+    return client;
+  }
+
   private async sendData(seq: number, payload: Uint8Array): Promise<void> {
     const frame = await encodeTunnelFrame(this.aes, this.upTopic,
       MQTT_TUNNEL_TYPE_DATA, this.session, seq, 0, payload);
-    await this.mqtt.publish(this.upTopic, frame);
+    await this.nextClient().publish(this.upTopic, frame);
   }
 
   private async sendControl(type: number, seq: number, ack: number): Promise<void> {
     try {
       const frame = await encodeTunnelFrame(this.aes, this.upTopic,
         type, this.session, seq, ack, new Uint8Array(0));
-      await this.mqtt.publish(this.upTopic, frame);
+      await this.nextClient().publish(this.upTopic, frame);
     } catch (err) {
       // 连接已断：由读取方/tick 感知。
     }
@@ -468,7 +476,9 @@ export class MqttTunnelTransport {
       await this.sendControl(MQTT_TUNNEL_TYPE_FIN, this.sendNext, 0);
     }
     try {
-      await this.mqtt.close();
+      for (let i = 0; i < this.mqtts.length; i++) {
+        await this.mqtts[i].close();
+      }
     } catch (err) {
       // 忽略。
     }
@@ -488,9 +498,11 @@ export class MqttTunnelConnector {
     const key = await deriveMqttTunnelKey(p2pKeyHex);
     const upTopic = mqttTunnelUpTopic(normalizedId);
     const downTopic = mqttTunnelDownTopic(normalizedId);
-    const pair: MqttBrokerPair = await MqttBrokerRacer.connect(
+    const pairs: MqttBrokerPair[] = await MqttBrokerRacer.connectAll(
       'lumacraft-mt-ph', [downTopic], token, log);
-    const mqtt = pair.client;
+    const pair: MqttBrokerPair = pairs[0];
+    const mqtts: Mqtt311Client[] = pairs.map(
+      (item: MqttBrokerPair): Mqtt311Client => item.client);
     let transport: MqttTunnelTransport | null = null;
     try {
         const sessionBytes = hexToBytesStrict(await randomBytesHex(4));
@@ -507,7 +519,7 @@ export class MqttTunnelConnector {
           `${pair.endpoint.host}:${pair.endpoint.port}`);
         const aes = new AesGcmContext(key);
         const tunnel = new MqttTunnelTransport(
-          mqtt, key, upTopic, downTopic, session,
+          mqtts, key, upTopic, downTopic, session,
           (message: string): void => {
             log(message);
             if (onFault !== null) {
@@ -517,7 +529,8 @@ export class MqttTunnelConnector {
         );
         transport = tunnel;
 
-        mqtt.startReadLoop((topic: string, payload: Uint8Array): void => {
+        for (let i = 0; i < mqtts.length; i++) {
+        mqtts[i].startReadLoop((topic: string, payload: Uint8Array): void => {
           if (topic !== downTopic) {
             return;
           }
@@ -541,12 +554,13 @@ export class MqttTunnelConnector {
             log(`MQTT 中继解码失败：${err.message}`);
           });
         });
+        }
 
         const deadline = Date.now() + MQTT_TUNNEL_OPEN_TIMEOUT_MS;
         while (Date.now() < deadline && !accepted && rejected.length === 0) {
           const open = await encodeTunnelFrame(aes, upTopic,
             MQTT_TUNNEL_TYPE_OPEN, session, 0, 0, proposal);
-          await mqtt.publish(upTopic, open);
+          await mqtts[0].publish(upTopic, open);
           const until = Date.now() + MQTT_TUNNEL_OPEN_RETRY_MS;
           while (Date.now() < until && !accepted && rejected.length === 0) {
             token.throwIfCancelled();
@@ -577,7 +591,9 @@ export class MqttTunnelConnector {
         }
       }
       try {
-        await mqtt.close();
+        for (let i = 0; i < mqtts.length; i++) {
+          await mqtts[i].close();
+        }
       } catch (closeError) {
         // 忽略。
       }

@@ -25,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -184,8 +185,34 @@ class SyncActivity : AppCompatActivity() {
         binding.p2pPickButton.setOnClickListener { launchProcessPicker() }
         binding.p2pBatchButton.setOnClickListener { startBatchProcessing() }
         binding.p2pResultsButton.setOnClickListener { showPcResults() }
+        binding.p2pAlbumButton.setOnClickListener { showPcAlbum() }
         binding.p2pCancelButton.setOnClickListener { cancelP2pProcessing() }
         binding.saveRelayButton.setOnClickListener { saveRelaySettings() }
+
+        binding.modeToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (isChecked) {
+                applyMode(checkedId == R.id.modeRemoteButton)
+            }
+        }
+        if (intent.getBooleanExtra(EXTRA_REMOTE_ONLY, false)) {
+            binding.modeToggle.check(R.id.modeRemoteButton)
+        } else {
+            applyMode(false)
+        }
+    }
+
+    /** 手机同步 / 远程处理两个独立模式：远程模式只保留 P2P 处理与连接状态。 */
+    private fun applyMode(remote: Boolean) {
+        binding.syncSectionTitle.isVisible = !remote
+        binding.autoSyncSwitch.isVisible = !remote
+        binding.pickPhotosButton.isVisible = !remote
+        if (remote) {
+            binding.syncProgress.isVisible = false
+            binding.syncProgressText.isVisible = false
+            binding.toolbar.title = getString(R.string.sync_remote_title)
+        } else {
+            binding.toolbar.title = getString(R.string.sync_title)
+        }
     }
 
     private fun renderRelayInputs() {
@@ -312,6 +339,7 @@ class SyncActivity : AppCompatActivity() {
         binding.pairProgress.isVisible = pairing
         binding.p2pRefreshButton.isEnabled = paired && !p2pConnecting && !p2pProcessing
         binding.p2pResultsButton.isEnabled = paired && !p2pConnecting && !p2pProcessing
+        binding.p2pAlbumButton.isEnabled = paired && !p2pConnecting && !p2pProcessing
         binding.p2pPickButton.isEnabled = paired && !p2pProcessing && !syncing &&
             !p2pConnecting
         binding.p2pBatchButton.isEnabled = paired && !p2pProcessing && !syncing &&
@@ -1205,6 +1233,68 @@ class SyncActivity : AppCompatActivity() {
         }
     }
 
+    /** 浏览电脑 Pictures 下的图片/视频并下载到手机相册。 */
+    private fun showPcAlbum() {
+        if (p2pConnecting || p2pProcessing) {
+            snackbar(getString(R.string.sync_p2p_busy))
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                val client = obtainP2pClient()
+                binding.p2pStatusText.text = getString(R.string.sync_p2p_album_loading)
+                val items = withContext(Dispatchers.IO) { client.listPcAlbum() }
+                if (items.isEmpty()) {
+                    snackbar(getString(R.string.sync_p2p_album_empty))
+                    return@launch
+                }
+                val labels = items.map { item ->
+                    String.format(
+                        Locale.US,
+                        "%s%s · %.1f MB",
+                        if (item.isVideo) "🎬 " else "",
+                        item.displayName,
+                        item.size / (1024.0 * 1024.0)
+                    )
+                }.toTypedArray()
+                AlertDialog.Builder(this@SyncActivity)
+                    .setTitle(R.string.sync_p2p_album)
+                    .setItems(labels) { _, which -> downloadPcAlbum(items[which]) }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                snackbar(e.message ?: getString(R.string.sync_p2p_status_failed, "网络错误"))
+            }
+        }
+    }
+
+    private fun downloadPcAlbum(item: PcAlbumItem) {
+        if (p2pProcessing) {
+            snackbar(getString(R.string.sync_p2p_busy))
+            return
+        }
+        p2pProcessing = true
+        updateActions()
+        binding.p2pStatusText.text =
+            getString(R.string.sync_p2p_album_downloading, item.displayName)
+        lifecycleScope.launch {
+            try {
+                val client = obtainP2pClient()
+                val photo = withContext(Dispatchers.IO) { client.downloadPcAlbum(item.id) }
+                snackbar(getString(R.string.sync_p2p_results_saved, photo.savedName))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                snackbar(e.message ?: getString(R.string.sync_p2p_status_failed, "下载失败"))
+            } finally {
+                p2pProcessing = false
+                updateActions()
+            }
+        }
+    }
+
     private fun startP2pProcessing(items: List<P2pItem>, workflow: WorkflowInfo) {
         if (items.isEmpty()) return
         if (p2pProcessing || p2pConnecting || syncing) {
@@ -1260,7 +1350,7 @@ class SyncActivity : AppCompatActivity() {
                         client.peerName.ifBlank { "PC" }
                     )
                     try {
-                    var retries = 0
+                    var retryDeadline = 0L
                     var processed = false
                     while (!processed) {
                         try {
@@ -1287,11 +1377,13 @@ class SyncActivity : AppCompatActivity() {
                         } catch (e: P2pRemoteException) {
                             throw e
                         } catch (e: Exception) {
-                            // 网络/隧道中断：重连后重发 PUT_BEGIN，电脑按 transferId 从 .part 续传。
-                            if (retries >= 3) throw e
-                            retries++
+                            // 网络中断：60 秒内每 3 秒重连一次，按 transferId 从 .part 续传。
+                            val now = System.currentTimeMillis()
+                            if (retryDeadline == 0L) retryDeadline = now + 60_000L
+                            if (now >= retryDeadline) throw e
                             binding.p2pStatusText.text =
                                 getString(R.string.sync_p2p_stage_reconnect)
+                            delay(3_000L)
                             client.close()
                             if (p2pClient === client) p2pClient = null
                             client = obtainP2pClient()
@@ -1371,7 +1463,7 @@ class SyncActivity : AppCompatActivity() {
         binding.p2pProgress.isVisible = true
         binding.p2pProgressText.isVisible = true
         val percent = (fraction.coerceIn(0f, 1f) * 100f).toInt()
-        binding.p2pProgress.progress = percent
+        binding.p2pProgress.setProgressCompat(percent, true)
         binding.p2pProgressText.text = getString(
             R.string.sync_p2p_progress,
             current,
@@ -1530,5 +1622,6 @@ class SyncActivity : AppCompatActivity() {
         const val MAX_SYNC_PHOTOS = 50
         const val MAX_FAILURE_LINES = 20
         const val RELAY_ROOM_LENGTH = 8
+        const val EXTRA_REMOTE_ONLY = "com.lumacraft.gallery.extra.REMOTE_ONLY"
     }
 }

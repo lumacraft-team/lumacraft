@@ -651,6 +651,60 @@ class SecureP2pClient(
         }
     }
 
+    /** 列出电脑相册（Pictures 下的图片/视频，按时间倒序）。 */
+    suspend fun listPcAlbum(): List<PcAlbumItem> = withContext(Dispatchers.IO) {
+        withCloseOnCancellation<List<PcAlbumItem>> {
+            ensureConnected()
+            sendJson(SyncProtocol.P2pType.LIST_ALBUM, JSONObject())
+            while (true) {
+                val frame = nextFrame()
+                when (frame.type) {
+                    SyncProtocol.P2pType.ALBUM_FILES ->
+                        return@withCloseOnCancellation parsePcAlbum(parseJson(frame.payload))
+                    SyncProtocol.P2pType.ERROR -> throw remoteError(frame)
+                    else -> throw P2pProtocolException("等待电脑相册列表时收到帧类型 ${frame.type}")
+                }
+            }
+            @Suppress("UNREACHABLE_CODE")
+            throw P2pProtocolException("电脑相册列表读取意外结束")
+        }
+    }
+
+    /** 从电脑相册下载一张图片/视频。 */
+    suspend fun downloadPcAlbum(id: String): ProcessedPhoto = withContext(Dispatchers.IO) {
+        withCloseOnCancellation {
+            ensureConnected()
+            val safeId = id.trim()
+            if (safeId.isEmpty() || safeId.length > 1024 || safeId.contains("..")) {
+                throw SyncProtocolException("相册文件路径无效")
+            }
+            sendJson(SyncProtocol.P2pType.GET_ALBUM_FILE, JSONObject().put("id", safeId))
+            receiveResult(safeId, ArrayDeque(), null)
+        }
+    }
+
+    private fun parsePcAlbum(json: JSONObject): List<PcAlbumItem> {
+        val array = json.optJSONArray("items") ?: return emptyList()
+        val result = ArrayList<PcAlbumItem>()
+        for (i in 0 until minOf(array.length(), 600)) {
+            val item = array.optJSONObject(i) ?: continue
+            val id = item.optString("id").trim()
+            if (id.isEmpty() || id.length > 1024 || id.contains("..")) continue
+            val size = item.optLong("size", 0L)
+            if (size <= 0L || size > SyncProtocol.P2P_MAX_RESULT_BYTES) continue
+            result.add(
+                PcAlbumItem(
+                    id = id,
+                    name = item.optString("name").trim().take(180).ifBlank { id },
+                    size = size,
+                    modifiedMs = item.optLong("mtimeMs", 0L),
+                    isVideo = item.optBoolean("isVideo", false)
+                )
+            )
+        }
+        return result
+    }
+
     private fun parsePcResults(json: JSONObject): List<PcResultInfo> {
         val array = json.optJSONArray("items") ?: return emptyList()
         val result = ArrayList<PcResultInfo>()
@@ -1383,7 +1437,7 @@ class SecureP2pClient(
         const val TAG = "SecureP2pClient"
         const val MAX_RELAY_LINE = 128
         const val MAX_WORKFLOWS = 500
-        const val PROGRESS_CHUNK_INTERVAL = 8
+        const val PROGRESS_CHUNK_INTERVAL = 1
         const val COPY_BUFFER_SIZE = 64 * 1024
         const val RESULT_RELATIVE_PATH = "Pictures/LumaCraft"
         const val COLUMN_LAST_MODIFIED = "last_modified"

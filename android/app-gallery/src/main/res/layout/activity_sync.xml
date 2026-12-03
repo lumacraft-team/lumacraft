@@ -16,6 +16,34 @@
         app:title="@string/sync_title"
         app:titleTextColor="@color/text_primary" />
 
+    <com.google.android.material.button.MaterialButtonToggleGroup
+        android:id="@+id/modeToggle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="16dp"
+        app:selectionRequired="true"
+        app:singleSelection="true"
+        app:checkedButton="@id/modeSyncButton">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/modeSyncButton"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:text="@string/sync_mode_sync" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/modeRemoteButton"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:text="@string/sync_mode_remote" />
+    </com.google.android.material.button.MaterialButtonToggleGroup>
+
     <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -261,6 +289,7 @@
 
             <!-- 同步 -->
             <TextView
+                android:id="@+id/syncSectionTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="22dp"
@@ -401,6 +430,14 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="@string/sync_p2p_results"
+                            android:textColor="@color/accent_teal" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/p2pAlbumButton"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/sync_p2p_album"
                             android:textColor="@color/accent_teal" />
                     </LinearLayout>
 

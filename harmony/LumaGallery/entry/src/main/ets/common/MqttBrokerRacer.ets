@@ -61,6 +61,64 @@ export class MqttBrokerRacer {
     return winner;
   }
 
+  /**
+   * 多连接模式：并行连接全部接入点，收集 10 秒内成功订阅的连接。
+   * 至少一条成功即可；失败的不影响其它连接。
+   */
+  static async connectAll(clientPrefix: string, topics: string[], token: CancelToken,
+    log: (message: string) => void): Promise<MqttBrokerPair[]> {
+    const total: number = MQTT_ENDPOINTS.length;
+    const winners: MqttBrokerPair[] = [];
+    let completed: number = 0;
+    let stopped: boolean = false;
+
+    const attempt = async (endpoint: MqttEndpoint): Promise<void> => {
+      if (stopped) {
+        completed++;
+        return;
+      }
+      const ip: string = await MqttBrokerRacer.resolveIpv4(endpoint.host);
+      if (ip.length === 0) {
+        completed++;
+        return;
+      }
+      const client = new Mqtt311Client();
+      try {
+        const clientId = `${clientPrefix}-${await randomBytesHex(4)}`;
+        await client.connect(ip, endpoint.port, clientId, 4000,
+          endpoint.useTls, endpoint.useTls);
+        await client.subscribe(topics, 5000);
+        if (stopped) {
+          await client.close();
+        } else {
+          winners.push(new MqttBrokerPair(client, endpoint));
+        }
+      } catch (err) {
+        await client.close();
+      } finally {
+        completed++;
+      }
+    };
+
+    for (let i = 0; i < MQTT_ENDPOINTS.length; i++) {
+      attempt(MQTT_ENDPOINTS[i]).catch((err: Error): void => {
+        completed++;
+      });
+    }
+
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline && completed < total) {
+      token.throwIfCancelled();
+      await delay(100);
+    }
+    stopped = true;
+    if (winners.length === 0) {
+      throw new Error('公共 MQTT 中继不可用：所有 broker 均未响应');
+    }
+    log(`MQTT 已连接 ${winners.length} 个 broker`);
+    return winners;
+  }
+
   private static async race(clientPrefix: string, topics: string[],
     endpoints: MqttEndpoint[], token: CancelToken): Promise<MqttBrokerPair | null> {
     if (endpoints.length === 0) {

@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.lumacraft.gallery",
     "vendor": "lumacraft",
-    "versionCode": 1200006,
-    "versionName": "1.2.6",
+    "versionCode": 1200007,
+    "versionName": "1.2.7",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

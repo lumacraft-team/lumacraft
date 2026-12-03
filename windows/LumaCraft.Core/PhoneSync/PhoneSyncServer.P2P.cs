@@ -997,6 +997,16 @@ public sealed partial class PhoneSyncServer
                             stream, session.Channel, gate, payload, cancellationToken).ConfigureAwait(false);
                         break;
 
+                    case P2PMessageType.ListAlbum:
+                        await HandleListAlbumAsync(stream, session.Channel, gate, cancellationToken)
+                            .ConfigureAwait(false);
+                        break;
+
+                    case P2PMessageType.GetAlbumFile:
+                        await HandleGetAlbumFileAsync(
+                            stream, session.Channel, gate, payload, cancellationToken).ConfigureAwait(false);
+                        break;
+
                     case P2PMessageType.PutBegin:
                         await HandlePutBeginAsync(stream, session.Channel, gate, state, payload, cancellationToken)
                             .ConfigureAwait(false);
@@ -1368,6 +1378,172 @@ public sealed partial class PhoneSyncServer
         PhoneProcessingResult result = PhoneResultStore.Find(syncDirectory, id)
             ?? throw new P2PProtocolException("result_not_found", "电脑上找不到该结果。");
         await SendJobResultAsync(stream, channel, gate, result.JobId, result, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    // ============================ 电脑相册：LIST_ALBUM / GET_ALBUM_FILE ============================
+
+    private sealed record AlbumItemInfo(
+        string Id,
+        string Name,
+        long Size,
+        long ModifiedMs,
+        bool IsVideo);
+
+    private static bool IsAlbumImage(string extension) =>
+        extension is ".jpg" or ".jpeg" or ".png" or ".webp" or ".heic" or ".heif" or ".gif" or ".bmp";
+
+    private static bool IsAlbumVideo(string extension) =>
+        extension is ".mp4" or ".mov" or ".mkv" or ".avi" or ".webm" or ".m4v";
+
+    private static string AlbumRoot(string syncDirectory)
+    {
+        string pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        return Directory.Exists(pictures) ? pictures : syncDirectory;
+    }
+
+    private async Task HandleListAlbumAsync(
+        Stream stream,
+        P2PSecureChannel channel,
+        SemaphoreSlim gate,
+        CancellationToken cancellationToken)
+    {
+        string syncDirectory;
+        lock (_sync)
+        {
+            syncDirectory = _settings.SyncDirectory;
+        }
+
+        string root = AlbumRoot(syncDirectory);
+        var items = new List<AlbumItemInfo>();
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            {
+                if (items.Count >= 600)
+                {
+                    break;
+                }
+
+                string extension = Path.GetExtension(file).ToLowerInvariant();
+                bool isVideo = IsAlbumVideo(extension);
+                if (!isVideo && !IsAlbumImage(extension))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var info = new FileInfo(file);
+                    if (!info.Exists || info.Length <= 0 || info.Length > P2PProtocol.MaxResultBytes)
+                    {
+                        continue;
+                    }
+
+                    items.Add(new AlbumItemInfo(
+                        Path.GetRelativePath(root, file),
+                        info.Name,
+                        info.Length,
+                        new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
+                        isVideo));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                               or ArgumentException or NotSupportedException)
+                {
+                    // 单个文件不可读不影响列表
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 目录不可读：返回空列表
+        }
+
+        var payload = new
+        {
+            items = items
+                .OrderByDescending(static item => item.ModifiedMs)
+                .Take(600)
+                .Select(static item => new
+                {
+                    id = item.Id,
+                    name = item.Name,
+                    size = item.Size,
+                    mtimeMs = item.ModifiedMs,
+                    isVideo = item.IsVideo,
+                })
+                .ToArray(),
+        };
+        await SendEncryptedJsonAsync(
+            stream, channel, gate, P2PMessageType.AlbumFiles, payload, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task HandleGetAlbumFileAsync(
+        Stream stream,
+        P2PSecureChannel channel,
+        SemaphoreSlim gate,
+        byte[] payload,
+        CancellationToken cancellationToken)
+    {
+        if (payload.Length is <= 0 or > 8192)
+        {
+            throw new P2PProtocolException("bad_request", "GET_ALBUM_FILE 参数无效。");
+        }
+
+        string id;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions
+            {
+                MaxDepth = 8,
+            });
+            id = document.RootElement.TryGetProperty("id", out JsonElement element) &&
+                 element.ValueKind == JsonValueKind.String
+                ? (element.GetString() ?? string.Empty).Trim()
+                : string.Empty;
+        }
+        catch (JsonException)
+        {
+            throw new P2PProtocolException("bad_request", "GET_ALBUM_FILE JSON 无效。");
+        }
+
+        if (id.Length is <= 0 or > 1024 || Path.IsPathRooted(id) || id.Contains(".."))
+        {
+            throw new P2PProtocolException("bad_request", "相册文件路径无效。");
+        }
+
+        string syncDirectory;
+        lock (_sync)
+        {
+            syncDirectory = _settings.SyncDirectory;
+        }
+
+        string root = Path.GetFullPath(AlbumRoot(syncDirectory));
+        string fullPath = Path.GetFullPath(Path.Combine(root, id));
+        string rootPrefix = root.EndsWith(Path.DirectorySeparatorChar)
+            ? root
+            : root + Path.DirectorySeparatorChar;
+        if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new P2PProtocolException("bad_request", "相册文件路径越界。");
+        }
+
+        string extension = Path.GetExtension(fullPath).ToLowerInvariant();
+        if (!IsAlbumImage(extension) && !IsAlbumVideo(extension))
+        {
+            throw new P2PProtocolException("bad_request", "只支持相册图片/视频。");
+        }
+
+        var info = new FileInfo(fullPath);
+        if (!info.Exists || info.Length <= 0 || info.Length > P2PProtocol.MaxResultBytes)
+        {
+            throw new P2PProtocolException("result_missing", "相册文件不存在或超过 512 MB。");
+        }
+
+        var result = new PhoneProcessingResult(
+            id, fullPath, info.Name, info.Length, string.Empty);
+        await SendJobResultAsync(stream, channel, gate, id, result, cancellationToken)
             .ConfigureAwait(false);
     }
 

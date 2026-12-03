@@ -225,6 +225,70 @@ object MqttBrokerRacer {
         return winner
     }
 
+    /**
+     * 多连接模式：并行连接全部接入点，收集所有在 10 秒内成功订阅的连接。
+     * 至少一条成功即可；失败的不影响其它连接。
+     */
+    fun connectAll(
+        clientPrefix: String,
+        topics: List<String>,
+        log: (String) -> Unit = {},
+        maxClients: Int = MqttEndpoints.default.size
+    ): List<Pair<Mqtt311Client, MqttEndpoint>> {
+        val endpoints = MqttEndpoints.default.take(maxClients)
+        val results = LinkedBlockingQueue<Pair<Mqtt311Client, MqttEndpoint>>(endpoints.size)
+        val stop = AtomicBoolean(false)
+        for (endpoint in endpoints) {
+            thread(name = "LumaCraft-MQTT-all", isDaemon = true) {
+                if (stop.get()) return@thread
+                val client = Mqtt311Client()
+                try {
+                    client.connect(
+                        endpoint.host,
+                        endpoint.port,
+                        "$clientPrefix-${SyncProtocol.randomHex(4)}",
+                        8000,
+                        endpoint.useTls
+                    )
+                    client.subscribe(topics, 8000)
+                    if (stop.get()) {
+                        client.close()
+                    } else {
+                        results.put(client to endpoint)
+                    }
+                } catch (e: Exception) {
+                    Log.i("MqttBrokerRacer", "$endpoint 连接失败：${e.message}")
+                    client.close()
+                }
+            }
+        }
+
+        val winners = ArrayList<Pair<Mqtt311Client, MqttEndpoint>>()
+        val deadline = System.currentTimeMillis() + 10_000
+        var remaining = endpoints.size
+        while (remaining > 0) {
+            val waitMs = (deadline - System.currentTimeMillis()).coerceAtLeast(1)
+            val result = try {
+                results.poll(waitMs, TimeUnit.MILLISECONDS)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+            remaining--
+            if (result != null) {
+                winners.add(result)
+            }
+            if (System.currentTimeMillis() >= deadline) break
+        }
+        stop.set(true)
+        if (winners.isEmpty()) {
+            throw IOException("公共 MQTT 中继不可用：所有 broker 均未响应")
+        }
+        log("MQTT 已连接 ${winners.size} 个 broker：" +
+            winners.joinToString("、") { it.second.toString() })
+        return winners
+    }
+
     private fun race(
         clientPrefix: String,
         topics: List<String>,
@@ -300,6 +364,30 @@ interface MqttPublisher {
     fun publish(topic: String, payload: ByteArray)
 
     fun close()
+}
+
+/**
+ * 多连接发布：数据帧按轮询分散到多个 broker，电脑在所有 broker 都有订阅，
+ * 收到乱序帧后由 LCT1 按 seq 重组。单条连接被限速时仍能叠加吞吐。
+ */
+class MultiMqttPublisher(private val clients: List<MqttPublisher>) : MqttPublisher {
+    private val counter = java.util.concurrent.atomic.AtomicInteger(0)
+
+    override fun publish(topic: String, payload: ByteArray) {
+        if (clients.isEmpty()) throw IOException("MQTT 未连接")
+        val index = Math.floorMod(counter.getAndIncrement(), clients.size)
+        clients[index].publish(topic, payload)
+    }
+
+    override fun close() {
+        for (client in clients) {
+            try {
+                client.close()
+            } catch (e: Exception) {
+                // 忽略单条连接关闭失败
+            }
+        }
+    }
 }
 
 /** 把 MQTT 报文伪装成可靠字节流，供 [SecureP2pClient] 的 LCP2 帧层使用。 */
@@ -601,14 +689,16 @@ object MqttTunnelConnector {
         val upTopic = MqttTunnelProtocol.upTopic(deviceId)
         val downTopic = MqttTunnelProtocol.downTopic(deviceId)
 
-        val (mqtt, endpoint) = try {
-            MqttBrokerRacer.connect("lumacraft-mt-ph", listOf(downTopic), log)
+        val pairs = try {
+            MqttBrokerRacer.connectAll("lumacraft-mt-ph", listOf(downTopic), log)
         } catch (e: Exception) {
             throw P2pConnectionException(
                 "公共 MQTT 中继不可用：${e.message ?: "所有 broker 均未响应"}",
                 e
             )
         }
+        val endpoint = pairs.first().second
+        val publisher = MultiMqttPublisher(pairs.map { it.first })
 
         var stream: MqttTunnelStream? = null
         try {
@@ -624,7 +714,8 @@ object MqttTunnelConnector {
                 "${endpoint.host}:${endpoint.port}"
             )
 
-            mqtt.startReadLoop { topic, payload ->
+            for ((client, _) in pairs) {
+            client.startReadLoop { topic, payload ->
                 if (topic != downTopic) return@startReadLoop
                 val frame = MqttTunnelProtocol.decodeFrame(key, topic, payload)
                     ?: return@startReadLoop
@@ -650,6 +741,7 @@ object MqttTunnelConnector {
                     }
                 }
             }
+            }
 
             val deadline = System.currentTimeMillis() + MqttTunnelProtocol.OPEN_TIMEOUT_MS
             while (System.currentTimeMillis() < deadline) {
@@ -657,7 +749,7 @@ object MqttTunnelConnector {
                 val open = MqttTunnelProtocol.encodeFrame(
                     key, upTopic, MqttTunnelProtocol.TYPE_OPEN, session, 0, 0, proposal
                 )
-                mqtt.publish(upTopic, open)
+                publisher.publish(upTopic, open)
                 if (accepted.await(MqttTunnelProtocol.OPEN_RETRY_MS, TimeUnit.MILLISECONDS)) {
                     break
                 }
@@ -673,7 +765,7 @@ object MqttTunnelConnector {
             val chunkSize = negotiated?.first ?: MqttTunnelProtocol.DEFAULT_CHUNK_SIZE
             val windowFrames = negotiated?.second ?: MqttTunnelProtocol.DEFAULT_WINDOW_FRAMES
             stream = MqttTunnelStream(
-                mqtt, upTopic, downTopic, key, session,
+                publisher, upTopic, downTopic, key, session,
                 onFault = { message -> log(message) },
                 initialChunkSize = chunkSize,
                 initialWindowFrames = windowFrames
@@ -695,7 +787,7 @@ object MqttTunnelConnector {
                 // 忽略。
             }
             try {
-                mqtt.close()
+                publisher.close()
             } catch (ignored: Exception) {
                 // 忽略。
             }

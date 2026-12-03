@@ -78,6 +78,17 @@ data class PcResultInfo(
     val displayName: String get() = fileName.ifBlank { id }
 }
 
+/** 电脑相册里的一张图片/视频。 */
+data class PcAlbumItem(
+    val id: String,
+    val name: String,
+    val size: Long,
+    val modifiedMs: Long,
+    val isVideo: Boolean
+) {
+    val displayName: String get() = name.ifBlank { id }
+}
+
 /** P2P 单文件处理阶段。 */
 enum class P2pStage(val label: String) {
     CONNECTING("连接电脑"),
