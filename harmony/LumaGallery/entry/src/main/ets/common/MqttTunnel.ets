@@ -210,6 +210,7 @@ export class MqttTunnelTransport {
   private sentFin: boolean = false;
   private lastFinSentMs: number = 0;
   private finRetries: number = 0;
+  private lastReceiveMs: number = Date.now();
   private closed: boolean = false;
   private faultText: string = '';
   private chunkSize: number = MQTT_TUNNEL_DEFAULT_CHUNK_SIZE;
@@ -260,6 +261,7 @@ export class MqttTunnelTransport {
     if (frame.session !== this.session || this.closed) {
       return;
     }
+    this.lastReceiveMs = Date.now();
     if (frame.type === MQTT_TUNNEL_TYPE_DATA) {
       this.handleData(frame.seq, frame.payload);
       await this.sendControl(MQTT_TUNNEL_TYPE_ACK, 0, this.recvNext);
@@ -413,6 +415,11 @@ export class MqttTunnelTransport {
       if (segment !== undefined) {
         await this.sendData(resend[i], segment.data);
       }
+    }
+    // 有未确认数据却 30 秒收不到任何帧：broker 半开或对端掉线。
+    if (this.unacked.size > 0 && now - this.lastReceiveMs > 30_000) {
+      this.fault('MQTT 中继 30 秒无响应，正在重连');
+      return;
     }
     if (this.sentFin && now - this.lastFinSentMs >= MQTT_TUNNEL_RETRANSMIT_MS) {
       if (this.finRetries++ >= MQTT_TUNNEL_MAX_RETRIES) {

@@ -282,12 +282,25 @@ public sealed class Lut3D
         return new Lut3D(size.Value, [.. values], min, max, title);
     }
 
-    /// <summary>从磁盘读取并解析 .cube 文件。</summary>
+    /// <summary>是否为本程序支持的 3D LUT 文件扩展名（.cube / .look）。</summary>
+    public static bool IsSupportedExtension(string path)
+    {
+        string extension = Path.GetExtension(path);
+        return extension.Equals(".cube", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".look", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>从磁盘读取并解析 .cube / .look 文件。</summary>
     public static Lut3D LoadFile(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
             throw new LutFormatException("LUT 文件路径为空。");
+        }
+
+        if (!IsSupportedExtension(path))
+        {
+            throw new LutFormatException("仅支持 .cube 或 .look 3D LUT 文件。");
         }
 
         try

@@ -1178,7 +1178,7 @@ class SyncActivity : AppCompatActivity() {
                         stage = P2pStage.CONNECTING,
                         fraction = 0f
                     )
-                    val client = try {
+                    var client = try {
                         obtainP2pClient()
                     } catch (e: CancellationException) {
                         throw e
@@ -1195,28 +1195,48 @@ class SyncActivity : AppCompatActivity() {
                         client.peerName.ifBlank { "PC" }
                     )
                     try {
-                        client.processPhoto(
-                            uri = item.uri,
-                            fileName = name,
-                            workflowId = workflow.id
-                        ) { stage, fraction ->
-                            runOnUiThread {
-                                if (!isFinishing && !isDestroyed && p2pProcessing) {
-                                    renderP2pProgress(
-                                        current = index + 1,
-                                        total = items.size,
-                                        fileName = name,
-                                        stage = stage,
-                                        fraction = fraction
-                                    )
+                    var retries = 0
+                    var processed = false
+                    while (!processed) {
+                        try {
+                            client.processPhoto(
+                                uri = item.uri,
+                                fileName = name,
+                                workflowId = workflow.id
+                            ) { stage, fraction ->
+                                runOnUiThread {
+                                    if (!isFinishing && !isDestroyed && p2pProcessing) {
+                                        renderP2pProgress(
+                                            current = index + 1,
+                                            total = items.size,
+                                            fileName = name,
+                                            stage = stage,
+                                            fraction = fraction
+                                        )
+                                    }
                                 }
                             }
+                            processed = true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: P2pRemoteException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // 网络/隧道中断：重连后重发 PUT_BEGIN，电脑按 transferId 从 .part 续传。
+                            if (retries >= 3) throw e
+                            retries++
+                            binding.p2pStatusText.text =
+                                getString(R.string.sync_p2p_stage_reconnect)
+                            client.close()
+                            if (p2pClient === client) p2pClient = null
+                            client = obtainP2pClient()
                         }
-                        saved++
-                        manager.recordProcessedJob(client.lastJob)
-                        item.candidate?.let {
-                            manager.markPhotoProcessed(client.lastJob, it)
-                        }
+                    }
+                    saved++
+                    manager.recordProcessedJob(client.lastJob)
+                    item.candidate?.let {
+                        manager.markPhotoProcessed(client.lastJob, it)
+                    }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: P2pRemoteException) {

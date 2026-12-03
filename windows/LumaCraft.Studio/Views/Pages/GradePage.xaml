@@ -301,7 +301,7 @@
 
                         <!-- LUT / 滤镜 -->
                         <controls:GradeSection Title="LUT / 滤镜"
-                                               Description="内置预设或导入 .cube（复制到 %LOCALAPPDATA%\LumaCraft\luts）；强度 0 表示关闭。">
+                                               Description="内置预设或导入 .cube/.look（复制到 %LOCALAPPDATA%\LumaCraft\luts）；强度 0 表示关闭。">
                             <controls:GradeSection.SectionContent>
                                 <StackPanel>
                                     <Grid>
@@ -314,7 +314,7 @@
                                                   SelectedItem="{Binding Grade.SelectedLut, Mode=TwoWay}" />
                                         <Button Grid.Column="1"
                                                 Style="{StaticResource SecondaryButton}"
-                                                Content="导入 .cube"
+                                                Content="导入 .cube / .look"
                                                 Margin="6,0,0,0"
                                                 Click="ImportLut_Click" />
                                     </Grid>

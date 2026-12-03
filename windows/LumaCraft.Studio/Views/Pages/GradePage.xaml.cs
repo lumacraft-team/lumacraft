@@ -91,7 +91,7 @@ public partial class GradePage : UserControl
         var dialog = new OpenFileDialog
         {
             Title = "导入 3D LUT",
-            Filter = "Adobe Cube LUT|*.cube|所有文件|*.*",
+            Filter = "3D LUT (*.cube;*.look)|*.cube;*.look|Adobe Cube LUT|*.cube|SpeedGrade Look|*.look|所有文件|*.*",
             CheckFileExists = true,
             Multiselect = false
         };

@@ -272,6 +272,7 @@ public sealed class MqttTunnelStream : Stream
     private bool _sentFin;
     private long _lastFinSentMs;
     private int _finRetries;
+    private long _lastReceiveMs = Environment.TickCount64;
     private Exception? _fault;
     private int _disposed;
 
@@ -324,6 +325,7 @@ public sealed class MqttTunnelStream : Stream
             return;
         }
 
+        Interlocked.Exchange(ref _lastReceiveMs, Environment.TickCount64);
         switch (frame.Type)
         {
             case MqttTunnelProtocol.TypeData:
@@ -614,6 +616,23 @@ public sealed class MqttTunnelStream : Stream
                     Fault(ex);
                     break;
                 }
+            }
+
+            // 有未确认数据却 30 秒收不到任何帧：broker 半开或对端已掉线。
+            // 必须主动失败，让上层重连并按 .part 续传，而不是无限等待。
+            bool stalled;
+            lock (_stateLock)
+            {
+                stalled = _unacked.Count > 0 &&
+                    now - Interlocked.Read(ref _lastReceiveMs) > 30_000;
+            }
+
+            if (stalled)
+            {
+                Fault(new P2PProtocolException(
+                    "mqtt_tunnel_stalled",
+                    "MQTT 中继 30 秒无响应，正在重连。"));
+                break;
             }
 
             if (_sentFin &&

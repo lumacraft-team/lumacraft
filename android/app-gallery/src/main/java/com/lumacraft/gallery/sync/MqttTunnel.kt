@@ -330,6 +330,8 @@ class MqttTunnelStream(
     private var sentFin = false
     private var lastFinSentMs = 0L
     private var finRetries = 0
+    @Volatile
+    private var lastReceiveMs = System.currentTimeMillis()
 
     init {
         timer.scheduleAtFixedRate({ tick() }, 200, 200, TimeUnit.MILLISECONDS)
@@ -337,6 +339,7 @@ class MqttTunnelStream(
 
     fun handleFrame(frame: MqttTunnelFrame) {
         if (frame.session != session) return
+        lastReceiveMs = System.currentTimeMillis()
         when (frame.type) {
             MqttTunnelProtocol.TYPE_DATA -> handleData(frame.seq, frame.payload)
             MqttTunnelProtocol.TYPE_ACK -> handleAck(frame.ack)
@@ -432,6 +435,15 @@ class MqttTunnelStream(
                 fault(e)
                 return
             }
+        }
+        // 有未确认数据却 30 秒收不到任何帧：broker 半开或对端掉线。
+        // 主动失败让上层重连，按 .part 续传。
+        val stalled = synchronized(stateLock) {
+            unacked.isNotEmpty() && now - lastReceiveMs > 30_000
+        }
+        if (stalled) {
+            fault(IOException("MQTT 中继 30 秒无响应，正在重连"))
+            return
         }
         if (sentFin && now - lastFinSentMs >= MqttTunnelProtocol.RETRANSMIT_TIMEOUT_MS) {
             if (finRetries++ >= MqttTunnelProtocol.MAX_RETRIES) return

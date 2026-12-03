@@ -310,6 +310,7 @@
     <string name="sync_p2p_stage_relay">正在尝试自建中继…</string>
     <string name="sync_p2p_stage_discover">正在重新发现电脑…</string>
     <string name="sync_p2p_stage_mqtt">正在尝试公共 MQTT 中继…</string>
+    <string name="sync_p2p_stage_reconnect">连接中断，正在重连并续传…</string>
     <string name="sync_p2p_status_connected">已连接：%1$s</string>
     <string name="sync_p2p_status_failed">连接失败：%1$s</string>
     <string name="sync_p2p_status_no_key">电脑处理通道不可用，请重新配对电脑</string>

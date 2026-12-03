@@ -62,33 +62,40 @@ public sealed class LutNode : IWorkflowNode
             return preset;
         }
 
-        string stem = name.EndsWith(".cube", StringComparison.OrdinalIgnoreCase) ? name[..^5] : name;
+        string stem = name.EndsWith(".cube", StringComparison.OrdinalIgnoreCase) ||
+                      name.EndsWith(".look", StringComparison.OrdinalIgnoreCase)
+            ? name[..^5]
+            : name;
         if (LutPresets.TryCreate(stem, out preset) && preset is not null)
         {
             return preset;
         }
 
-        // 2) 文件：绝对路径或按搜索目录解析
+        // 2) 文件：绝对路径或按搜索目录解析；无扩展名时依次尝试 .cube / .look
+        string[] fileNames = Lut3D.IsSupportedExtension(name)
+            ? [name]
+            : [name + ".cube", name + ".look"];
         var candidates = new List<string>();
         if (Path.IsPathRooted(name))
         {
             candidates.Add(name);
         }
+        else if (lutDirectories.Count == 0)
+        {
+            candidates.AddRange(fileNames);
+        }
         else
         {
-            string fileName = name.EndsWith(".cube", StringComparison.OrdinalIgnoreCase) ? name : name + ".cube";
-            if (lutDirectories.Count == 0)
+            foreach (string directory in lutDirectories)
             {
-                candidates.Add(fileName);
-            }
-            else
-            {
-                foreach (string directory in lutDirectories)
+                if (string.IsNullOrWhiteSpace(directory))
                 {
-                    if (!string.IsNullOrWhiteSpace(directory))
-                    {
-                        candidates.Add(Path.Combine(directory, fileName));
-                    }
+                    continue;
+                }
+
+                foreach (string fileName in fileNames)
+                {
+                    candidates.Add(Path.Combine(directory, fileName));
                 }
             }
         }

@@ -31,6 +31,9 @@ class Mqtt311Client : MqttPublisher {
     @Volatile
     private var readThread: Thread? = null
 
+    @Volatile
+    private var keepAliveThread: Thread? = null
+
     fun connect(
         host: String,
         port: Int,
@@ -78,6 +81,34 @@ class Mqtt311Client : MqttPublisher {
             close()
             throw IOException("MQTT CONNACK 失败")
         }
+        startKeepAlive()
+    }
+
+    /**
+     * CONNECT 里声明了 60 秒 keepalive；MQTT 3.1.1 要求客户端在空闲时主动发 PINGREQ。
+     * 电脑处理 AI 工作流可能几分钟没有数据，不发 PING 会被 broker 断线，
+     * 结果回传就会“传输失败”。
+     */
+    private fun startKeepAlive() {
+        if (keepAliveThread != null) return
+        val thread = Thread({
+            while (!closed) {
+                try {
+                    Thread.sleep(30_000)
+                } catch (e: InterruptedException) {
+                    break
+                }
+                if (closed) break
+                try {
+                    send(byteArrayOf(0xC0.toByte(), 0x00))
+                } catch (e: Exception) {
+                    break
+                }
+            }
+        }, "LumaCraft-MQTT-Ping")
+        thread.isDaemon = true
+        keepAliveThread = thread
+        thread.start()
     }
 
     fun subscribe(topics: List<String>, timeoutMs: Int = 6000) {
@@ -258,6 +289,9 @@ class Mqtt311Client : MqttPublisher {
 
     override fun close() {
         closed = true
+        val ping = keepAliveThread
+        keepAliveThread = null
+        ping?.interrupt()
         try {
             socket?.close()
         } catch (e: Exception) {

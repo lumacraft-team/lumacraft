@@ -59,8 +59,11 @@ public sealed class ParameterViewModel : ObservableObject
         }
     }
 
-    /// <summary>严格选项参数使用下拉框；可自定义选项（如 LUT 文件名）使用文本框。</summary>
-    public bool UseChoiceEditor => Kind == ParameterKind.Choice && !_descriptor.AllowCustom;
+    /// <summary>选项参数使用下拉框；可自定义选项（如 LUT 文件名）允许在下拉框里直接输入。</summary>
+    public bool UseChoiceEditor => Kind == ParameterKind.Choice;
+
+    /// <summary>可自定义选项：下拉框可编辑，用于输入 .cube 文件名或路径。</summary>
+    public bool AllowCustom => _descriptor.AllowCustom;
 
     public bool UseTextEditor => Kind != ParameterKind.Boolean && !UseChoiceEditor;
 

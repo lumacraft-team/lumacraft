@@ -68,7 +68,9 @@
                 <TextBlock Text="{Binding Label}" Style="{StaticResource LabelText}" />
                 <ComboBox Style="{StaticResource LumaComboBox}"
                           ItemsSource="{Binding Options}"
-                          SelectedItem="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                          Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                          IsEditable="{Binding AllowCustom}"
+                          IsTextSearchEnabled="True"
                           Margin="0,4,0,0"
                           ToolTip="{Binding EditorHint}" />
                 <TextBlock Text="{Binding EditorHint}"

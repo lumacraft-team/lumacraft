@@ -579,9 +579,9 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             throw new InvalidOperationException($"LUT 文件不存在：{sourcePath}");
         }
 
-        if (!string.Equals(Path.GetExtension(sourcePath), ".cube", StringComparison.OrdinalIgnoreCase))
+        if (!Lut3D.IsSupportedExtension(sourcePath))
         {
-            throw new InvalidOperationException("仅支持 Adobe .cube 3D LUT 文件。");
+            throw new InvalidOperationException("仅支持 .cube / .look 3D LUT 文件。");
         }
 
         // 校验失败会抛出 LutFormatException（消息面向用户），不会复制坏文件。
@@ -1465,24 +1465,35 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         {
             string stem = trimmed.EndsWith(".cube", StringComparison.OrdinalIgnoreCase)
                 ? trimmed[..^5]
-                : trimmed;
+                : trimmed.EndsWith(".look", StringComparison.OrdinalIgnoreCase)
+                    ? trimmed[..^5]
+                    : trimmed;
             if (LutPresets.TryCreate(stem, out preset) && preset is not null)
             {
                 lut = preset;
             }
             else
             {
-                string fileName = trimmed.EndsWith(".cube", StringComparison.OrdinalIgnoreCase)
-                    ? trimmed
-                    : trimmed + ".cube";
-                string path = Path.IsPathRooted(trimmed)
-                    ? trimmed
-                    : Path.Combine(AppPaths.LutDirectory, fileName);
+                var fileNames = Lut3D.IsSupportedExtension(trimmed)
+                    ? new[] { trimmed }
+                    : new[] { trimmed + ".cube", trimmed + ".look" };
+                string? path = null;
+                foreach (string fileName in fileNames)
+                {
+                    string candidate = Path.IsPathRooted(trimmed)
+                        ? trimmed
+                        : Path.Combine(AppPaths.LutDirectory, fileName);
+                    if (File.Exists(candidate))
+                    {
+                        path = candidate;
+                        break;
+                    }
+                }
 
-                if (!File.Exists(path))
+                if (path is null)
                 {
                     throw new InvalidOperationException(
-                        $"找不到 LUT“{trimmed}”；请先导入 .cube 或选择内置预设。");
+                        $"找不到 LUT“{trimmed}”；请先导入 .cube/.look 或选择内置预设。");
                 }
 
                 lut = Lut3D.LoadFile(path);
@@ -1514,7 +1525,8 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             if (Directory.Exists(AppPaths.LutDirectory))
             {
                 foreach (string file in Directory
-                             .EnumerateFiles(AppPaths.LutDirectory, "*.cube", SearchOption.TopDirectoryOnly)
+                             .EnumerateFiles(AppPaths.LutDirectory, "*.*", SearchOption.TopDirectoryOnly)
+                             .Where(Lut3D.IsSupportedExtension)
                              .OrderBy(static path => path, StringComparer.OrdinalIgnoreCase))
                 {
                     string name = Path.GetFileName(file);
