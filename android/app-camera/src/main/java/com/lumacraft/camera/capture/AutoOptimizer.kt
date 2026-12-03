@@ -8,6 +8,8 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
 import android.os.SystemClock
+import com.lumacraft.camera.ai.AiAdaptiveLut
+import com.lumacraft.camera.ai.AiLook
 import com.lumacraft.camera.ai.SceneAnalyzer
 import com.lumacraft.camera.ai.SceneResult
 import com.lumacraft.camera.ai.SceneStats
@@ -83,13 +85,13 @@ object AutoOptimizer {
      * AI 增强参数（`_AI` 副本）。为 null 时 [optimize] 与原有 `_AUTO` 行为完全一致。
      *
      * @property sceneHint 预览端场景分类；成片重新分类失败时作为兜底
-     * @property lut 场景 LUT；为空时仍执行自动修补/色调/色彩，只是不套 LUT
-     * @property lutStrength LUT 混合强度 0..1
+     * @property look AI 智能风格；非空时用成片自身统计动态生成 LUT
+     * @property lutStrength 动态 LUT 的混合强度 0..1（对应相机强度滑条）
      * @property presetId LUT 预设 id，仅写入参数快照
      */
     data class AiOptions(
         val sceneHint: SceneType? = null,
-        val lut: Lut3D? = null,
+        val look: AiLook? = null,
         val lutStrength: Float = 0f,
         val presetId: String? = null
     )
@@ -174,8 +176,20 @@ object AutoOptimizer {
             } else {
                 null
             }
-            val tuning = aiScene?.let { AiEnhanceProfile.tuningFor(it) }
+            val tuning = aiScene?.let { AiEnhanceProfile.tuningFor(it, ai?.look) }
             if (aiScene != null) reasons.add("ai_scene_${aiScene.name.lowercase()}")
+            // AI 智能风格：LUT 不信预览端结果，按成片自身统计重新生成。
+            val dynamicLut = if (ai?.look != null) {
+                AiAdaptiveLut.build(
+                    look = ai.look,
+                    stats = measuredScene?.stats ?: AiAdaptiveLut.NEUTRAL_STATS,
+                    scene = aiScene ?: SceneType.OTHER
+                ).also {
+                    reasons.add("ai_dynamic_lut_${ai.look.presetId}")
+                }
+            } else {
+                null
+            }
 
             // ---- 参数回退：CaptureMetadata → EXIF → 安全默认值 ----------------
             val isoValue = metadata.iso ?: exif?.iso
@@ -201,7 +215,8 @@ object AutoOptimizer {
             if (evValue == null) reasons.add("exposure_compensation_default_0")
             // 统计量只做一次降采样遍历：98% 分位高光 + 灰世界均值 + AI 输出曲线分位。
             val stats = withContext(Dispatchers.Default) { analyzeStats(working) }
-            val aiExposureBias = if (tuning != null) {
+            // 动态 LUT 已包含曝光/对比/饱和度/色温，传统自适应曲线不再重复施加。
+            val aiExposureBias = if (tuning != null && ai?.look == null) {
                 AiEnhanceProfile.adaptiveExposureBias(stats.p50Srgb, aiScene ?: SceneType.OTHER)
             } else {
                 0f
@@ -266,8 +281,9 @@ object AutoOptimizer {
                 // JPEG 已由 ISP 应用过该增益；再次相乘会二次偏色，只记录用于诊断。
                 reasons.add("camera_wb_gains_recorded_not_reapplied")
             }
-            // 输出 S 曲线：只对成片统计生效，`_AUTO` 保持原线性色调映射。
-            val postCurve = tuning?.let {
+            // 输出 S 曲线：只对成片统计生效，`_AUTO` 保持原线性色调映射；
+            // AI 智能风格的曲线已写入动态 LUT，不再叠加。
+            val postCurve = tuning?.takeIf { ai?.look == null }?.let {
                 val contrast = AiEnhanceProfile.adaptiveContrast(
                     it.contrast, stats.p01Srgb, stats.p99Srgb
                 )
@@ -357,10 +373,10 @@ object AutoOptimizer {
                         wb = wbGains,
                         sharpenAmount = sharpenAmount,
                         postCurve = postCurve,
-                        vibrance = tuning?.vibrance ?: 0f,
+                        vibrance = if (ai?.look != null) 0f else tuning?.vibrance ?: 0f,
                         skinProtection = tuning?.skinProtection ?: 0f,
-                        lut = ai?.lut,
-                        lutStrength = ai?.lutStrength ?: 0f
+                        lut = dynamicLut,
+                        lutStrength = if (dynamicLut != null) ai?.lutStrength ?: 0f else 0f
                     ) { progress ->
                         onProgress(0.32f + 0.58f * progress)
                     }.also { processedHolder = it }
@@ -1310,7 +1326,7 @@ object AutoOptimizer {
         if (rotationApplied) applied.put("roll_crop")
         if (aiScene != null && tuning != null) {
             applied.put("ai_enhance")
-            if (ai?.lut != null && (ai.lutStrength > 0.001f)) applied.put("lut")
+            if (ai?.look != null && ai.lutStrength > 0.001f) applied.put("dynamic_lut")
             if (tuning.vibrance > 0.0001f) applied.put("vibrance")
             if (tuning.clarity > 0.0001f) applied.put("clarity")
         }
@@ -1367,8 +1383,12 @@ object AutoOptimizer {
             ai?.presetId?.takeIf { it.isNotBlank() }?.let {
                 aiJson.put("lutPreset", it)
             }
+            ai?.look?.let {
+                aiJson.put("aiLook", it.presetId)
+            }
             aiJson.put("lutStrength", (ai?.lutStrength ?: 0f).toDouble())
-            aiJson.put("lutApplied", ai?.lut != null && (ai.lutStrength > 0.001f))
+            aiJson.put("lutApplied", ai?.look != null && ai.lutStrength > 0.001f)
+            aiJson.put("dynamicLut", ai?.look != null)
             profile.put("ai", aiJson)
         }
 

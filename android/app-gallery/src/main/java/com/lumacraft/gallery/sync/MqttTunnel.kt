@@ -361,22 +361,52 @@ data class MqttTunnelFrame(
 
 /** 发布能力；测试可注入内存实现，生产使用 Mqtt311Client。 */
 interface MqttPublisher {
+    /** 至少一条底层连接可用。 */
+    val isHealthy: Boolean
+
     fun publish(topic: String, payload: ByteArray)
 
     fun close()
 }
 
 /**
- * 多连接发布：数据帧按轮询分散到多个 broker，电脑在所有 broker 都有订阅，
- * 收到乱序帧后由 LCT1 按 seq 重组。单条连接被限速时仍能叠加吞吐。
+ * 多连接发布：数据帧在健康连接间轮询，电脑在所有 broker 都有订阅，
+ * 收到乱序帧后由 LCT1 按 seq 重组。
+ *
+ * 健壮性约定（1.3.0）：
+ * - 任意一条连接可用就算在线；单条 broker 掉线不会中断传输；
+ * - 轮询命中死连接时自动跳过并改走下一条健康连接（该帧立即重新分配）；
+ * - 发送失败会把该连接标记为不可用并关闭，后续帧只走存活路径；
+ * - 只有全部连接都不可用时才抛出，交给上层按 .part 续传重建。
  */
 class MultiMqttPublisher(private val clients: List<MqttPublisher>) : MqttPublisher {
     private val counter = java.util.concurrent.atomic.AtomicInteger(0)
 
+    override val isHealthy: Boolean
+        get() = clients.any { it.isHealthy }
+
     override fun publish(topic: String, payload: ByteArray) {
         if (clients.isEmpty()) throw IOException("MQTT 未连接")
-        val index = Math.floorMod(counter.getAndIncrement(), clients.size)
-        clients[index].publish(topic, payload)
+        val count = clients.size
+        val start = Math.floorMod(counter.getAndIncrement(), count)
+        var lastError: IOException? = null
+        for (offset in 0 until count) {
+            val client = clients[(start + offset) % count]
+            if (!client.isHealthy) continue
+            try {
+                client.publish(topic, payload)
+                return
+            } catch (e: Exception) {
+                // 该路已失效：关闭并将其从后续轮询中剔除，立即尝试下一路。
+                lastError = if (e is IOException) e else IOException(e)
+                try {
+                    client.close()
+                } catch (ignored: Exception) {
+                    // 忽略单条连接关闭失败
+                }
+            }
+        }
+        throw lastError ?: IOException("MQTT 所有连接均不可用")
     }
 
     override fun close() {
@@ -433,6 +463,10 @@ class MqttTunnelStream(
     init {
         timer.scheduleAtFixedRate({ tick() }, 200, 200, TimeUnit.MILLISECONDS)
     }
+
+    /** 任意路径仍可用即视为在线；全部失效才会 fault。 */
+    val isOpen: Boolean
+        get() = !closed.get() && faultRef.get() == null
 
     fun handleFrame(frame: MqttTunnelFrame) {
         if (frame.session != session) return

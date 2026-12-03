@@ -96,6 +96,19 @@ magic "LCT1"(4) | version(1) | nonce(12) | AES-256-GCM 密文 | tag(16)
 
 三端协议一致；Android 与 Windows 各自有帧编解码、双向传输、丢包重传测试。
 
+## 5.1 多路健壮性（1.3.0）
+
+- **任意一路可用即在线**：手机同时保持最多 4 条 broker 连接，单条断开不会让隧道 fault；
+- **发送失败立即换路**：轮询命中死连接时，发布器关闭该连接并立即改走下一条健康连接；
+  只有全部连接都不可用时才抛错，交给上层按 `.part` 续传重建；
+- **电脑按来源回发**：Windows 记录每帧到达的 broker，ACK/结果优先从同一条回发；
+  该 broker 掉线后选路器自动切换到其他健康连接（轮询起点错开），不再死守手机声明的单一路径；
+- **重传可换路**：未确认帧的重传走当前健康连接，不绑定首次发送的 broker；
+- **状态语义**：`connected` 只在所有路径失效（fault）时变为离线，单条 broker 断开不改变 UI 状态；
+- Windows 连接池每 5 秒自动重连死链路；Android / Harmony 在隧道整体失效后由上层重连全部 broker。
+
+协议不变：LCT1 帧的 `seq` 是流级偏移，接收端本就能按 `seq` 重组乱序/跨 broker 到达的帧。
+
 ## 6. 验证
 
 - Windows：`dotnet test --filter FullyQualifiedName~MqttTunnel`（4 项）；

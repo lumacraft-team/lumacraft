@@ -40,6 +40,7 @@
 | [release-notes-1.2.5.md](release-notes-1.2.5.md) | v1.2.5 发行说明：电脑结果持久化与手机重新下载、compress 节点、调色页导出压缩 | 全员/发布 |
 | [release-notes-1.2.6.md](release-notes-1.2.6.md) | v1.2.6 发行说明：ACK/结果只发手机所在 broker、回传失败与处理失败分离、相册相机可见性 | 全员/发布 |
 | [release-notes-1.2.7.md](release-notes-1.2.7.md) | v1.2.7 发行说明：多连接并行、60 秒恢复续传、平滑进度、电脑相册下载、远程处理入口 | 全员/发布 |
+| [release-notes-1.3.0.md](release-notes-1.3.0.md) | v1.3.0 发行说明：AI 智能 LUT 动态风格、多路传输换路、十字水平仪平滑、Windows 去光晕/过曝节点 | 全员/发布 |
 | [known-issues.md](known-issues.md) | 已知限制与后续路线（诚实披露） | 全员 |
 | [testing.md](testing.md) | 测试分层（单元/构建/集成/真实端到端/模拟器/华为云）与当前状态 | 开发/测试 |
 

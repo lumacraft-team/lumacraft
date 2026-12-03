@@ -467,7 +467,11 @@ public static class NodeTypeSchema
             descriptors, "watermarkRemoval", "AI 去水印", "", "#F43F5E", "AI 增强",
             "LaMa 图像修复：按右下角/底部/自定义矩形/OCR 文字框生成掩膜并擦除水印；需下载 LaMa 模型。");
         AddCoreNode(
-            descriptors, "ocrDocument", "OCR 文字提取", "", "#0EA5E9", "AI 增强",
+            descriptors, "glareRemoval", "去光晕/过曝", "◈", "#FBBF24", "AI 增强",
+            "IAT 曝光校正模型恢复过曝/欠曝，眩光与死白区域交给 LaMa 修复；" +
+            "两个模型都缺失时退化为保守高光压暗。需在模型管理器下载 iat-exposure 与 LaMa。");
+        AddCoreNode(
+            descriptors, "ocrDocument", "OCR 文字提取", " ", "#0EA5E9", "AI 增强",
             "识别图片文字并写出独立的 txt / md / docx 文档；文档与图片输出互不依赖。");
         AddCoreNode(
             descriptors, "segmentSubject", "主体分割", "", "#2DD4BF", "AI 增强",

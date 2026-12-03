@@ -3,6 +3,9 @@ package com.lumacraft.camera.lut
 import android.util.LruCache
 import androidx.annotation.StringRes
 import com.lumacraft.camera.R
+import com.lumacraft.camera.ai.AiAdaptiveLut
+import com.lumacraft.camera.ai.AiLook
+import com.lumacraft.camera.ai.SceneType
 import com.lumacraft.shared.color.LogProfile
 import com.lumacraft.shared.color.LogProfiles
 import com.lumacraft.shared.lut.Lut3D
@@ -17,6 +20,8 @@ import kotlin.math.pow
  * 所有风格均由通用色彩公式生成，不复刻任何第三方付费预设的名称或数据。
  */
 enum class LutCategory(@StringRes val titleRes: Int) {
+    /** AI 智能风格：每个风格都会按实时场景统计动态生成 LUT，而非固定参数。 */
+    AI(R.string.lut_category_ai),
     HOT(R.string.lut_category_hot),
     PORTRAIT(R.string.lut_category_portrait),
     LANDSCAPE(R.string.lut_category_landscape),
@@ -44,9 +49,12 @@ data class CameraLutPreset(
     val restore: Boolean,
     val swatchColors: IntArray,
     /** 非空表示这是 Log 还原工具，LUT 由 shared [LogProfiles] 的近似曲线生成。 */
-    val logProfile: LogProfile? = null
+    val logProfile: LogProfile? = null,
+    /** 非空表示这是 AI 智能风格：LUT 会按实时场景统计动态重建。 */
+    val aiLook: AiLook? = null
 ) {
     val isIdentity: Boolean get() = id == CameraLutCatalog.IDENTITY
+    val isAi: Boolean get() = aiLook != null
 }
 
 /** LUT 风格参数：越靠后的处理越接近最终输出。 */
@@ -71,7 +79,8 @@ private data class PresetSpec(
     val description: String,
     val style: LutStyle,
     val restore: Boolean = false,
-    val logProfile: LogProfile? = null
+    val logProfile: LogProfile? = null,
+    val aiLook: AiLook? = null
 )
 
 class CameraLutCatalog {
@@ -112,7 +121,8 @@ class CameraLutCatalog {
             restore = spec.restore || spec.logProfile != null,
             swatchColors = spec.logProfile?.let { buildLogSwatch(it) }
                 ?: buildSwatch(spec.style),
-            logProfile = spec.logProfile
+            logProfile = spec.logProfile,
+            aiLook = spec.aiLook
         )
     }
 
@@ -120,6 +130,7 @@ class CameraLutCatalog {
 
     /** 分类条顺序：热门 → 各主分类 → 收藏。 */
     val filterCategories: List<LutCategory> = listOf(
+        LutCategory.AI,
         LutCategory.HOT,
         LutCategory.PORTRAIT,
         LutCategory.LANDSCAPE,
@@ -145,7 +156,8 @@ class CameraLutCatalog {
     fun presetsFor(category: LutCategory, favorites: Set<String>): List<CameraLutPreset> {
         return when (category) {
             LutCategory.HOT -> presets
-                .filter { it.isIdentity || it.popularity >= HOT_POPULARITY_THRESHOLD }
+                // AI 风格只在「AI 智能」分类出现，不挤占热门/收藏列表。
+                .filter { !it.isAi && (it.isIdentity || it.popularity >= HOT_POPULARITY_THRESHOLD) }
                 .sortedWith(
                     compareByDescending<CameraLutPreset> { it.popularity }
                         .thenBy { it.displayName }
@@ -169,13 +181,17 @@ class CameraLutCatalog {
             lutCache.get(preset.id)?.let { return it }
         }
         val profile = preset.logProfile
-        val generated = if (profile != null) {
+        val spec = specsById[preset.id]
+            ?: throw IllegalArgumentException("未知 LUT 预设：${preset.id}")
+        val generated = when {
+            spec.aiLook != null -> AiAdaptiveLut.build(
+                spec.aiLook,
+                AiAdaptiveLut.NEUTRAL_STATS,
+                SceneType.OTHER
+            )
             // Log 还原工具：shared 的公开公式反解 + Rec.709 编码（近似，非厂商官方 LUT）。
-            LogProfiles.generateLut(profile, PRESET_SIZE)
-        } else {
-            val spec = specsById[preset.id]
-                ?: throw IllegalArgumentException("未知 LUT 预设：${preset.id}")
-            generate(spec.style)
+            profile != null -> LogProfiles.generateLut(profile, PRESET_SIZE)
+            else -> generate(spec.style)
         }
         synchronized(lutCache) {
             lutCache.put(preset.id, generated)
@@ -327,7 +343,19 @@ class CameraLutCatalog {
 
     private fun buildSpecs(): List<PresetSpec> {
         val identity = LutStyle()
-        return listOf(
+        // AI 智能风格：LUT 在运行时按场景统计重建；这里只登记预设与基础说明。
+        val aiSpecs = AiLook.entries.map { look ->
+            PresetSpec(
+                id = look.presetId,
+                name = look.displayName,
+                category = LutCategory.AI,
+                popularity = 100,
+                description = look.description,
+                style = identity,
+                aiLook = look
+            )
+        }
+        return aiSpecs + listOf(
             PresetSpec(
                 IDENTITY, "原始", null, 100,
                 "不应用 LUT，保留相机原始色彩", identity

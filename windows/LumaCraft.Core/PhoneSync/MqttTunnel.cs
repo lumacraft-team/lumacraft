@@ -289,6 +289,8 @@ public sealed class MqttTunnelStream : Stream
     private readonly Func<ValueTask>? _onDispose;
     private readonly string? _targetHost;
     private readonly int _targetPort;
+    private volatile string? _replyHost;
+    private volatile int _replyPort;
     private readonly Channel<byte[]> _readQueue = Channel.CreateBounded<byte[]>(
         new BoundedChannelOptions(64)
         {
@@ -328,7 +330,9 @@ public sealed class MqttTunnelStream : Stream
         int chunkSize = MqttTunnelProtocol.DefaultChunkSize,
         int windowFrames = MqttTunnelProtocol.DefaultWindowFrames,
         string? targetHost = null,
-        int targetPort = 0)
+        int targetPort = 0,
+        string? replyHost = null,
+        int replyPort = 0)
     {
         _mqtt = mqtt;
         _sendTopic = sendTopic;
@@ -341,11 +345,22 @@ public sealed class MqttTunnelStream : Stream
         _windowFrames = Math.Clamp(windowFrames, 1, MqttTunnelProtocol.MaxWindowFrames);
         _targetHost = targetHost;
         _targetPort = targetPort;
+        _replyHost = replyHost;
+        _replyPort = replyPort;
         _window = new SemaphoreSlim(_windowFrames, _windowFrames);
         _timerTask = Task.Run(TimerLoopAsync);
     }
 
     public uint Session => _session;
+
+    /// <summary>
+    /// 会话是否仍然活跃：未 fault，且最近 8 秒内收到过任意帧。
+    /// 用于 OPEN 冲突判定：并行建链中落败的一方不得挤掉健康会话。
+    /// </summary>
+    public bool IsAlive =>
+        Volatile.Read(ref _fault) is null &&
+        Volatile.Read(ref _disposed) == 0 &&
+        Environment.TickCount64 - Interlocked.Read(ref _lastReceiveMs) < 8_000;
 
     /// <summary>本会话协商后的分片大小（字节）。</summary>
     public int ChunkSize => _chunkSize;
@@ -363,11 +378,23 @@ public sealed class MqttTunnelStream : Stream
     }
 
     /// <summary>由底层 MQTT 读取循环调用；测试可直接注入帧。</summary>
-    public void HandleFrame(MqttTunnelFrame frame)
+    public void HandleFrame(MqttTunnelFrame frame) => HandleFrame(frame, null);
+
+    /// <summary>
+    /// 处理来自任意 broker 的帧。source 记录该帧的到达 broker，
+    /// 后续 ACK/结果优先从同一 broker 回发；该 broker 掉线时选路器自动切换。
+    /// </summary>
+    public void HandleFrame(MqttTunnelFrame frame, MqttEndpoint? source)
     {
         if (frame.Session != _session)
         {
             return;
+        }
+
+        if (source is { } endpoint)
+        {
+            _replyHost = endpoint.Host;
+            _replyPort = endpoint.Port;
         }
 
         Interlocked.Exchange(ref _lastReceiveMs, Environment.TickCount64);
@@ -578,12 +605,17 @@ public sealed class MqttTunnelStream : Stream
     public override void Write(byte[] buffer, int offset, int count) =>
         WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
 
-    /// <summary>已协商目标 broker 时只发那一条连接，避免等 4 条连接里的最慢一条。</summary>
+    /// <summary>
+    /// 优先从最近一帧到达的 broker 回发；该 broker 不可用时由连接池自动改走
+    /// 下一条健康连接，因此任何一条链路存活都不会造成整条隧道中断。
+    /// </summary>
     private Task PublishFrameAsync(string topic, byte[] frame, CancellationToken cancellationToken)
     {
-        if (_targetHost is not null && _targetPort > 0 && _mqtt is MqttBrokerPool pool)
+        if (_mqtt is MqttBrokerPool pool)
         {
-            return pool.PublishToAsync(_targetHost, _targetPort, topic, frame, cancellationToken);
+            string? host = _replyHost ?? _targetHost;
+            int port = _replyPort > 0 ? _replyPort : _targetPort;
+            return pool.PublishBestAsync(host, port, topic, frame, cancellationToken);
         }
 
         return _mqtt.PublishAsync(topic, frame, cancellationToken);
@@ -867,7 +899,7 @@ public sealed class MqttTunnelServer : IAsyncDisposable
         _diagnostic("MQTT 小文件中继正在并行连接全部公共 broker。");
     }
 
-    private void OnPayload(string topic, byte[] payload)
+    private void OnPayload(string topic, byte[] payload, MqttEndpoint source)
     {
         string deviceId = DeviceIdFromTopic(topic);
         if (deviceId.Length == 0)
@@ -892,17 +924,21 @@ public sealed class MqttTunnelServer : IAsyncDisposable
 
         if (frame.Type == MqttTunnelProtocol.TypeOpen)
         {
-            HandleOpen(deviceId, key, frame);
+            HandleOpen(deviceId, key, frame, source);
             return;
         }
 
         if (_sessions.TryGetValue(deviceId, out MqttTunnelStream? stream))
         {
-            stream.HandleFrame(frame);
+            stream.HandleFrame(frame, source);
         }
     }
 
-    private void HandleOpen(string deviceId, byte[] key, MqttTunnelFrame frame)
+    private void HandleOpen(
+        string deviceId,
+        byte[] key,
+        MqttTunnelFrame frame,
+        MqttEndpoint source)
     {
         // OPEN 会同时从多个 broker 到达：必须原子地“检查 + 创建”，
         // 否则两个线程都会看到 existing=none，失败的一方在 Dispose 时
@@ -922,9 +958,18 @@ public sealed class MqttTunnelServer : IAsyncDisposable
             MqttTunnelStream? existing = _sessions.GetValueOrDefault(deviceId);
             if (existing is not null && existing.Session != frame.Session)
             {
-                // 手机发起了新会话：旧会话几乎总是被放弃的残留
-                // （例如并行建链时直连抢先成功，手机没来得及发 FIN）。
-                // 新会话优先，否则后续连接会一直被 RESET（“电脑拒绝建立”）。
+                // 并行建链时手机可能同时建立直连与 MQTT 隧道：
+                // 健康会话优先，落败方的新 OPEN 直接 RESET，避免把正在使用的直连挤掉。
+                // 旧会话已失效（fault 或 8 秒无帧）时才允许新会话替换，
+                // 这样也保留了“旧版本残留会话不阻塞重连”的 1.2.7 修复。
+                if (existing.IsAlive)
+                {
+                    replyType = MqttTunnelProtocol.TypeReset;
+                    replyReason = "已有活跃会话";
+                    replyPayload = [];
+                    goto Reply;
+                }
+
                 if (_sessions.TryRemove(deviceId, out MqttTunnelStream? old))
                 {
                     replaced = old;
@@ -960,7 +1005,9 @@ public sealed class MqttTunnelServer : IAsyncDisposable
                     chunkSize: chunkSize,
                     windowFrames: windowFrames,
                     targetHost: targetHost,
-                    targetPort: targetPort);
+                    targetPort: targetPort,
+                    replyHost: source.Host,
+                    replyPort: source.Port);
                 if (!_sessions.TryAdd(deviceId, stream))
                 {
                     _ = stream.DisposeAsync();
@@ -981,12 +1028,20 @@ public sealed class MqttTunnelServer : IAsyncDisposable
             }
         }
 
+        Reply:
         if (replaced is not null)
         {
             _ = replaced.DisposeAsync();
         }
 
-        _ = SendControlAsync(key, deviceId, replyType, frame.Session, replyReason, replyPayload);
+        _ = SendControlAsync(
+            key,
+            deviceId,
+            replyType,
+            frame.Session,
+            replyReason,
+            replyPayload,
+            source);
         if (created is null)
         {
             return;
@@ -1019,7 +1074,8 @@ public sealed class MqttTunnelServer : IAsyncDisposable
         byte type,
         uint session,
         string? reason,
-        byte[]? payload = null)
+        byte[]? payload = null,
+        MqttEndpoint? preferred = null)
     {
         MqttBrokerPool? mqtt = _mqtt;
         if (mqtt is null || !mqtt.Connected)
@@ -1037,7 +1093,9 @@ public sealed class MqttTunnelServer : IAsyncDisposable
                 0,
                 0,
                 payload ?? []);
-            await mqtt.PublishAsync(
+            await mqtt.PublishBestAsync(
+                preferred?.Host,
+                preferred?.Port ?? 0,
                 MqttTunnelProtocol.DownTopic(deviceId),
                 frame,
                 _cts.Token).ConfigureAwait(false);

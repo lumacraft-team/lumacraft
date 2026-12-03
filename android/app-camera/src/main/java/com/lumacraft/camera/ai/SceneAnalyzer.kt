@@ -190,7 +190,8 @@ object SceneAnalyzer {
         return if (hue < 0f) hue + 360f else if (hue >= 360f) hue - 360f else hue
     }
 
-    private fun isSkinPixel(r: Float, g: Float, b: Float, saturation: Float): Boolean {
+    /** 肤色判定规则，供 AI 动态 LUT 的肤色保护复用。 */
+    fun isSkinPixel(r: Float, g: Float, b: Float, saturation: Float): Boolean {
         if (saturation < 0.06f || saturation > 0.78f) return false
         val y = 0.299f * r + 0.587f * g + 0.114f * b
         if (y < SKIN_Y_MIN || y > SKIN_Y_MAX) return false

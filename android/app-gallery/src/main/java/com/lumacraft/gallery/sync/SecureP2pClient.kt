@@ -107,7 +107,8 @@ class SecureP2pClient(
 
     val connected: Boolean
         get() = authenticated &&
-            (socket?.isClosed == false || udpStream?.isOpen() == true || mqttTunnel != null)
+            (socket?.isClosed == false || udpStream?.isOpen() == true ||
+                mqttTunnel?.isOpen == true)
 
     val peerName: String
         get() = serverDisplayName
@@ -946,11 +947,48 @@ class SecureP2pClient(
         }
     }
 
+    private data class ReceivedTransfer(val photo: ProcessedPhoto, val bytes: ByteArray?)
+
     private suspend fun receiveResult(
         jobId: String,
         prefetched: ArrayDeque<Frame>,
         onProgress: ((P2pStage, Float) -> Unit)?
-    ): ProcessedPhoto {
+    ): ProcessedPhoto = receiveTransfer(jobId, prefetched, onProgress, saveToGallery = true).photo
+
+    /** 低清缩略图：不落相册，直接把字节交给网格预览。 */
+    suspend fun loadPcThumb(kind: String, id: String): ByteArray = withContext(Dispatchers.IO) {
+        withCloseOnCancellation {
+            ensureConnected()
+            val safeKind = kind.trim().lowercase(Locale.US)
+            val safeId = id.trim()
+            if (safeKind !in setOf("album", "result") || safeId.isEmpty() ||
+                safeId.length > 1024 || safeId.contains("..")
+            ) {
+                throw SyncProtocolException("缩略图参数无效")
+            }
+            sendJson(
+                SyncProtocol.P2pType.GET_THUMB,
+                JSONObject()
+                    .put("kind", safeKind)
+                    .put("id", safeId)
+                    .put("maxSize", 480)
+            )
+            val transfer = receiveTransfer(
+                "thumb:$safeKind:$safeId",
+                ArrayDeque(),
+                null,
+                saveToGallery = false
+            )
+            transfer.bytes ?: throw P2pProtocolException("缩略图为空")
+        }
+    }
+
+    private suspend fun receiveTransfer(
+        jobId: String,
+        prefetched: ArrayDeque<Frame>,
+        onProgress: ((P2pStage, Float) -> Unit)?,
+        saveToGallery: Boolean
+    ): ReceivedTransfer {
         var tempFile: File? = null
         var fileOut: BufferedOutputStream? = null
         var digest: MessageDigest? = null
@@ -1066,9 +1104,14 @@ class SecureP2pClient(
             }
 
             safeProgress(onProgress, P2pStage.SAVING, 1f)
-            val saved = saveResultToGallery(tempFile!!, declaredName, declaredSize)
+            val photo = if (saveToGallery) {
+                saveResultToGallery(tempFile!!, declaredName, declaredSize)
+            } else {
+                ProcessedPhoto("", declaredName, declaredSize)
+            }
+            val bytes = if (saveToGallery) null else tempFile!!.readBytes()
             lastJobId = jobId
-            return saved
+            return ReceivedTransfer(photo, bytes)
         } catch (e: CancellationException) {
             withContext(NonCancellable) { sendCancelQuietly(jobId) }
             throw e

@@ -246,6 +246,11 @@ export class PhotoOptimizeOptions {
   /** 是否启用 AI 增强链（场景调参 + 输出曲线 + 自然饱和度 + 清晰度 + 场景 LUT）。 */
   aiEnhance: boolean = false;
   /**
+   * 动态 AI LUT（1.3.0）：LUT 由成片统计生成，已包含曝光/对比/饱和度/色温，
+   * 为 true 时不再叠加固定的 AI 曝光/输出曲线/自然饱和度，避免重复调色。
+   */
+  dynamicAiLut: boolean = false;
+  /**
    * AI 场景 LUT 选择器。PhotoOptimizer 在成片场景分析后回调；
    * 返回 undefined 表示该场景不套 LUT（仍然执行完整自动修补）。
    */
@@ -554,10 +559,11 @@ export class PhotoOptimizer {
       const p98: number = PhotoOptimizer.estimateP98(pixels, width, height);
       profile.highlightP98 = p98;
       const baseToneEv: number = PhotoOptimizer.computeToneEv(exif, scene);
-      const aiExposureBias: number = aiTuning !== undefined ?
+      const aiExposureBias: number = aiTuning !== undefined && !options.dynamicAiLut ?
         PhotoOptimizer.adaptiveExposureBias(aiPercentiles[1], scene.scene) : 0;
-      const toneEv: number = clamp(
-        baseToneEv + (aiTuning !== undefined ? aiTuning.toneEvBias : 0) + aiExposureBias, -1, 1);
+      const aiToneBias: number = aiTuning !== undefined && !options.dynamicAiLut ?
+        aiTuning.toneEvBias : 0;
+      const toneEv: number = clamp(baseToneEv + aiToneBias + aiExposureBias, -1, 1);
       const baseKnee: number = PhotoOptimizer.highlightKnee(p98);
       const knee: number = aiTuning !== undefined ?
         clamp(baseKnee / aiTuning.highlightScale, 0.55, 0.98) : baseKnee;
@@ -597,7 +603,8 @@ export class PhotoOptimizer {
         });
 
       // AI 输出 S 曲线：黑/白点拉伸、阴影提亮、高光收束与自适应对比。
-      if (aiTuning !== undefined) {
+      // 动态 LUT 已包含这些色调项，不再重复。
+      if (aiTuning !== undefined && !options.dynamicAiLut) {
         const blackPoint: number = clamp(aiPercentiles[0], 0, 0.06);
         const whitePoint: number = clamp(aiPercentiles[2], 0.85, 1);
         const curve: OutputCurve = new OutputCurve(
@@ -631,7 +638,8 @@ export class PhotoOptimizer {
       }
 
       // AI 自然饱和度：只提升低饱和像素，肤色按场景保护系数收缩。
-      if (aiTuning !== undefined && aiTuning.vibrance > 0.001) {
+      // 动态 LUT 已包含饱和度调整，不再叠加。
+      if (aiTuning !== undefined && !options.dynamicAiLut && aiTuning.vibrance > 0.001) {
         await PhotoOptimizer.applyVibrance(pixels, width, height, aiTuning.vibrance,
           aiTuning.skinProtection, skinMask, token, (ratio: number): void => {
             report(onProgress, 0.66 + 0.02 * ratio);

@@ -638,7 +638,7 @@ public sealed class P2PUdpTransport : IAsyncDisposable
         var pool = new MqttBrokerPool(
             "lumacraft-sig-pc",
             topics,
-            OnSignalPayload,
+            (topic, payload, _) => OnSignalPayload(topic, payload),
             _diagnostic,
             () => _ = PublishCandidatesAsync(_cts.Token));
         _mqtt = pool;

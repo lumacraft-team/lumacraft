@@ -386,24 +386,50 @@ export class MqttTunnelTransport {
     }
   }
 
-  /** 数据帧轮询分散到多条连接；电脑在所有 broker 都有订阅。 */
-  private nextClient(): Mqtt311Client {
-    const client = this.mqtts[this.mqttIndex % this.mqtts.length];
-    this.mqttIndex = (this.mqttIndex + 1) % this.mqtts.length;
-    return client;
+  /**
+   * 数据帧在健康连接间轮询；命中已断开/发布失败的 broker 时自动改走下一条，
+   * 任意一条存活即可完成发送，只有全部不可用才抛错交给上层续传。
+   */
+  private async publishFrame(frame: Uint8Array): Promise<void> {
+    const count: number = this.mqtts.length;
+    if (count === 0) {
+      throw new Error('MQTT 未连接');
+    }
+    const start: number = this.mqttIndex % count;
+    this.mqttIndex = (start + 1) % count;
+    let lastError: Error | undefined = undefined;
+    for (let offset = 0; offset < count; offset++) {
+      const client: Mqtt311Client = this.mqtts[(start + offset) % count];
+      if (!client.isOpen()) {
+        continue;
+      }
+      try {
+        await client.publish(this.upTopic, frame);
+        return;
+      } catch (err) {
+        lastError = err as Error;
+        // 该路已失效：关闭并从后续轮询中剔除，立即尝试下一条健康连接。
+        try {
+          await client.close();
+        } catch (closeErr) {
+          // 忽略单条连接关闭失败。
+        }
+      }
+    }
+    throw lastError !== undefined ? lastError : new Error('MQTT 所有连接均不可用');
   }
 
   private async sendData(seq: number, payload: Uint8Array): Promise<void> {
     const frame = await encodeTunnelFrame(this.aes, this.upTopic,
       MQTT_TUNNEL_TYPE_DATA, this.session, seq, 0, payload);
-    await this.nextClient().publish(this.upTopic, frame);
+    await this.publishFrame(frame);
   }
 
   private async sendControl(type: number, seq: number, ack: number): Promise<void> {
     try {
       const frame = await encodeTunnelFrame(this.aes, this.upTopic,
         type, this.session, seq, ack, new Uint8Array(0));
-      await this.nextClient().publish(this.upTopic, frame);
+      await this.publishFrame(frame);
     } catch (err) {
       // 连接已断：由读取方/tick 感知。
     }

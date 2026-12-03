@@ -5,6 +5,8 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using LumaCraft.Core.Imaging;
+using SkiaSharp;
 
 namespace LumaCraft.Core.PhoneSync;
 
@@ -968,6 +970,7 @@ public sealed partial class PhoneSyncServer
             return;
         }
 
+        RaiseDiagnostic($"P2P 会话已认证：{SafeTruncate(session.DeviceName, 40)}（{remote}）。");
         var gate = new SemaphoreSlim(1, 1);
         var state = new P2PConnectionState();
         try
@@ -979,6 +982,12 @@ public sealed partial class PhoneSyncServer
                     ? await ReadEncryptedWithIdleAsync(session.Channel, stream, cancellationToken)
                         .ConfigureAwait(false)
                     : await session.Channel.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+
+                if (type is P2PMessageType.ListWorkflows or P2PMessageType.ListResults
+                    or P2PMessageType.ListAlbum or P2PMessageType.GetResult)
+                {
+                    RaiseDiagnostic($"P2P 收到请求 {type}（{payload.Length} 字节）。");
+                }
 
                 switch (type)
                 {
@@ -1004,6 +1013,11 @@ public sealed partial class PhoneSyncServer
 
                     case P2PMessageType.GetAlbumFile:
                         await HandleGetAlbumFileAsync(
+                            stream, session.Channel, gate, payload, cancellationToken).ConfigureAwait(false);
+                        break;
+
+                    case P2PMessageType.GetThumb:
+                        await HandleGetThumbAsync(
                             stream, session.Channel, gate, payload, cancellationToken).ConfigureAwait(false);
                         break;
 
@@ -1545,6 +1559,148 @@ public sealed partial class PhoneSyncServer
             id, fullPath, info.Name, info.Length, string.Empty);
         await SendJobResultAsync(stream, channel, gate, id, result, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 低清缩略图：kind=album 读取 Pictures 下的图片，kind=result 读取“电脑处理结果”；
+    /// 解码后缩放到最长边 ≤ maxSize（默认 480），JPEG 75 回传。视频不生成缩略图。
+    /// </summary>
+    private async Task HandleGetThumbAsync(
+        Stream stream,
+        P2PSecureChannel channel,
+        SemaphoreSlim gate,
+        byte[] payload,
+        CancellationToken cancellationToken)
+    {
+        if (payload.Length is <= 0 or > 8192)
+        {
+            throw new P2PProtocolException("bad_request", "GET_THUMB 参数无效。");
+        }
+
+        string kind;
+        string id;
+        int maxSize;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions
+            {
+                MaxDepth = 8,
+            });
+            JsonElement root = document.RootElement;
+            kind = root.TryGetProperty("kind", out JsonElement kindElement) &&
+                   kindElement.ValueKind == JsonValueKind.String
+                ? (kindElement.GetString() ?? string.Empty).Trim().ToLowerInvariant()
+                : string.Empty;
+            id = root.TryGetProperty("id", out JsonElement idElement) &&
+                 idElement.ValueKind == JsonValueKind.String
+                ? (idElement.GetString() ?? string.Empty).Trim()
+                : string.Empty;
+            maxSize = root.TryGetProperty("maxSize", out JsonElement sizeElement) &&
+                      sizeElement.ValueKind == JsonValueKind.Number
+                ? sizeElement.GetInt32()
+                : 480;
+        }
+        catch (JsonException)
+        {
+            throw new P2PProtocolException("bad_request", "GET_THUMB JSON 无效。");
+        }
+
+        if (kind is not ("album" or "result") ||
+            id.Length is <= 0 or > 1024 ||
+            Path.IsPathRooted(id) || id.Contains(".."))
+        {
+            throw new P2PProtocolException("bad_request", "缩略图参数无效。");
+        }
+
+        maxSize = Math.Clamp(maxSize, 64, 512);
+        string syncDirectory;
+        lock (_sync)
+        {
+            syncDirectory = _settings.SyncDirectory;
+        }
+
+        string fullPath;
+        if (kind == "result")
+        {
+            PhoneProcessingResult? stored = PhoneResultStore.Find(syncDirectory, id);
+            if (stored is null)
+            {
+                throw new P2PProtocolException("result_missing", "处理结果不存在。");
+            }
+
+            fullPath = stored.FilePath;
+        }
+        else
+        {
+            string root = Path.GetFullPath(AlbumRoot(syncDirectory));
+            fullPath = Path.GetFullPath(Path.Combine(root, id));
+            string rootPrefix = root.EndsWith(Path.DirectorySeparatorChar)
+                ? root
+                : root + Path.DirectorySeparatorChar;
+            if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new P2PProtocolException("bad_request", "相册文件路径越界。");
+            }
+        }
+
+        string extension = Path.GetExtension(fullPath).ToLowerInvariant();
+        if (!IsAlbumImage(extension))
+        {
+            throw new P2PProtocolException("bad_request", "视频或非图片文件不支持缩略图。");
+        }
+
+        if (!File.Exists(fullPath) || new FileInfo(fullPath).Length <= 0)
+        {
+            throw new P2PProtocolException("result_missing", "缩略图源文件不存在。");
+        }
+
+        string tempPath = Path.Combine(
+            Path.GetTempPath(), $"lumacraft_thumb_{Guid.NewGuid():N}.jpg");
+        try
+        {
+            using (SKBitmap? source = SKBitmap.Decode(fullPath))
+            {
+                if (source is null)
+                {
+                    throw new P2PProtocolException("bad_request", "无法解码图片。");
+                }
+
+                float scale = Math.Min(1f, (float)maxSize / Math.Max(source.Width, source.Height));
+                int targetWidth = Math.Max(1, (int)MathF.Round(source.Width * scale));
+                int targetHeight = Math.Max(1, (int)MathF.Round(source.Height * scale));
+                using SKBitmap resized = scale >= 0.999f
+                    ? source.Copy()
+                    : SkiaImageCodec.Resize(
+                        source, targetWidth, targetHeight, 2_000_000, cancellationToken);
+                using SKImage image = SKImage.FromBitmap(resized);
+                using SKData data = image.Encode(SKEncodedImageFormat.Jpeg, 75)
+                    ?? throw new P2PProtocolException("internal_error", "缩略图编码失败。");
+                byte[] encoded = data.ToArray();
+                await File.WriteAllBytesAsync(tempPath, encoded, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            var result = new PhoneProcessingResult(
+                $"thumb:{kind}:{id}",
+                tempPath,
+                "thumb.jpg",
+                new FileInfo(tempPath).Length,
+                string.Empty);
+            await SendJobResultAsync(
+                stream, channel, gate, $"thumb:{kind}:{id}", result, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(tempPath);
+            }
+            catch (Exception)
+            {
+                // 临时文件清理失败忽略。
+            }
+        }
     }
 
     // ============================ 上传：PUT_BEGIN / CHUNK / END ============================

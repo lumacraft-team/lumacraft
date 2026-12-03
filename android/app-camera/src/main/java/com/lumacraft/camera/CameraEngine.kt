@@ -52,6 +52,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
+import com.lumacraft.camera.ai.AiLook
 import com.lumacraft.camera.ai.SceneType
 import com.lumacraft.camera.capture.AutoOptimizer
 import com.lumacraft.camera.capture.CaptureMetadata
@@ -285,7 +286,7 @@ class CameraEngine(
     private var aiEnhanceScene: SceneType? = null
 
     @Volatile
-    private var aiEnhanceLut: Lut3D? = null
+    private var aiEnhanceLook: AiLook? = null
 
     @Volatile
     private var aiEnhanceStrength: Float = 0f
@@ -433,19 +434,19 @@ class CameraEngine(
     }
 
     /**
-     * AI 自动滤镜增强副本：拍照后另存 `_AI`，包含自动修补（降噪/高光/白平衡/锐化/
-     * 清晰度/输出曲线）与可选场景 LUT。开启时取代同一次拍摄的 `_AUTO`/`_LUT` 副本。
+     * AI 智能风格增强副本：拍照后另存 `_AI`，包含自动修补（降噪/高光/白平衡/锐化/
+     * 清晰度）与按成片统计动态生成的风格 LUT。开启时取代同一次拍摄的 `_AUTO`/`_LUT` 副本。
      */
     fun setAiEnhance(
         enabled: Boolean,
         scene: SceneType?,
-        lut: Lut3D?,
+        look: AiLook?,
         strength: Float,
         presetId: String?
     ) {
         aiEnhanceEnabled = enabled
         aiEnhanceScene = scene
-        aiEnhanceLut = lut
+        aiEnhanceLook = look
         aiEnhanceStrength = strength.coerceIn(0f, 1f)
         aiEnhancePresetId = presetId
     }
@@ -1463,7 +1464,7 @@ class CameraEngine(
         val aiOptions = if (aiEnhanceEnabled) {
             AutoOptimizer.AiOptions(
                 sceneHint = aiEnhanceScene,
-                lut = aiEnhanceLut,
+                look = aiEnhanceLook,
                 lutStrength = aiEnhanceStrength,
                 presetId = aiEnhancePresetId
             )

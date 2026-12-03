@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.security.SecureRandom
 
 /**
@@ -135,11 +136,63 @@ class MqttTunnelTest {
         return result
     }
 
+    @Test
+    fun `单条 broker 掉线后数据自动改走健康连接`() {
+        var aliveSent = 0
+        var deadClosed = false
+        val dead = object : MqttPublisher {
+            override val isHealthy: Boolean get() = true
+            override fun publish(topic: String, payload: ByteArray) {
+                throw IOException("模拟 broker 掉线")
+            }
+            override fun close() {
+                deadClosed = true
+            }
+        }
+        val alive = object : MqttPublisher {
+            override val isHealthy: Boolean get() = true
+            override fun publish(topic: String, payload: ByteArray) {
+                aliveSent++
+            }
+            override fun close() = Unit
+        }
+        val multi = MultiMqttPublisher(listOf(dead, alive))
+        repeat(6) { multi.publish("t", byteArrayOf(1)) }
+        // 死连接每次命中都会被剔除并立即改走下一条，6 帧全部应送达。
+        assertEquals(6, aliveSent)
+        assertTrue(deadClosed)
+        assertTrue(multi.isHealthy)
+    }
+
+    @Test
+    fun `所有连接均不可用时才抛出故障`() {
+        val dead = object : MqttPublisher {
+            override val isHealthy: Boolean get() = false
+            override fun publish(topic: String, payload: ByteArray) {
+                throw IOException("不应被调用")
+            }
+            override fun close() = Unit
+        }
+        val multi = MultiMqttPublisher(listOf(dead))
+        var threw = false
+        try {
+            multi.publish("t", byteArrayOf(1))
+        } catch (e: IOException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertTrue(!multi.isHealthy)
+    }
+
     /** 内存 PUBLISH 链路：解码后直接投递给对端。 */
     private class MemoryPublisher(private val key: ByteArray) : MqttPublisher {
         var peer: MqttTunnelStream? = null
         var dropDataFrames = 0
         var droppedData = 0
+        var healthy = true
+
+        override val isHealthy: Boolean
+            get() = healthy
 
         override fun publish(topic: String, payload: ByteArray) {
             val frame = MqttTunnelProtocol.decodeFrame(key, topic, payload) ?: return

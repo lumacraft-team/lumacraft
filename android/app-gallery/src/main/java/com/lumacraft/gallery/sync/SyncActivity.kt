@@ -184,7 +184,6 @@ class SyncActivity : AppCompatActivity() {
         }
         binding.p2pPickButton.setOnClickListener { launchProcessPicker() }
         binding.p2pBatchButton.setOnClickListener { startBatchProcessing() }
-        binding.p2pResultsButton.setOnClickListener { showPcResults() }
         binding.p2pAlbumButton.setOnClickListener { showPcAlbum() }
         binding.p2pCancelButton.setOnClickListener { cancelP2pProcessing() }
         binding.saveRelayButton.setOnClickListener { saveRelaySettings() }
@@ -205,7 +204,22 @@ class SyncActivity : AppCompatActivity() {
     private fun applyMode(remote: Boolean) {
         binding.syncSectionTitle.isVisible = !remote
         binding.autoSyncSwitch.isVisible = !remote
+        binding.autoSyncHint.isVisible = !remote
         binding.pickPhotosButton.isVisible = !remote
+        // 远程模式下配对码属于 HTTP 同步入口，P2P 复用已保存的配对密钥，不再重复显示。
+        binding.pairSectionTitle.isVisible = !remote
+        binding.pairCodeLayout.isVisible = !remote
+        binding.pairActions.isVisible = !remote
+        // 两个模式彻底分开：手机同步不再显示电脑处理卡，远程处理不再显示 HTTP 连接/发现区。
+        binding.p2pCard.isVisible = remote
+        binding.syncConnectionCard.isVisible = !remote
+        binding.syncDiscoveryTitle.isVisible = !remote
+        binding.syncDiscoveryActions.isVisible = !remote
+        binding.scanProgress.isVisible = !remote && binding.scanProgress.isVisible
+        binding.deviceList.isVisible = !remote
+        binding.deviceEmpty.isVisible = !remote
+        binding.manualConnectButton.isVisible = !remote
+        binding.manualIpRow.isVisible = !remote
         if (remote) {
             binding.syncProgress.isVisible = false
             binding.syncProgressText.isVisible = false
@@ -338,7 +352,6 @@ class SyncActivity : AppCompatActivity() {
         binding.connectionProgress.isVisible = connecting
         binding.pairProgress.isVisible = pairing
         binding.p2pRefreshButton.isEnabled = paired && !p2pConnecting && !p2pProcessing
-        binding.p2pResultsButton.isEnabled = paired && !p2pConnecting && !p2pProcessing
         binding.p2pAlbumButton.isEnabled = paired && !p2pConnecting && !p2pProcessing
         binding.p2pPickButton.isEnabled = paired && !p2pProcessing && !syncing &&
             !p2pConnecting
@@ -1173,40 +1186,6 @@ class SyncActivity : AppCompatActivity() {
     }
 
     /** 列出电脑“处理结果”文件夹；上次回传失败的图可以在这里重新下载。 */
-    private fun showPcResults() {
-        if (p2pConnecting || p2pProcessing) {
-            snackbar(getString(R.string.sync_p2p_busy))
-            return
-        }
-        lifecycleScope.launch {
-            try {
-                val client = obtainP2pClient()
-                binding.p2pStatusText.text = getString(R.string.sync_p2p_results_loading)
-                val results = withContext(Dispatchers.IO) { client.listPcResults() }
-                if (results.isEmpty()) {
-                    snackbar(getString(R.string.sync_p2p_results_empty))
-                    return@launch
-                }
-                val labels = results.map { item ->
-                    String.format(
-                        Locale.US,
-                        "%s · %.1f MB",
-                        item.displayName,
-                        item.size / (1024.0 * 1024.0)
-                    )
-                }.toTypedArray()
-                AlertDialog.Builder(this@SyncActivity)
-                    .setTitle(R.string.sync_p2p_results)
-                    .setItems(labels) { _, which -> downloadPcResult(results[which]) }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                snackbar(e.message ?: getString(R.string.sync_p2p_status_failed, "网络错误"))
-            }
-        }
-    }
 
     private fun downloadPcResult(item: PcResultInfo) {
         if (p2pProcessing) {
@@ -1234,40 +1213,78 @@ class SyncActivity : AppCompatActivity() {
     }
 
     /** 浏览电脑 Pictures 下的图片/视频并下载到手机相册。 */
+    /**
+     * 电脑相册浏览器：低清缩略图网格；第一格「处理结果」进入电脑保存的处理结果，
+     * 点击任意图片/结果下载原文件。
+     */
     private fun showPcAlbum() {
         if (p2pConnecting || p2pProcessing) {
             snackbar(getString(R.string.sync_p2p_busy))
             return
         }
-        lifecycleScope.launch {
-            try {
-                val client = obtainP2pClient()
-                binding.p2pStatusText.text = getString(R.string.sync_p2p_album_loading)
-                val items = withContext(Dispatchers.IO) { client.listPcAlbum() }
-                if (items.isEmpty()) {
-                    snackbar(getString(R.string.sync_p2p_album_empty))
-                    return@launch
+        val browser = RemoteMediaDialog(
+            this,
+            lifecycleScope,
+            object : RemoteMediaDialog.Source {
+                override suspend fun items(kind: String): List<RemoteMediaItem> {
+                    val client = obtainP2pClient()
+                    return withContext(Dispatchers.IO) {
+                        if (kind == "album") {
+                            client.listPcAlbum().map {
+                                RemoteMediaItem(
+                                    kind = "album",
+                                    id = it.id,
+                                    name = it.displayName,
+                                    size = it.size,
+                                    isVideo = it.isVideo,
+                                    modifiedMs = it.modifiedMs
+                                )
+                            }
+                        } else {
+                            client.listPcResults().map {
+                                RemoteMediaItem(
+                                    kind = "result",
+                                    id = it.id,
+                                    name = it.displayName,
+                                    size = it.size
+                                )
+                            }
+                        }
+                    }
                 }
-                val labels = items.map { item ->
-                    String.format(
-                        Locale.US,
-                        "%s%s · %.1f MB",
-                        if (item.isVideo) "🎬 " else "",
-                        item.displayName,
-                        item.size / (1024.0 * 1024.0)
-                    )
-                }.toTypedArray()
-                AlertDialog.Builder(this@SyncActivity)
-                    .setTitle(R.string.sync_p2p_album)
-                    .setItems(labels) { _, which -> downloadPcAlbum(items[which]) }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                snackbar(e.message ?: getString(R.string.sync_p2p_status_failed, "网络错误"))
+
+                override suspend fun thumb(kind: String, id: String): ByteArray {
+                    val client = obtainP2pClient()
+                    return withContext(Dispatchers.IO) { client.loadPcThumb(kind, id) }
+                }
+
+                override fun onDownload(item: RemoteMediaItem) {
+                    if (item.kind == "album") {
+                        downloadPcAlbum(
+                            PcAlbumItem(
+                                id = item.id,
+                                name = item.name,
+                                size = item.size,
+                                modifiedMs = item.modifiedMs,
+                                isVideo = item.isVideo
+                            )
+                        )
+                    } else {
+                        downloadPcResult(
+                            PcResultInfo(
+                                id = item.id,
+                                fileName = item.name,
+                                size = item.size,
+                                sha256 = "",
+                                workflowId = "",
+                                createdAtMs = 0L
+                            )
+                        )
+                    }
+                }
             }
-        }
+        )
+        browser.show()
     }
 
     private fun downloadPcAlbum(item: PcAlbumItem) {

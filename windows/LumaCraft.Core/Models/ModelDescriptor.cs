@@ -38,6 +38,24 @@ public sealed class ModelDescriptor
     /// <summary>来源与用途说明。</summary>
     public string Description { get; init; } = string.Empty;
 
+    /// <summary>
+    /// 可选的外部权重文件下载地址（ONNX external data，例如 iat_exposure.onnx.data）。
+    /// 为空表示模型是单文件。
+    /// </summary>
+    public string CompanionUrl { get; init; } = string.Empty;
+
+    /// <summary>外部权重文件 SHA256（小写十六进制）；空字符串表示跳过校验。</summary>
+    public string CompanionSha256 { get; init; } = string.Empty;
+
+    /// <summary>外部权重文件字节数；0 表示未知。</summary>
+    public long CompanionSizeBytes { get; init; }
+
+    /// <summary>是否声明了外部权重文件。</summary>
+    public bool HasCompanion => !string.IsNullOrWhiteSpace(CompanionUrl);
+
+    /// <summary>外部权重文件名：与 ONNX 同目录、文件名为 ONNX 文件名 + .data。</summary>
+    public string CompanionFileName => NormalizedFileName + ".data";
+
     /// <summary>是否配置了 SHA256。</summary>
     public bool HasSha256 => !string.IsNullOrWhiteSpace(Sha256);
 
@@ -59,7 +77,10 @@ public sealed class ModelDescriptor
             Sha256 = sha256 ?? string.Empty,
             SizeBytes = sizeBytes,
             License = License,
-            Description = Description
+            Description = Description,
+            CompanionUrl = CompanionUrl,
+            CompanionSha256 = CompanionSha256,
+            CompanionSizeBytes = CompanionSizeBytes
         };
     }
 
@@ -123,6 +144,37 @@ public sealed class ModelDescriptor
         {
             throw new ModelCatalogException(
                 $"模型“{Id}”的 description 过长（{Description.Length}，上限 {MaxDescriptionLength}）。");
+        }
+
+        if (!string.IsNullOrWhiteSpace(CompanionUrl))
+        {
+            if (CompanionUrl.Length > MaxUrlLength)
+            {
+                throw new ModelCatalogException(
+                    $"模型“{Id}”的 companionUrl 过长（上限 {MaxUrlLength} 字符）。");
+            }
+
+            if (!Uri.TryCreate(CompanionUrl, UriKind.Absolute, out Uri? companionUri) ||
+                (companionUri.Scheme != Uri.UriSchemeHttp &&
+                    companionUri.Scheme != Uri.UriSchemeHttps))
+            {
+                throw new ModelCatalogException(
+                    $"模型“{Id}”的 companionUrl 必须是 http/https 绝对地址：{CompanionUrl}");
+            }
+
+            if (CompanionSizeBytes < 0 || CompanionSizeBytes > MaxSizeBytes)
+            {
+                throw new ModelCatalogException(
+                    $"模型“{Id}”的 companionSizeBytes 非法：{CompanionSizeBytes}");
+            }
+
+            string companionSha = CompanionSha256.Trim();
+            if (companionSha.Length > 0 &&
+                (companionSha.Length != 64 || !IsHex(companionSha)))
+            {
+                throw new ModelCatalogException(
+                    $"模型“{Id}”的 companionSha256 必须是 64 位十六进制字符串（或留空）：{CompanionSha256}");
+            }
         }
     }
 

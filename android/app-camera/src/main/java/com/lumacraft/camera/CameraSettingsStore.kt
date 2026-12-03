@@ -63,24 +63,9 @@ class CameraSettingsStore(context: Context) {
             prefs.edit().putString(KEY_LOG_PROFILE, normalized.name).apply()
         }
 
-    /** 拍摄完成后是否在相机内展示 3 条端侧自动调色建议（可关闭以省电）。 */
-    var autoGradeEnabled: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_GRADE, true)
-        set(value) = prefs.edit().putBoolean(KEY_AUTO_GRADE, value).apply()
-
     var saveLutCopy: Boolean
         get() = prefs.getBoolean(KEY_SAVE_LUT_COPY, false)
         set(value) = prefs.edit().putBoolean(KEY_SAVE_LUT_COPY, value).apply()
-
-    /** AI 自动滤镜开关：端侧分析预览场景并自动选择 LUT。 */
-    var aiFilterEnabled: Boolean
-        get() = prefs.getBoolean(KEY_AI_FILTER, true)
-        set(value) = prefs.edit().putBoolean(KEY_AI_FILTER, value).apply()
-
-    /** AI 滤镜写入照片：在保留原图的同时额外生成一份套用 AI LUT 的副本。 */
-    var aiLutCopyEnabled: Boolean
-        get() = prefs.getBoolean(KEY_AI_LUT_COPY, true)
-        set(value) = prefs.edit().putBoolean(KEY_AI_LUT_COPY, value).apply()
 
     /**
      * 本地自动优化：拍照后按相机内参/EXIF 生成 `_AUTO` 副本，原图永久保留。
@@ -211,10 +196,7 @@ class CameraSettingsStore(context: Context) {
         private const val KEY_ZEBRA = "zebra"
         private const val KEY_FLATTEN = "flatten"
         private const val KEY_LOG_PROFILE = "log_profile"
-        private const val KEY_AUTO_GRADE = "auto_grade"
         private const val KEY_SAVE_LUT_COPY = "save_lut_copy"
-        private const val KEY_AI_FILTER = "ai_filter"
-        private const val KEY_AI_LUT_COPY = "ai_lut_copy"
         private const val KEY_AUTO_OPTIMIZE = "auto_optimize"
         private const val KEY_GYRO = "gyro_record"
         private const val KEY_PEAKING_THRESHOLD = "peaking_threshold"

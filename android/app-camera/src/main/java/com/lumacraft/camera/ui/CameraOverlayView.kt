@@ -23,8 +23,8 @@ import kotlin.math.sqrt
  * 预览叠加层：三分网格、水平仪、点击对焦环。
  *
  * - 网格 3×3，可开关；
- * - 水平仪使用加速度计计算横滚角（仅横向水平，不做俯仰提示；TODO：如需俯仰需结合陀螺仪），
- *   无加速度传感器时自动隐藏并在设置中禁用；
+ * - 水平仪使用加速度计计算横滚角，绘制横纵两条参考线（十字），
+ *   并对角度做自适应低通平滑（小抖动慢、大转动快），无加速度传感器时自动隐藏；
  * - 对焦环点击后播放一次缩放动画，1.4 秒后淡出；不拦截触摸事件。
  *
  * 传感器在 attach 时注册、detach 时注销，避免后台耗电与泄漏。
@@ -95,6 +95,12 @@ class CameraOverlayView @JvmOverloads constructor(
         strokeWidth = dp(2.2f)
         color = ContextCompat.getColor(context, R.color.lc_warning)
     }
+    /** 纵线比横线略淡，避免十字线过于抢眼；颜色跟随水平状态。 */
+    private val levelVerticalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(1.2f)
+        color = VERTICAL_LEVEL_COLOR
+    }
     private val focusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = dp(2f)
@@ -109,6 +115,13 @@ class CameraOverlayView @JvmOverloads constructor(
     private val accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     @Volatile
     private var rollDegrees = 0f
+
+    /** 平滑后的横滚角；低通滤波 + 大角度快速追赶，兼顾稳定与跟手。 */
+    @Volatile
+    private var smoothedRollDegrees = 0f
+
+    @Volatile
+    private var hasSmoothedRoll = false
 
     @Volatile
     private var hasGravity = false
@@ -162,9 +175,28 @@ class CameraOverlayView @JvmOverloads constructor(
             // 水平线旋转 180° 视觉等价，把角度折叠到 [-90, 90]，避免到 ±90 后突然翻转。
             while (raw > 90f) raw -= 180f
             while (raw < -90f) raw += 180f
-            rollDegrees = raw.takeIf { it.isFinite() } ?: 0f
+            if (!raw.isFinite()) return
+            // 低通平滑：小角度抖动使用慢速系数，大角度转动时加快追赶，
+            // 避免“线晃得很快”同时又不至于转手机后明显延迟。
+            val previous = smoothedRollDegrees
+            if (!hasSmoothedRoll) {
+                smoothedRollDegrees = raw
+                hasSmoothedRoll = true
+            } else {
+                var delta = raw - smoothedRollDegrees
+                while (delta > 90f) delta -= 180f
+                while (delta < -90f) delta += 180f
+                val alpha = if (abs(delta) > LEVEL_FAST_CATCHUP_DEGREES) {
+                    LEVEL_FAST_ALPHA
+                } else {
+                    LEVEL_SLOW_ALPHA
+                }
+                smoothedRollDegrees += delta * alpha
+            }
+            rollDegrees = smoothedRollDegrees
+            val changed = abs(smoothedRollDegrees - previous) >= LEVEL_MIN_DRAW_DELTA_DEGREES
             // 仅为自动优化采样时不重绘（水平仪隐藏），避免每帧无效 invalidate。
-            if (levelEnabled) invalidate()
+            if (levelEnabled && changed) invalidate()
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
@@ -268,24 +300,32 @@ class CameraOverlayView @JvmOverloads constructor(
         val centerX = rect.centerX()
         val centerY = rect.centerY()
         val tilt = abs(rollDegrees)
-        // 只有一条连续横线；倾斜超过 5° 变琥珀色提醒。
+        // 横纵两条参考线组成十字水平仪：横线判断左右倾斜，纵线判断前后俯仰带来的
+        // 视觉偏移；倾斜超过 5° 变琥珀色提醒。
         val paint = when {
             tilt >= LEVEL_WARNING_DEGREES -> levelWarningPaint
             tilt < LEVEL_MATCH_DEGREES -> levelAccentPaint
             else -> levelPaint
         }
+        levelVerticalPaint.color = when {
+            tilt >= LEVEL_WARNING_DEGREES -> VERTICAL_LEVEL_WARNING_COLOR
+            tilt < LEVEL_MATCH_DEGREES -> VERTICAL_LEVEL_ACCENT_COLOR
+            else -> VERTICAL_LEVEL_COLOR
+        }
+        levelVerticalPaint.strokeWidth = if (tilt >= LEVEL_WARNING_DEGREES) dp(2f) else dp(1.2f)
 
         canvas.save()
         // 旋转后的线仍不得越出取景框，避免看起来贴在屏幕/UI 边缘。
         canvas.clipRect(rect)
         canvas.rotate(rollDegrees, centerX, centerY)
-        // 画一条“足够长”的横线再由取景框裁剪：如果只画 rect.width，旋转后两端会
+        // 画一条“足够长”的线再由取景框裁剪：如果只画 rect.width，旋转后两端会
         // 各自缩进 width/2*(1-cosθ)，看起来线没有贯穿，左右留白随角度变化。
         // 半对角线长度保证任意角度下都能覆盖取景框的完整弦长。
         val reach = 0.5f * sqrt(
             rect.width() * rect.width() + rect.height() * rect.height()
         )
         canvas.drawLine(centerX - reach, centerY, centerX + reach, centerY, paint)
+        canvas.drawLine(centerX, centerY - reach, centerX, centerY + reach, levelVerticalPaint)
         canvas.restore()
     }
 
@@ -348,5 +388,16 @@ class CameraOverlayView @JvmOverloads constructor(
         private const val LEVEL_MATCH_DEGREES = 1.0f
         /** 角度达到该值视为明显倾斜（琥珀色提醒）。 */
         private const val LEVEL_WARNING_DEGREES = 5.0f
+        /** 小角度抖动时的平滑系数：越小越稳（15Hz 采样约 0.5s 时间常数）。 */
+        private const val LEVEL_SLOW_ALPHA = 0.09f
+        /** 大角度转动时的追赶系数，避免转手机后线条明显滞后。 */
+        private const val LEVEL_FAST_ALPHA = 0.30f
+        /** 超过该角度视为真实转动而非手抖。 */
+        private const val LEVEL_FAST_CATCHUP_DEGREES = 3.0f
+        /** 小于该角度变化不重绘，减少无效 invalidate。 */
+        private const val LEVEL_MIN_DRAW_DELTA_DEGREES = 0.03f
+        private const val VERTICAL_LEVEL_COLOR = 0x66FFFFFF
+        private const val VERTICAL_LEVEL_ACCENT_COLOR = 0xCC22D3EE.toInt()
+        private const val VERTICAL_LEVEL_WARNING_COLOR = 0xCCFBBF24.toInt()
     }
 }

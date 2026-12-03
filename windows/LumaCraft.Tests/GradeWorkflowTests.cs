@@ -233,7 +233,7 @@ public sealed class GradeWorkflowTests
         Assert.Equal("手动调色 · DSC001", plan.Name);
         Assert.Equal(new[] { "load", "save" }, plan.Stages.Select(static stage => stage.Type));
         GradeWorkflowStage save = plan.Stages[^1];
-        Assert.Equal("png", save.GetString("format"));
+        Assert.Equal("jpeg", save.GetString("format"));
         Assert.Equal("_graded", save.GetString("suffix"));
         Assert.Equal(string.Empty, save.GetString("directory"));
     }

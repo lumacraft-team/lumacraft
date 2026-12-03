@@ -1,5 +1,6 @@
 package com.lumacraft.camera.capture
 
+import com.lumacraft.camera.ai.AiLook
 import com.lumacraft.camera.ai.SceneType
 import kotlin.math.abs
 import kotlin.math.pow
@@ -48,7 +49,10 @@ object AiEnhanceProfile {
      * 文档场景以可读性优先（更强去噪/锐化/对比、几乎不增饱和）；
      * 人像以肤色与柔和高光优先（降锐化、低清晰度、强肤色保护）。
      */
-    fun tuningFor(scene: SceneType): AiSceneTuning = when (scene) {
+    fun tuningFor(scene: SceneType, look: AiLook? = null): AiSceneTuning =
+        applyLook(baseTuningFor(scene), look)
+
+    private fun baseTuningFor(scene: SceneType): AiSceneTuning = when (scene) {
         SceneType.PORTRAIT -> AiSceneTuning(
             denoiseScale = 1.05f,
             toneEvBias = -0.03f,
@@ -135,6 +139,26 @@ object AiEnhanceProfile {
             contrast = 0.10f,
             shadowLift = 0.04f,
             skinProtection = 0.0f
+        )
+    }
+
+    /**
+     * AI 智能风格的额外调参：
+     * - 降噪/锐化/清晰度按风格倍率调整；
+     * - 曝光、对比、阴影、饱和度由 [com.lumacraft.camera.ai.AiAdaptiveLut]
+     *   按成片统计动态写入 LUT，这里清零避免重复施加。
+     */
+    private fun applyLook(base: AiSceneTuning, look: AiLook?): AiSceneTuning {
+        if (look == null) return base
+        return base.copy(
+            denoiseScale = (base.denoiseScale * look.denoiseScale).coerceIn(0.5f, 1.8f),
+            toneEvBias = 0f,
+            sharpenScale = (base.sharpenScale * look.sharpenScale).coerceIn(0.5f, 1.6f),
+            vibrance = 0f,
+            clarity = (base.clarity * look.clarityScale).coerceIn(0f, 0.45f),
+            contrast = 0f,
+            shadowLift = 0f,
+            skinProtection = maxOf(base.skinProtection, look.skinProtection)
         )
     }
 

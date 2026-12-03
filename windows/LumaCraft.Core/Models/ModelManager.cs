@@ -243,7 +243,13 @@ public sealed class ModelManager : IDisposable
     /// <summary>按 id 计算模型路径；未知 id 抛 <see cref="ModelCatalogException"/>。</summary>
     public string GetModelPath(string modelId) => GetModelPath(_catalog.Get(modelId));
 
-    /// <summary>查询安装状态（存在且大小合理；不做哈希）。</summary>
+    /// <summary>ONNX external data 权重文件的绝对路径（与主模型同目录）。</summary>
+    public string GetCompanionPath(ModelDescriptor descriptor)
+    {
+        return GetModelPath(descriptor) + ".data";
+    }
+
+    /// <summary>查询安装状态（主文件与外部权重都存在且大小合理；不做哈希）。</summary>
     public ModelInstallStatus GetInstallStatus(ModelDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
@@ -264,7 +270,24 @@ public sealed class ModelManager : IDisposable
             return new ModelInstallStatus(false, info.Length, null);
         }
 
+        if (descriptor.HasCompanion && !HasValidCompanion(descriptor))
+        {
+            return new ModelInstallStatus(false, info.Length, null);
+        }
+
         return new ModelInstallStatus(true, info.Length, null);
+    }
+
+    private bool HasValidCompanion(ModelDescriptor descriptor)
+    {
+        var companionInfo = new FileInfo(GetCompanionPath(descriptor));
+        if (!companionInfo.Exists || companionInfo.Length <= 0)
+        {
+            return false;
+        }
+
+        return descriptor.CompanionSizeBytes <= 0 ||
+            companionInfo.Length == descriptor.CompanionSizeBytes;
     }
 
     /// <summary>是否已安装（存在且大小合理）。</summary>
@@ -312,7 +335,8 @@ public sealed class ModelManager : IDisposable
                 bool sizeOk = descriptor.SizeBytes <= 0 || info.Length == descriptor.SizeBytes;
                 if (info.Length > 0 && sizeOk)
                 {
-                    if (!descriptor.HasSha256)
+                    if (!descriptor.HasSha256 &&
+                        (!descriptor.HasCompanion || HasValidCompanion(descriptor)))
                     {
                         ReportFinal(progress, descriptor, info.Length);
                         return finalPath;
@@ -515,6 +539,9 @@ public sealed class ModelManager : IDisposable
                 throw new ModelDownloadException($"无法删除模型文件“{finalPath}”：{ex.Message}", ex);
             }
 
+            string companionPath = GetCompanionPath(descriptor);
+            TryDeleteFile(companionPath);
+            TryDeleteFile(companionPath + ".part");
             TryDeleteFile(partPath);
             return deleted;
         }
@@ -537,13 +564,43 @@ public sealed class ModelManager : IDisposable
             return false;
         }
 
-        if (!descriptor.HasSha256)
+        if (descriptor.HasSha256)
+        {
+            string actual = await ComputeHashAsync(path, cancellationToken).ConfigureAwait(false);
+            if (!string.Equals(actual, descriptor.NormalizedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        if (!descriptor.HasCompanion)
         {
             return true;
         }
 
-        string actual = await ComputeHashAsync(path, cancellationToken).ConfigureAwait(false);
-        return string.Equals(actual, descriptor.NormalizedSha256, StringComparison.OrdinalIgnoreCase);
+        string companionPath = GetCompanionPath(descriptor);
+        if (!File.Exists(companionPath))
+        {
+            return false;
+        }
+
+        if (descriptor.CompanionSizeBytes > 0 &&
+            new FileInfo(companionPath).Length != descriptor.CompanionSizeBytes)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(descriptor.CompanionSha256))
+        {
+            return true;
+        }
+
+        string companionActual = await ComputeHashAsync(companionPath, cancellationToken)
+            .ConfigureAwait(false);
+        return string.Equals(
+            companionActual,
+            descriptor.CompanionSha256.Trim().ToLowerInvariant(),
+            StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>计算已安装模型的 SHA256（供 UI 展示；目录 sha256 为空时尤其有用）。</summary>
@@ -625,6 +682,8 @@ public sealed class ModelManager : IDisposable
                 await DownloadPartAsync(descriptor, uri, partPath, progress, cancellationToken).ConfigureAwait(false);
                 await FinalizeDownloadAsync(descriptor, partPath, finalPath, progress, cancellationToken)
                     .ConfigureAwait(false);
+                await DownloadCompanionAsync(descriptor, progress, cancellationToken)
+                    .ConfigureAwait(false);
                 return;
             }
             catch (ModelIntegrityException)
@@ -670,6 +729,56 @@ public sealed class ModelManager : IDisposable
             $"模型“{descriptor.Id}”下载失败（已尝试 {_options.MaxRetries} 次）：{lastError?.Message ?? "未知错误"}",
             lastError ?? new InvalidOperationException("下载失败"),
             retryable: true);
+    }
+
+    /// <summary>
+    /// 下载 ONNX external data 权重（如 iat_exposure.onnx.data）。
+    /// 与主模型同目录、文件名固定为「主模型 + .data」，ONNX Runtime 会自动加载。
+    /// </summary>
+    private async Task DownloadCompanionAsync(
+        ModelDescriptor descriptor,
+        IProgress<ModelDownloadProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        if (!descriptor.HasCompanion || HasValidCompanion(descriptor))
+        {
+            return;
+        }
+
+        if (!Uri.TryCreate(descriptor.CompanionUrl, UriKind.Absolute, out Uri? uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ModelDownloadException(
+                $"模型“{descriptor.Id}”的外部权重下载地址非法：{descriptor.CompanionUrl}");
+        }
+
+        EnsureFreeDiskSpace(descriptor.CompanionSizeBytes);
+        string finalPath = GetCompanionPath(descriptor);
+        string partPath = finalPath + ".part";
+
+        // 用主模型描述符的副本承载 companion 的大小/SHA/名称，复用续传与校验逻辑。
+        var companion = new ModelDescriptor
+        {
+            Id = descriptor.Id,
+            DisplayName = descriptor.DisplayName,
+            FileName = descriptor.FileName,
+            Url = descriptor.CompanionUrl,
+            Sha256 = descriptor.CompanionSha256,
+            SizeBytes = descriptor.CompanionSizeBytes,
+            License = descriptor.License,
+            Description = descriptor.Description
+        };
+
+        await DownloadPartAsync(companion, uri, partPath, progress, cancellationToken)
+            .ConfigureAwait(false);
+        await FinalizeDownloadAsync(companion, partPath, finalPath, progress, cancellationToken)
+            .ConfigureAwait(false);
+        SafeReport(progress, new ModelDownloadProgress(
+            descriptor.Id,
+            descriptor.SizeBytes + descriptor.CompanionSizeBytes,
+            descriptor.SizeBytes + descriptor.CompanionSizeBytes,
+            0,
+            1));
     }
 
     private async Task DownloadPartAsync(

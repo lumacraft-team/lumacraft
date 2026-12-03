@@ -95,6 +95,7 @@ object SyncProtocol {
         const val LIST_ALBUM = 15
         const val ALBUM_FILES = 16
         const val GET_ALBUM_FILE = 17
+        const val GET_THUMB = 18
 
         const val PUT_BEGIN = 20
         const val PUT_CHUNK = 21

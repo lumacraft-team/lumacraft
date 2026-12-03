@@ -7,6 +7,8 @@
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | HarmonyOS 实时 LUT 预览 | 未实现 | 首版为拍摄后套用 LUT；实时预览需 Native/GL 渲染，列为后续 |
+| HarmonyOS AI 动态 LUT | 拍摄后 | AI 风格已并入 LUT 条；Harmony 无实时预览，动态 LUT 只在成片 `_AI` 副本中应用 |
+| 电脑相册缩略图 | Android 已实现 | 电脑端 `GET_THUMB` 返回 480px 预览，Android 网格点击下载；Harmony 仍为文件名列表，待对齐 |
 | HarmonyOS 手动 ISO/快门 | 能力相关 | 已封装能力检测，部分设备/API 版本不支持时回退自动 |
 | Android 手动白平衡 | 近似实现 | Kelvin→RGB 增益为经验换算，未逐机型标定 |
 | RAW / Log 视频 | 未实现 | 仅做能力检测与显示；提供「平化模拟 + 还原 LUT」的近似工作流，UI 明确标注 |
@@ -64,7 +66,8 @@
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | CUDA 运行环境 | 需本机安装 | ONNX Runtime GPU 需要 CUDA/cuDNN；未安装时自动回退 CPU |
-| 内置模型 | 可选下载 | HEART 4x、Real-ESRGAN、NAFNet 去噪/去模糊、RestoreFormer++、BiRefNet-lite、RIFE；权重不内置，按需下载并校验 SHA-256。GFPGAN/GPEN/U²-Net 镜像因 NVIDIA/许可证/来源不清已移除；RestoreFormer++ 权重 Apache-2.0 但 FFHQ 训练集 CC BY-NC-SA，目录已标注商用风险 |
+| 内置模型 | 可选下载 | HEART 4x、Real-ESRGAN、NAFNet 去噪/去模糊、RestoreFormer++、BiRefNet-lite、RIFE、IAT 曝光校正；权重不内置，按需下载并校验 SHA-256。IAT 为 ONNX external data，管理器会同时下载 `.onnx` 与 `.onnx.data`。GFPGAN/GPEN/U²-Net 镜像因 NVIDIA/许可证/来源不清已移除；RestoreFormer++ 权重 Apache-2.0 但 FFHQ 训练集 CC BY-NC-SA，目录已标注商用风险 |
+| 去光晕/过曝 | 模型组合 | IAT 负责曝光/光照校正，高光死白掩膜交给 LaMa 重建；不是 Flare7K 等专用光晕数据集训练的端到端模型，大面积死白可能产生不自然纹理 |
 | 视频增强 | 未实现 | 首版仅图片；视频列为后续 |
 | 批量文件夹 | 首版 | 已支持文件夹扫描（递归选项默认关闭、格式过滤/去重/后台线程）与当前画布工作流批量执行；从本地工作流库选择任意 `.lumawf.json`、失败重试、命名冲突策略、完整扫描选项面板由升级工作流补齐 |
 | 手动模式/阶段化 | 待实现 | 阶段工具栏、阶段临时缓存/回退、阶段结束自动生成或复用节点、同阶段继续、批量手动模式由升级工作流实现 |

@@ -378,7 +378,15 @@ export class LutPresets {
     new LutPresetInfo('forest', '森林', '绿色层次', '#4ADE80', '#14532D'),
     new LutPresetInfo('coast', '海岸', '青蓝水面', '#67E8F9', '#0E7490'),
     new LutPresetInfo('neon', '霓虹', '洋红青蓝', '#F472B6', '#22D3EE'),
-    new LutPresetInfo('nightfall', '夜幕', '深蓝夜色', '#1E3A8A', '#0F172A')
+    new LutPresetInfo('nightfall', '夜幕', '深蓝夜色', '#1E3A8A', '#0F172A'),
+    // AI 智能风格（1.3.0）：LUT 由成片场景统计动态生成，这里只登记名称与色卡。
+    new LutPresetInfo('ai-natural', 'AI 自然', '场景自适应', '#93C5FD', '#DBEAFE'),
+    new LutPresetInfo('ai-portrait', 'AI 人像', '暖肤柔光', '#FBCFE8', '#FDE68A'),
+    new LutPresetInfo('ai-landscape', 'AI 风光', '压高光提层次', '#34D399', '#0EA5E9'),
+    new LutPresetInfo('ai-cinematic', 'AI 电影', '青橙分离', '#0E7490', '#F97316'),
+    new LutPresetInfo('ai-film', 'AI 胶片', '低饱和暖调', '#D6BCFA', '#B45309'),
+    new LutPresetInfo('ai-vivid', 'AI 鲜艳', '高饱和直出', '#F87171', '#FACC15'),
+    new LutPresetInfo('ai-night', 'AI 夜景', '提暗部降噪', '#1E3A8A', '#312E81')
   ];
 
   /**
@@ -507,6 +515,14 @@ export class LutPresets {
     const style: CameraStyle | undefined = LutPresets.CAMERA_STYLES.get(id);
     if (style !== undefined) {
       LutPresets.evalStyle(style, r, g, b, out);
+      return;
+    }
+    if (id.indexOf('ai-') === 0) {
+      // AI 风格由 AiAdaptiveLut 在拍摄后按成片统计动态生成；
+      // 这里返回 identity 仅作防御，正常路径不会读取它。
+      out[0] = clamp01(r);
+      out[1] = clamp01(g);
+      out[2] = clamp01(b);
       return;
     }
     throw new LumacraftError(`未知 LUT 预设：${id}`);

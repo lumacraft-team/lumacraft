@@ -120,6 +120,8 @@ public enum P2PMessageType : byte
     ListAlbum = 15,
     AlbumFiles = 16,
     GetAlbumFile = 17,
+    /// <summary>低清缩略图：kind=album/result，返回 JPEG 小图，用于手机端网格预览。</summary>
+    GetThumb = 18,
     PutBegin = 20,
     PutChunk = 21,
     PutEnd = 22,

@@ -28,6 +28,10 @@ class Mqtt311Client : MqttPublisher {
     @Volatile
     private var closed = false
 
+    /** 连接可用性：读线程/keepalive 发现断开后会置为 false。 */
+    override val isHealthy: Boolean
+        get() = !closed && socket != null
+
     @Volatile
     private var readThread: Thread? = null
 

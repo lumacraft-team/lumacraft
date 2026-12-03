@@ -100,6 +100,19 @@
       "sizeBytes": 110513159,
       "license": "Apache-2.0",
       "description": "LaMa（Large Mask inpainting，Samsung Research，Apache-2.0）ONNX 导出，用于去水印/物体擦除。输入 [1,4,H,W]：RGB 0..1（掩膜区域置 0）+ 二值掩膜；输出 [1,3,H,W] RGB。H/W 需为 32 的倍数；watermarkRemoval 节点会缩放/补边并只按掩膜合成。来源 g-ronimo/lama（Hugging Face，hf-mirror 镜像），大小 110,513,159 字节，SHA-256 已记录。可选下载，不随仓库分发权重；训练数据 Places365 的商用授权需自行评估。"
+    },
+    {
+      "id": "iat-exposure",
+      "displayName": "IAT 曝光校正（90K 参数，SOTA 轻量）",
+      "fileName": "iat-exposure/iat_exposure.onnx",
+      "url": "https://hf-mirror.com/Pezhgorski/IAT-ONNX/resolve/main/onnx/iat_exposure.onnx",
+      "sha256": "bd16c959a336b99ff15bef071ad6e9b081017241e5575d9e391653b676f2a5c6",
+      "sizeBytes": 66820,
+      "companionUrl": "https://hf-mirror.com/Pezhgorski/IAT-ONNX/resolve/main/onnx/iat_exposure.onnx.data",
+      "companionSha256": "f92c0ab92266a096d117d3747fbbce244ca91e8a3f28f70db5b2048f478418a8",
+      "companionSizeBytes": 355264,
+      "license": "Apache-2.0",
+      "description": "Illumination Adaptive Transformer（BMVC 2022，90K 参数）曝光校正 ONNX：输入 [1,3,H,W] RGB 0..1（动态尺寸），输出取 enhanced。用于去光晕节点的过曝/欠曝恢复；外部权重 iat_exposure.onnx.data 会随模型自动下载。来源 Pezhgorski/IAT-ONNX（Hugging Face 镜像），Apache-2.0。"
     }
   ]
 }

@@ -82,6 +82,7 @@
     <string name="focus_locked">已锁定对焦/曝光，轻点画面解锁</string>
     <string name="cd_ev_hide">隐藏曝光补偿条</string>
     <string name="settings_show_ev">显示曝光补偿条</string>
+    <string name="lut_category_ai">AI 智能</string>
     <string name="lut_category_hot">热门</string>
     <string name="lut_category_portrait">人像</string>
     <string name="lut_category_landscape">风光</string>
@@ -117,10 +118,9 @@
     <string name="auto_optimize_cancelled">已取消自动优化，原图已保留</string>
     <string name="auto_optimize_busy">上一张自动优化仍在进行，本次仅保存原图</string>
 
-    <!-- AI 自动滤镜 -->
-    <string name="ai_filter_chip">AI 增强：%1$s · %2$s</string>
-    <string name="ai_filter_manual_override">已暂停 AI 增强（本次拍摄）</string>
-    <string name="ai_filter_off">已关闭 AI 增强</string>
+    <!-- AI 智能风格（LUT 条中的动态滤镜） -->
+    <string name="ai_filter_chip">AI %1$s · %2$s</string>
+    <string name="ai_scene_scanning">识别中</string>
     <string name="ai_scene_portrait">人像</string>
     <string name="ai_scene_food">美食</string>
     <string name="ai_scene_landscape">风光</string>
@@ -128,12 +128,7 @@
     <string name="ai_scene_night">夜景</string>
     <string name="ai_scene_document">文档</string>
     <string name="ai_scene_other">自动</string>
-    <string name="settings_ai_filter">AI 自动滤镜</string>
-    <string name="settings_ai_filter_hint">端侧分析取景画面并自动选择场景；拍摄后按全部相机参数/EXIF 做降噪、高光保护、白平衡、锐化与色阶曲线，最后叠加场景 LUT。手动选择滤镜会暂停本次拍摄的 AI 滤镜</string>
-    <string name="settings_ai_lut_copy">AI 增强写入照片</string>
-    <string name="settings_ai_lut_copy_hint">生成 `_AI` 增强副本（自动修补 + 输出曲线 + 场景 LUT），原图保持不变</string>
-    <string name="settings_ai_requires_gl">AI 滤镜需要实时 GL 预览</string>
-    <string name="ai_enhance_progress">正在生成 AI 增强副本（降噪/高光/白平衡/曲线/LUT）%1$d%%</string>
+    <string name="ai_enhance_progress">正在生成 AI 动态调色副本（场景识别/动态曲线/降噪/高光/LUT）%1$d%%</string>
     <string name="ai_enhance_saved">AI 增强副本 _AI 已保存，原图未修改</string>
     <string name="ai_enhance_failed">AI 增强失败：%1$s（原图已保留）</string>
     <string name="ai_enhance_cancelled">已取消 AI 增强，原图已保留</string>
@@ -162,8 +157,6 @@
     <string name="settings_save_lut_copy_hint">后台生成，可取消；副本最长边 4096</string>
     <string name="settings_auto_optimize">本地自动优化</string>
     <string name="settings_auto_optimize_hint">拍照后另存 _AUTO 副本，原图保留；按内参/ISO/快门/白平衡处理，缺失参数自动跳过</string>
-    <string name="settings_auto_grade">拍摄后自动调色建议</string>
-    <string name="settings_auto_grade_hint">端侧分析拍摄结果并展示 3 条启发式建议；不上传原图，可关闭以省电</string>
     <string name="settings_photo_resolution">照片分辨率</string>
     <string name="settings_video_quality">视频分辨率</string>
     <string name="settings_section_stabilize">防抖与数据</string>
@@ -248,18 +241,6 @@
     <string name="camera_preview_only">当前仅预览模式可用：相机用例组合失败</string>
     <string name="camera_busy_hint">请稍候，相机正在处理…</string>
     <string name="camera_lens_switch_unavailable">当前设备只有一个可用镜头</string>
-
-    <!-- 拍摄后自动调色建议 -->
-    <string name="auto_grade_title">端侧智能建议</string>
-    <string name="auto_grade_note">端侧启发式分析 · 建议仅供参考</string>
-    <string name="auto_grade_loading">正在端侧分析拍摄结果…</string>
-    <string name="auto_grade_empty">当前照片没有明显可应用的建议</string>
-    <string name="auto_grade_failed">分析失败，可在相册中手动调色</string>
-    <string name="auto_grade_timeout">分析超时，可稍后在相册中使用自动调色</string>
-    <string name="auto_grade_confidence">置信度 %1$d%%</string>
-    <string name="auto_grade_reason_join">%1$s；%2$s</string>
-    <string name="auto_grade_open_gallery">去相册调整</string>
-    <string name="cd_auto_grade_card">%1$s，%2$s</string>
 
     <!-- 相册 -->
     <string name="gallery_empty">暂无照片</string>

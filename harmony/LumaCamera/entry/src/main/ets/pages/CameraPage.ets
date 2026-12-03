@@ -11,7 +11,6 @@ import { CameraManualController, FocusLockResult, ManualCapabilities,
 import {
   CameraSettings,
   DEFAULT_LUT_ID,
-  KEY_AI_FILTER,
   KEY_AUTO_OPTIMIZE,
   KEY_EV,
   KEY_FLASH_MODE,
@@ -25,6 +24,7 @@ import {
   KEY_SHOW_CAPTURE_INFO,
   KEY_SIMPLE_MODE
 } from '../common/CameraSettings';
+import { AiAdaptiveLut, AiLook } from '../common/AiAdaptiveLut';
 import { CaptureMetadata, ExifSnapshot } from '../common/CaptureMetadata';
 import { GyroProbeReport, GyroRecorder } from '../common/GyroRecorder';
 import { Interop } from '../common/Interop';
@@ -38,7 +38,7 @@ import {
   PhotoOptimizer
 } from '../common/PhotoOptimizer';
 import { SafeArea } from '../common/SafeArea';
-import { SceneAnalyzer, SceneLutChoice, SceneLutMapper, SceneResult, sceneLabel } from '../common/SceneAnalyzer';
+import { SceneAnalyzer, SceneResult, sceneLabel } from '../common/SceneAnalyzer';
 import {
   CancelToken,
   ERR_CANCELLED,
@@ -116,7 +116,6 @@ struct CameraPage {
   @State selectedLut: number = 0;
   @State lutStrength: number = 1.0;
   /** AI 自动滤镜：拍摄后分析成片并生成自动调色副本（非实时预览）。 */
-  @State aiFilterEnabled: boolean = true;
   @State aiNote: string = '';
   /** 本地自动优化：按 EXIF/传感器参数另存 `_AUTO` 副本，默认开启。 */
   @State autoOptimizeEnabled: boolean = true;
@@ -476,8 +475,7 @@ struct CameraPage {
     this.selectedLut = storedLutIndex >= 0 ? storedLutIndex : 0;
     this.lutStrength = this.clamp(CameraSettings.getNumber(KEY_LUT_STRENGTH, 1.0), 0, 1);
     this.lutEnabled = CameraSettings.getBoolean(KEY_LUT_ENABLED, false);
-    // AI 自动滤镜默认关闭；只有用户显式开启后才在拍摄后生成自动调色副本。
-    this.aiFilterEnabled = CameraSettings.getBoolean(KEY_AI_FILTER, true);
+    // AI 智能风格由 LUT 条中选中的 AI 预设决定（1.3.0 起不再是独立开关）。
     // 本地自动优化默认开启；用户可关闭，简易模式下与 LUT/AI 一样不参与。
     this.autoOptimizeEnabled = CameraSettings.getBoolean(KEY_AUTO_OPTIMIZE, true);
     // EV 持久化的是 EV 值（与 Android manualSettings.evIndex 的语义对应）；默认 0。
@@ -1453,18 +1451,18 @@ struct CameraPage {
       options.manualKelvin = 0;
       options.outputSuffix = '_AI';
       options.aiEnhance = true;
+      // 动态 LUT 已包含曝光/对比/饱和度/色温，PhotoOptimizer 不再叠加固定曲线。
+      options.dynamicAiLut = true;
+      const look: AiLook | undefined = this.selectedAiLook();
       options.aiLutProvider = (scene: SceneResult): AiLutSelection | undefined => {
-        const choice: SceneLutChoice | undefined = SceneLutMapper.choiceFor(scene);
-        if (choice === undefined) {
+        const activeLook: AiLook | undefined = look;
+        if (activeLook === undefined) {
           return undefined;
         }
-        const presetIndex: number = LutPresets.indexOfId(choice.presetId);
-        if (presetIndex <= 0) {
-          return undefined;
-        }
-        const preset: LutPresetInfo = LutPresets.getInfo(presetIndex);
-        return new AiLutSelection(
-          LutPresets.getLut(presetIndex), choice.strength, preset.id, preset.name);
+        // 用成片自身统计重建 33³ LUT：同一风格在不同画面下结果不同。
+        const lut: Lut3D = AiAdaptiveLut.build(activeLook, scene.stats, scene.scene);
+        return new AiLutSelection(lut, this.lutStrength, activeLook.presetId,
+          activeLook.displayName);
       };
       this.processingTitle = 'AI 正在生成增强副本';
       const result: PhotoOptimizeResult = await PhotoOptimizer.optimize(
@@ -1650,23 +1648,20 @@ struct CameraPage {
     return this.lutEnabled && !this.simpleMode && this.selectedLut > 0;
   }
 
-  /**
-   * AI 自动滤镜开关（持久化）。
-   * 只决定拍摄后是否分析成片并生成自动调色副本，不改动手动 LUT 选择；
-   * 简易模式下与手动 LUT 一样不参与，避免风格突变。
-   */
-  private setAiFilterEnabled(enabled: boolean): void {
-    this.aiFilterEnabled = enabled;
-    CameraSettings.setBoolean(KEY_AI_FILTER, enabled);
-    if (!enabled) {
-      this.aiNote = '';
+  /** 当前 LUT 条选中的 AI 智能风格；非 AI 预设返回 undefined。 */
+  private selectedAiLook(): AiLook | undefined {
+    if (this.selectedLut <= 0 || this.selectedLut >= PRESET_INFOS.length) {
+      return undefined;
     }
-    this.refreshCaptureInfo();
-    this.toast(enabled ? 'AI 自动滤镜已开启：拍摄后自动应用' : '已关闭 AI 自动滤镜');
+    return AiLook.fromPresetId(PRESET_INFOS[this.selectedLut].id);
   }
 
+  /**
+   * 生效的 AI 智能风格：由 LUT 条选择决定，简易模式下不参与，避免风格突变。
+   * 选中 AI 风格后拍摄会做场景识别 + 成片统计驱动的动态 LUT。
+   */
   private effectiveAiEnabled(): boolean {
-    return this.aiFilterEnabled && !this.simpleMode;
+    return !this.simpleMode && this.selectedAiLook() !== undefined;
   }
 
   /**
@@ -1935,9 +1930,11 @@ struct CameraPage {
     lines.push(`曝光补偿 EV ${evText}`);
     lines.push(`闪光 ${this.flashModeText()}`);
     lines.push(`滤镜 ${this.effectiveLutEnabled() ? LutPresets.getInfo(this.selectedLut).name : '原始'}`);
-    lines.push(`AI 滤镜 ${this.aiFilterEnabled
-      ? (this.simpleMode ? '开启（简易模式不应用）' : '开启 · 拍摄后自动应用')
-      : '关闭'}`);
+    const aiLook: AiLook | undefined = this.selectedAiLook();
+    lines.push(`AI 智能 ${aiLook !== undefined
+      ? (this.simpleMode ? `已选 ${aiLook.displayName}（简易模式不应用）`
+        : `已选 ${aiLook.displayName} · 拍摄后动态调色`)
+      : '未选择（LUT 条中选择 AI 风格）'}`);
     lines.push(`本地自动优化 ${this.autoOptimizeEnabled
       ? (this.simpleMode ? '开启（简易模式不应用）' : '开启 · 另存 _AUTO 副本')
       : '关闭'}${this.autoNote.length > 0 ? ' · ' + this.autoNote : ''}`);
@@ -3561,11 +3558,10 @@ struct CameraPage {
         .width('100%')
         .constraintSize({ minHeight: 56 })
 
-        this.SettingsSectionTitle('AI 滤镜')
-        this.AiToggleRow()
-        Text('AI 自动滤镜在拍摄完成后分析成片，并依据全部可用 EXIF/相机参数执行降噪、高光保护、' +
-          '白平衡、锐化、清晰度与输出色阶曲线，最后按场景选择 LUT，另存 _AI 增强副本；' +
-          '未识别场景时仍执行自动修补。AI 副本优先于 _AUTO/手动 LUT 副本，原图始终保留。')
+        this.SettingsSectionTitle('AI 智能风格')
+        Text('AI 风格已并入滤镜条：选择「AI 自然 / AI 人像 / AI 风光 / AI 电影 / AI 胶片 / AI 鲜艳 / ' +
+          'AI 夜景」后，拍摄完成会先识别场景，再用成片自身的亮度/对比/饱和度/色温统计动态生成 LUT，' +
+          '另存 _AI 副本；同一风格在不同画面下参数不同。原图始终保留。')
           .fontSize(10)
           .fontColor('#8B96B2')
           .width('100%')
@@ -3773,36 +3769,6 @@ struct CameraPage {
     .width('100%')
   }
 
-  /** AI 自动滤镜开关：主界面滤镜条与设置页共用，文案明确“拍摄后自动应用”。 */
-  @Builder
-  AiToggleRow() {
-    Row({ space: 8 }) {
-      Column({ space: 2 }) {
-        Text('AI 自动滤镜')
-          .fontSize(12)
-          .fontColor('#E8ECF6')
-        Text(this.simpleMode
-          ? '简易模式下暂不应用 AI 滤镜，退出简易模式后恢复'
-          : '拍摄后自动应用：按相机参数修补并调色，生成 _AI 增强副本；开启时优先于手动滤镜副本')
-          .fontSize(9)
-          .fontColor('#8B96B2')
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-
-      Toggle({ type: ToggleType.Switch, isOn: this.aiFilterEnabled })
-        .selectedColor('#A855F7')
-        .onChange((isOn: boolean) => {
-          this.setAiFilterEnabled(isOn);
-        })
-    }
-    .width('100%')
-    .height(46)
-  }
-
   /** 本地自动优化开关：主界面滤镜条与设置页共用，原图始终保留。 */
   @Builder
   AutoOptimizeToggleRow() {
@@ -3838,7 +3804,6 @@ struct CameraPage {
     Column({ space: 10 }) {
       this.LutHeader()
 
-      this.AiToggleRow()
       this.AutoOptimizeToggleRow()
 
       if (this.lutExpanded) {
@@ -4455,8 +4420,10 @@ struct GridOverlay {
 }
 
 /**
- * 水平仪：按加速度计横滚角绘制一条横贯取景器的连续横线（无竖线/刻度）。
+ * 水平仪：按加速度计横滚角绘制横纵两条参考线（十字），
+ * 横线判断左右倾斜，纵线提供前后方向的视觉参照，不再只画一条横线。
  * 贴近水平时青色；倾斜超过 5° 时琥珀色提醒。
+ * 角度经过低通平滑：小抖动慢速收敛，真实转动时快速追赶，避免线条快速晃动。
  * 页面固定竖屏，因此无需像 Android 那样按 display rotation 重映射坐标；
  * 传感器缺失、权限拒绝或订阅失败时保持不绘制，绝不影响相机。
  */
@@ -4467,6 +4434,8 @@ struct LevelOverlay {
   private ready: boolean = false;
   private hasGravity: boolean = false;
   private rollRadians: number = 0;
+  private smoothedDegrees: number = 0;
+  private hasSmoothed: boolean = false;
 
   private onSensorData = (data: sensor.AccelerometerResponse): void => {
     const ax: number = Number(data.x);
@@ -4488,7 +4457,21 @@ struct LevelOverlay {
     while (raw < -90) {
       raw += 180;
     }
-    this.rollRadians = raw * Math.PI / 180;
+    if (!this.hasSmoothed) {
+      this.smoothedDegrees = raw;
+      this.hasSmoothed = true;
+    } else {
+      let delta: number = raw - this.smoothedDegrees;
+      while (delta > 90) {
+        delta -= 180;
+      }
+      while (delta < -90) {
+        delta += 180;
+      }
+      const alpha: number = Math.abs(delta) > 3 ? 0.30 : 0.09;
+      this.smoothedDegrees += delta * alpha;
+    }
+    this.rollRadians = this.smoothedDegrees * Math.PI / 180;
     this.hasGravity = true;
     this.draw();
   };
@@ -4535,7 +4518,7 @@ struct LevelOverlay {
     const level: boolean = degrees < 1;
     const warning: boolean = degrees >= 5;
     this.canvasContext.save();
-    // 以取景器中心旋转；只画一条连续横线，不画任何竖线/刻度。
+    // 以取景器中心旋转，横纵两条线组成十字水平仪。
     this.canvasContext.translate(width / 2, height / 2);
     this.canvasContext.rotate(this.rollRadians);
     this.canvasContext.strokeStyle = level ? '#22D3EE'
@@ -4548,6 +4531,14 @@ struct LevelOverlay {
     this.canvasContext.moveTo(-reach, 0);
     this.canvasContext.lineTo(reach, 0);
     this.canvasContext.stroke();
+    // 纵线略淡、略细，避免十字线压过取景画面。
+    this.canvasContext.globalAlpha = level || warning ? 0.75 : 0.5;
+    this.canvasContext.lineWidth = warning ? 1.6 : 1.0;
+    this.canvasContext.beginPath();
+    this.canvasContext.moveTo(0, -reach);
+    this.canvasContext.lineTo(0, reach);
+    this.canvasContext.stroke();
+    this.canvasContext.globalAlpha = 1;
     this.canvasContext.restore();
   }
 }

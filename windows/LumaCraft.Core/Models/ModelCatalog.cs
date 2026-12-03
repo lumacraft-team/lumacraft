@@ -338,6 +338,13 @@ public sealed class ModelCatalog
                 writer.WriteNumber("sizeBytes", model.SizeBytes);
                 writer.WriteString("license", model.License);
                 writer.WriteString("description", model.Description ?? string.Empty);
+                if (model.HasCompanion)
+                {
+                    writer.WriteString("companionUrl", model.CompanionUrl);
+                    writer.WriteString("companionSha256", model.CompanionSha256 ?? string.Empty);
+                    writer.WriteNumber("companionSizeBytes", model.CompanionSizeBytes);
+                }
+
                 writer.WriteEndObject();
             }
 
@@ -405,6 +412,19 @@ public sealed class ModelCatalog
             description = descElement.GetString()?.Trim() ?? string.Empty;
         }
 
+        string companionUrl = ReadOptionalString(item, "companionUrl");
+        string companionSha256 = ReadOptionalString(item, "companionSha256");
+        long companionSizeBytes = 0;
+        if (TryGetPropertyIgnoreCase(item, "companionSizeBytes", out JsonElement companionSizeElement) &&
+            companionSizeElement.ValueKind != JsonValueKind.Null)
+        {
+            if (companionSizeElement.ValueKind != JsonValueKind.Number ||
+                !companionSizeElement.TryGetInt64(out companionSizeBytes))
+            {
+                throw new ModelCatalogException("字段 companionSizeBytes 必须是整数。");
+            }
+        }
+
         return new ModelDescriptor
         {
             Id = id,
@@ -414,8 +434,27 @@ public sealed class ModelCatalog
             Sha256 = sha256,
             SizeBytes = sizeBytes,
             License = license,
-            Description = description
+            Description = description,
+            CompanionUrl = companionUrl,
+            CompanionSha256 = companionSha256,
+            CompanionSizeBytes = companionSizeBytes
         };
+    }
+
+    private static string ReadOptionalString(JsonElement item, string name)
+    {
+        if (!TryGetPropertyIgnoreCase(item, name, out JsonElement element) ||
+            element.ValueKind == JsonValueKind.Null)
+        {
+            return string.Empty;
+        }
+
+        if (element.ValueKind != JsonValueKind.String)
+        {
+            throw new ModelCatalogException($"字段 {name} 必须是字符串。");
+        }
+
+        return element.GetString()?.Trim() ?? string.Empty;
     }
 
     private static string ReadRequiredString(JsonElement item, string name)

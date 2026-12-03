@@ -61,6 +61,7 @@
 
             <!-- 配对 / 连接状态 -->
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/syncConnectionCard"
                 style="@style/Widget.LumaGallery.Card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -115,6 +116,7 @@
 
             <!-- 电脑发现 -->
             <TextView
+                android:id="@+id/syncDiscoveryTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
@@ -124,6 +126,7 @@
                 android:textStyle="bold" />
 
             <LinearLayout
+                android:id="@+id/syncDiscoveryActions"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
@@ -176,6 +179,7 @@
                 android:textSize="12sp" />
 
             <LinearLayout
+                android:id="@+id/manualIpRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
@@ -234,6 +238,7 @@
 
             <!-- 配对码 -->
             <TextView
+                android:id="@+id/pairSectionTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
@@ -266,6 +271,7 @@
             </com.google.android.material.textfield.TextInputLayout>
 
             <LinearLayout
+                android:id="@+id/pairActions"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
@@ -307,6 +313,7 @@
                 android:textColor="@color/text_primary" />
 
             <TextView
+                android:id="@+id/autoSyncHint"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
@@ -351,6 +358,7 @@
 
             <!-- 电脑处理（P2P v2） -->
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/p2pCard"
                 style="@style/Widget.LumaGallery.Card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -422,14 +430,6 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="4dp"
                             android:text="@string/sync_p2p_refresh"
-                            android:textColor="@color/accent_teal" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/p2pResultsButton"
-                            style="@style/Widget.Material3.Button.TextButton"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="@string/sync_p2p_results"
                             android:textColor="@color/accent_teal" />
 
                         <com.google.android.material.button.MaterialButton

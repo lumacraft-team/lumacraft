@@ -31,7 +31,7 @@ public sealed class ModelCatalogTests
         ModelCatalog catalog = ModelCatalog.Load(TestData.CatalogPath);
 
         Assert.Equal(1, catalog.Version);
-        Assert.Equal(10, catalog.Models.Count);
+        Assert.Equal(11, catalog.Models.Count);
 
         ModelDescriptor heart = catalog.Get("heart-4x-otf-gan-fp32");
         Assert.Equal("heart-4x-otf-gan/heart_4x_otf_gan_fp32_op17.onnx", heart.FileName);

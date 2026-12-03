@@ -15,10 +15,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.text.TextUtils
 import android.util.Log
 import android.util.Size
-import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -57,12 +55,11 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.slider.Slider
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.switchmaterial.SwitchMaterial
-import com.lumacraft.camera.ai.AiLutChoice
+import com.lumacraft.camera.ai.AiAdaptiveLut
+import com.lumacraft.camera.ai.AiLook
 import com.lumacraft.camera.ai.SceneAnalyzer
-import com.lumacraft.camera.ai.SceneLutMapper
+import com.lumacraft.camera.ai.SceneStats
 import com.lumacraft.camera.ai.SceneType
-import com.lumacraft.camera.capture.ExifMetaStore
-import com.lumacraft.camera.capture.PhotoPostProcessor
 import com.lumacraft.camera.gl.GlLutPreviewView
 import com.lumacraft.camera.lut.CameraLutCatalog
 import com.lumacraft.camera.lut.CameraLutPreset
@@ -79,18 +76,12 @@ import com.lumacraft.shared.interop.InteropContract
 import com.lumacraft.shared.lut.Lut3D
 import com.lumacraft.shared.media.MediaPermissions
 import com.lumacraft.shared.media.MediaStoreRepository
-import com.lumacraft.shared.metadata.CaptureMetadata as SharedCaptureMetadata
-import com.lumacraft.shared.smart.AutoGradeEngine
-import com.lumacraft.shared.smart.AutoGradeResult
-import com.lumacraft.shared.smart.StyleSuggestion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.coroutineContext
 import java.util.Locale
 import kotlin.math.abs
@@ -188,8 +179,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     private lateinit var switchFlatten: SwitchMaterial
     private lateinit var switchSaveLutCopy: SwitchMaterial
     private lateinit var switchAutoOptimize: SwitchMaterial
-    private lateinit var switchAiFilter: SwitchMaterial
-    private lateinit var switchAiLutCopy: SwitchMaterial
     private lateinit var switchStabilization: SwitchMaterial
     private lateinit var switchGyro: SwitchMaterial
     private lateinit var sliderPeakingThreshold: Slider
@@ -201,13 +190,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     private lateinit var antibandingContainer: LinearLayout
     private lateinit var antibandingGroup: ChipGroup
     private lateinit var logProfileGroup: ChipGroup
-
-    private lateinit var autoGradeCard: MaterialCardView
-    private lateinit var autoGradeScroll: HorizontalScrollView
-    private lateinit var autoGradeList: LinearLayout
-    private lateinit var autoGradeStatus: TextView
-    private lateinit var btnAutoGradeGallery: MaterialButton
-    private lateinit var btnCloseAutoGrade: ImageButton
 
     private lateinit var permissionContainer: FrameLayout
     private lateinit var btnGrantPermission: MaterialButton
@@ -269,13 +251,12 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     private var selectedCategory: LutCategory = LutCategory.HOT
     private var lutStrength = 1f
 
-    // AI 自动滤镜：session 开关可由手动选择 LUT / 点击胶囊临时关闭；
-    // 设置中的显式开关会持久化（aiFilterPrefEnabled）。
-    private var aiFilterEnabled = false
-    private var aiLutCopyEnabled = true
-    private var aiAppliedScene: SceneType? = null
-    private var aiAppliedPresetId: String? = null
-    private var aiAppliedStrength = 0f
+    // AI 智能风格：由 LUT 条「AI 智能」中的预设驱动，不再是设置开关。
+    // 场景统计做指数平滑，动态 LUT 只在变化明显时重建，避免画面闪烁。
+    private var aiScene: SceneType? = null
+    private var aiSmoothedStats: SceneStats? = null
+    private var aiLutRequestId = 0
+    private var aiLastSignature: String? = null
 
     private var mode = CaptureMode.PHOTO
     private var flashMode = ImageCapture.FLASH_MODE_AUTO
@@ -289,8 +270,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     private var logProfile: LogProfile = LogProfile.S_LOG3
     private var flattenLut: Lut3D? = null
     private var flattenLutJob: Job? = null
-    private var autoGradeEnabled = true
-    private var autoGradeJob: Job? = null
     private var saveLutCopy = false
     private var autoOptimizeEnabled = true
     private var gyroEnabled = false
@@ -378,13 +357,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
                 bakeParams.bottomMargin = dp(120)
                 bakeProgressContainer.layoutParams = bakeParams
             }
-            val gradeCard = findViewById<View>(R.id.auto_grade_card)
-            val gradeParams = gradeCard.layoutParams as? FrameLayout.LayoutParams
-            if (gradeParams != null) {
-                // 横屏高度有限：结果卡贴近底部，避免遮住顶部设置/闪光入口。
-                gradeParams.bottomMargin = dp(12)
-                gradeCard.layoutParams = gradeParams
-            }
         }
 
         settingsStore = CameraSettingsStore(this)
@@ -400,7 +372,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         setupPhotoAspectChips()
         setupSettingsPanel()
         setupBottomControls()
-        setupAutoGradePanel()
         setupPermissionAndError()
         setupBackCallback()
 
@@ -409,13 +380,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         updateTimerIcon()
         updateFlashIcon()
         applyAssistSettings()
-        selectedPreset?.let {
-            applyPreset(
-                it,
-                persist = launchLutIdWasApplied,
-                disableAi = launchLutIdWasApplied
-            )
-        }
+        selectedPreset?.let { applyPreset(it, persist = launchLutIdWasApplied) }
         if (launchLutIdWasApplied) {
             // 只消费一次：旋转重建时不再用旧 Intent 覆盖用户后来选择的 LUT。
             intent?.removeExtra(InteropContract.EXTRA_LUT_ID)
@@ -472,7 +437,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         activityDestroyed = true
         thumbnailJob?.cancel()
         countdownJob?.cancel()
-        autoGradeJob?.cancel()
         flattenLutJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         if (::engine.isInitialized) engine.release()
@@ -567,15 +531,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         switchFlatten = findViewById(R.id.switch_flatten)
         switchSaveLutCopy = findViewById(R.id.switch_save_lut_copy)
         switchAutoOptimize = findViewById(R.id.switch_auto_optimize)
-        switchAiFilter = findViewById(R.id.switch_ai_filter)
-        switchAiLutCopy = findViewById(R.id.switch_ai_lut_copy)
         logProfileGroup = findViewById(R.id.log_profile_group)
-        autoGradeCard = findViewById(R.id.auto_grade_card)
-        autoGradeScroll = findViewById(R.id.auto_grade_scroll)
-        autoGradeList = findViewById(R.id.auto_grade_list)
-        autoGradeStatus = findViewById(R.id.auto_grade_status)
-        btnAutoGradeGallery = findViewById(R.id.btn_auto_grade_gallery)
-        btnCloseAutoGrade = findViewById(R.id.btn_close_auto_grade)
         switchStabilization = findViewById(R.id.switch_stabilization)
         switchGyro = findViewById(R.id.switch_gyro)
         sliderPeakingThreshold = findViewById(R.id.slider_peaking_threshold)
@@ -635,11 +591,8 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         flattenEnabled = settingsStore.flattenEnabled
         logProfile = runCatching { LogProfile.valueOf(settingsStore.logProfileName) }
             .getOrDefault(LogProfile.S_LOG3)
-        autoGradeEnabled = settingsStore.autoGradeEnabled
         saveLutCopy = settingsStore.saveLutCopy
         autoOptimizeEnabled = settingsStore.autoOptimizeEnabled
-        aiFilterEnabled = settingsStore.aiFilterEnabled
-        aiLutCopyEnabled = settingsStore.aiLutCopyEnabled
         gyroEnabled = settingsStore.gyroRecordingEnabled && gyroSupported
         prefer4k = settingsStore.use4kVideo
         timerSeconds = settingsStore.timerSeconds
@@ -725,7 +678,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             glPreview.setMirror(engine.lensFacing == CameraSelector.LENS_FACING_FRONT)
             glPreview.setLut(currentLut, lutStrength)
             glPreview.setSceneSamplingEnabled(
-                aiFilterEnabled && !simpleMode && mode == CaptureMode.PHOTO
+                selectedPreset?.aiLook != null && !simpleMode && mode == CaptureMode.PHOTO
             )
             updatePreviewAspect()
             engine.setFrameStatsProvider { glPreview.frameCount() }
@@ -776,7 +729,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         btnLutCollapse.setOnClickListener(toggleLut)
         lutAdapter = LutStripAdapter(
             favoritesProvider = { settingsStore.favorites() },
-            onClick = { preset -> applyPreset(preset, persist = true, disableAi = true) },
+            onClick = { preset -> applyPreset(preset, persist = true) },
             onLongClick = { preset -> toggleFavorite(preset) }
         )
         lutStrip.layoutManager = LinearLayoutManager(this, RecyclerView.HORIZONTAL, false)
@@ -803,7 +756,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
                 settingsStore.lutStrength = lutStrength
             }
         })
-        aiFilterChip.setOnClickListener { turnOffAiFromChip() }
     }
 
     private fun buildCategoryChips() {
@@ -866,30 +818,12 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         refreshLutList()
     }
 
-    /**
-     * 应用 LUT 预设。
-     *
-     * @param disableAi 用户手动选择滤镜时置 true：暂停本次拍摄的 AI 自动滤镜；
-     * @param strengthOverride AI 场景映射建议的强度，null 表示沿用用户强度；
-     * @param aiScene 非空表示本次由 AI 自动滤镜触发，成功后更新场景胶囊。
-     */
-    private fun applyPreset(
-        preset: CameraLutPreset,
-        persist: Boolean,
-        disableAi: Boolean = false,
-        strengthOverride: Float? = null,
-        aiScene: SceneType? = null
-    ) {
+    /** 应用 LUT 预设；AI 智能风格会立即开启场景采样，并按实时统计重建 LUT。 */
+    private fun applyPreset(preset: CameraLutPreset, persist: Boolean) {
         if (isRecordingUi) {
             showMessage(getString(R.string.recording_busy))
             return
         }
-        if (disableAi) {
-            val wasAiEnabled = aiFilterEnabled
-            disableAiForSession()
-            if (wasAiEnabled) showMessage(getString(R.string.ai_filter_manual_override))
-        }
-        val targetStrength = (strengthOverride ?: lutStrength).coerceIn(0f, 1f)
         val requestId = ++presetRequestId
         lifecycleScope.launch {
             val lut = withContext(Dispatchers.Default) {
@@ -904,7 +838,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             }
             selectedPreset = preset
             currentLut = lut
-            if (strengthOverride != null) lutStrength = targetStrength
             // 选择 Log 还原工具时同步平化曲线，保证「平化 → 还原」使用同一组近似公式。
             preset.logProfile?.let { profile ->
                 if (profile != logProfile) {
@@ -915,16 +848,24 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
                 }
             }
             // 简单模式下保留用户选择，但不把 LUT 应用到实时预览与拍摄元数据。
-            glPreview.setLut(if (simpleMode) null else lut, if (simpleMode) 0f else targetStrength)
+            glPreview.setLut(if (simpleMode) null else lut, if (simpleMode) 0f else lutStrength)
             engine.setMetadataLut(
                 if (simpleMode) null else preset.id,
-                if (simpleMode) 0f else targetStrength
+                if (simpleMode) 0f else lutStrength
             )
-            if (aiScene != null) {
-                aiAppliedScene = aiScene
-                aiAppliedPresetId = preset.id
-                aiAppliedStrength = targetStrength
-                updateAiFilterChip(preset, aiScene)
+            // 切换风格后清空场景缓存，等待下一次采样按新风格重建。
+            aiScene = null
+            aiSmoothedStats = null
+            aiLastSignature = null
+            aiLutRequestId++
+            val aiLook = preset.aiLook
+            glPreview.setSceneSamplingEnabled(
+                aiLook != null && !simpleMode && mode == CaptureMode.PHOTO && useGl
+            )
+            if (aiLook != null) {
+                updateAiFilterChip(aiLook, null)
+            } else {
+                aiFilterChip.isVisible = false
             }
             updateEngineBakeLut()
             if (persist) settingsStore.lutId = preset.id
@@ -950,17 +891,15 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         val preset = selectedPreset
         val hasLut = !simpleMode && preset != null && !preset.isIdentity
         engine.setBakeLut(if (hasLut) currentLut else null, if (simpleMode) 0f else lutStrength)
-        // AI 增强副本：AI 滤镜开启且“AI 滤镜写入照片”开启时生成 `_AI`。
-        // `_AI` 已包含自动修补与 AI 选中的 LUT，因此本次拍摄不再重复生成 `_AUTO`/`_LUT`。
-        val aiActive = aiFilterEnabled && aiLutCopyEnabled && !simpleMode &&
-            mode == CaptureMode.PHOTO
-        val aiLut = if (aiActive && aiAppliedPresetId != null) currentLut else null
+        // AI 智能风格：选中即生成 `_AI` 副本（原图保留），由成片统计重建动态 LUT。
+        val look = preset?.aiLook
+        val aiActive = look != null && !simpleMode && mode == CaptureMode.PHOTO
         engine.setAiEnhance(
             enabled = aiActive,
-            scene = aiAppliedScene,
-            lut = aiLut,
-            strength = if (aiLut != null) aiAppliedStrength else 0f,
-            presetId = if (aiLut != null) aiAppliedPresetId else null
+            scene = aiScene,
+            look = look,
+            strength = if (aiActive) lutStrength else 0f,
+            presetId = if (aiActive) preset?.id else null
         )
         engine.setSaveLutCopy(if (simpleMode) false else saveLutCopy)
     }
@@ -975,51 +914,105 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     }
 
     // ---------------------------------------------------------------------
-    // AI 自动滤镜
+    // AI 智能风格（场景识别 + 动态 LUT）
     // ---------------------------------------------------------------------
 
     /**
-     * GL 预览低频场景采样回调（主线程）。只在拍照模式、AI 开关开启且非简单模式时生效；
-     * 分类结果与当前已应用的场景一致时直接跳过，避免频繁切换 LUT。
+     * GL 预览低频场景采样回调（主线程）。只有选中「AI 智能」风格时生效：
+     * 统计量做指数平滑，变化足够明显才在后台重建 LUT，避免取景时闪烁。
      */
     override fun onSceneSample(pixels: IntArray, width: Int, height: Int) {
-        if (!isAlive() || !aiFilterEnabled || simpleMode || stealthMode ||
-            mode != CaptureMode.PHOTO || !useGl
-        ) {
+        val look = selectedPreset?.aiLook ?: return
+        if (!isAlive() || simpleMode || stealthMode || mode != CaptureMode.PHOTO || !useGl) {
             return
         }
         val result = SceneAnalyzer.analyze(pixels, width, height)
-        val choice = SceneLutMapper.choiceFor(result) ?: return
-        if (aiAppliedScene == choice.scene &&
-            aiAppliedPresetId == choice.presetId &&
-            abs(aiAppliedStrength - choice.strength) < 0.01f
-        ) {
+        val smoothed = smoothSceneStats(aiSmoothedStats, result.stats)
+        aiSmoothedStats = smoothed
+        val scene = if (result.scene == SceneType.OTHER) {
+            aiScene ?: SceneType.OTHER
+        } else {
+            result.scene
+        }
+        aiScene = scene
+        val signature = statsSignature(look, scene, smoothed)
+        if (signature == aiLastSignature && currentLut != null) {
+            updateAiFilterChip(look, scene)
             return
         }
-        applyAiPreset(choice)
+        aiLastSignature = signature
+        rebuildAiLut(look, scene, smoothed)
     }
 
-    private fun applyAiPreset(choice: AiLutChoice) {
-        val preset = lutCatalog.find(choice.presetId) ?: return
-        applyPreset(
-            preset = preset,
-            persist = false,
-            strengthOverride = choice.strength,
-            aiScene = choice.scene
+    /** 指数平滑：0.35 新值权重，兼顾跟随速度与画面稳定性。 */
+    private fun smoothSceneStats(previous: SceneStats?, next: SceneStats): SceneStats {
+        if (previous == null) return next
+        fun blend(old: Float, new: Float): Float = old + (new - old) * 0.35f
+        return next.copy(
+            meanLuma = blend(previous.meanLuma, next.meanLuma),
+            meanSaturation = blend(previous.meanSaturation, next.meanSaturation),
+            contrast = blend(previous.contrast, next.contrast),
+            warmRatio = blend(previous.warmRatio, next.warmRatio),
+            greenRatio = blend(previous.greenRatio, next.greenRatio),
+            skyRatio = blend(previous.skyRatio, next.skyRatio),
+            skinRatio = blend(previous.skinRatio, next.skinRatio),
+            brightRatio = blend(previous.brightRatio, next.brightRatio),
+            darkRatio = blend(previous.darkRatio, next.darkRatio),
+            highLumaRatio = blend(previous.highLumaRatio, next.highLumaRatio)
         )
     }
 
-    private fun updateAiFilterChip(preset: CameraLutPreset, scene: SceneType) {
+    /** 把统计量量化成签名：小幅波动不触发 LUT 重建。 */
+    private fun statsSignature(look: AiLook, scene: SceneType, stats: SceneStats): String =
+        buildString {
+            append(look.presetId)
+            append('|')
+            append(scene.name)
+            append('|')
+            for (value in floatArrayOf(
+                stats.meanLuma,
+                stats.contrast,
+                stats.meanSaturation,
+                stats.warmRatio,
+                stats.skyRatio,
+                stats.skinRatio,
+                stats.darkRatio,
+                stats.brightRatio
+            )) {
+                append((value * 40f).roundToInt())
+                append(',')
+            }
+        }
+
+    private fun rebuildAiLut(look: AiLook, scene: SceneType, stats: SceneStats) {
+        val requestId = ++aiLutRequestId
+        val presetId = selectedPreset?.id ?: return
+        lifecycleScope.launch {
+            val lut = withContext(Dispatchers.Default) {
+                AiAdaptiveLut.build(look, stats, scene)
+            }
+            if (!isAlive() || simpleMode || requestId != aiLutRequestId ||
+                selectedPreset?.id != presetId
+            ) {
+                return@launch
+            }
+            currentLut = lut
+            glPreview.setLut(lut, lutStrength)
+            updateAiFilterChip(look, scene)
+        }
+    }
+
+    private fun updateAiFilterChip(look: AiLook, scene: SceneType?) {
         aiFilterChip.text = getString(
             R.string.ai_filter_chip,
-            getString(sceneLabelRes(scene)),
-            preset.displayName
+            look.displayName,
+            scene?.let { getString(sceneLabelRes(it)) } ?: getString(R.string.ai_scene_scanning)
         )
         aiFilterChip.isVisible = aiChipShouldShow()
     }
 
     private fun aiChipShouldShow(): Boolean =
-        useGl && aiFilterEnabled && aiAppliedScene != null && !simpleMode && !proOpen &&
+        useGl && selectedPreset?.aiLook != null && !simpleMode && !proOpen &&
             !stealthMode && mode == CaptureMode.PHOTO
 
     private fun sceneLabelRes(scene: SceneType): Int = when (scene) {
@@ -1030,28 +1023,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         SceneType.NIGHT -> R.string.ai_scene_night
         SceneType.DOCUMENT -> R.string.ai_scene_document
         SceneType.OTHER -> R.string.ai_scene_other
-    }
-
-    /**
-     * 暂停本次拍摄的 AI 自动滤镜（不修改持久化偏好）：
-     * 手动选择 LUT、点击场景胶囊或关闭开关时调用。已应用的 LUT 保留，由用户继续调整。
-     */
-    private fun disableAiForSession() {
-        aiFilterEnabled = false
-        aiAppliedScene = null
-        aiAppliedPresetId = null
-        aiAppliedStrength = 0f
-        aiFilterChip.isVisible = false
-        glPreview.setSceneSamplingEnabled(false)
-        setSwitchSilently(switchAiFilter, false)
-        updateEngineBakeLut()
-    }
-
-    private fun turnOffAiFromChip() {
-        if (!aiFilterEnabled) return
-        disableAiForSession()
-        showMessage(getString(R.string.ai_filter_off))
-        updateSettingsAvailability()
     }
 
     private fun zoomByFactor(factor: Float) {
@@ -1087,7 +1058,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         if (stealthMode || !cameraReady) return
         setProOpen(false)
         closeSettings()
-        hideAutoGradePanel()
         stealthMode = true
         applyStealthUi()
         showMessage(getString(R.string.stealth_mode_on))
@@ -1128,7 +1098,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             zoomBadge.isVisible = false
             proPanel.isVisible = false
             settingsContainer.isVisible = false
-            autoGradeCard.isVisible = false
         } else {
             histogram.isVisible = histogramEnabled && !simpleMode
             recordingTimer.isVisible = isRecordingUi
@@ -1219,7 +1188,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         selectedCategory = preset.category ?: LutCategory.HOT
         refreshCategoryChips()
         refreshLutList()
-        applyPreset(preset, persist = true, disableAi = true)
+        applyPreset(preset, persist = true)
         // 消费后移除 extra，避免旋转重建时覆盖用户后续选择。
         intent?.removeExtra(InteropContract.EXTRA_LUT_ID)
     }
@@ -1461,8 +1430,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         switchFlatten.isChecked = flattenEnabled
         switchSaveLutCopy.isChecked = saveLutCopy
         switchAutoOptimize.isChecked = autoOptimizeEnabled
-        switchAiFilter.isChecked = aiFilterEnabled
-        switchAiLutCopy.isChecked = aiLutCopyEnabled
         switchStabilization.isChecked = manualSettings.videoStabilizationMode ==
             CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
         switchStabilization.isEnabled = false
@@ -1559,38 +1526,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             settingsStore.autoOptimizeEnabled = checked
             engine.setAutoOptimizeEnabled(checked && !simpleMode)
             applyOverlayState()
-        }
-        switchAiFilter.setOnCheckedChangeListener { _, checked ->
-            if (suppressSettingListeners) return@setOnCheckedChangeListener
-            if (checked && !useGl) {
-                setSwitchSilently(switchAiFilter, false)
-                showMessage(getString(R.string.settings_ai_requires_gl))
-                return@setOnCheckedChangeListener
-            }
-            aiFilterEnabled = checked
-            settingsStore.aiFilterEnabled = checked
-            if (!checked) {
-                aiAppliedScene = null
-                aiAppliedPresetId = null
-                aiAppliedStrength = 0f
-                aiFilterChip.isVisible = false
-            } else {
-                // 重新开启后等待下一帧场景采样，避免沿用旧的场景胶囊。
-                aiAppliedScene = null
-                aiAppliedPresetId = null
-                aiAppliedStrength = 0f
-            }
-            glPreview.setSceneSamplingEnabled(
-                checked && !simpleMode && useGl && mode == CaptureMode.PHOTO
-            )
-            updateEngineBakeLut()
-            updateSettingsAvailability()
-        }
-        switchAiLutCopy.setOnCheckedChangeListener { _, checked ->
-            if (suppressSettingListeners) return@setOnCheckedChangeListener
-            aiLutCopyEnabled = checked
-            settingsStore.aiLutCopyEnabled = checked
-            updateEngineBakeLut()
         }
         switchStabilization.setOnCheckedChangeListener { _, checked ->
             if (suppressSettingListeners) return@setOnCheckedChangeListener
@@ -1881,215 +1816,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         }
     }
 
-    // ---------------------------------------------------------------------
-    // 拍摄后 AutoGrade 3 条建议
-    // ---------------------------------------------------------------------
-
-    private fun setupAutoGradePanel() {
-        autoGradeCard.isVisible = false
-        btnCloseAutoGrade.setOnClickListener { hideAutoGradePanel() }
-        btnAutoGradeGallery.setOnClickListener {
-            hideAutoGradePanel()
-            openGallery()
-        }
-    }
-
-    private fun hideAutoGradePanel() {
-        autoGradeJob?.cancel()
-        autoGradeJob = null
-        autoGradeCard.isVisible = false
-        autoGradeList.removeAllViews()
-        autoGradeStatus.isVisible = false
-        autoGradeScroll.isVisible = false
-    }
-
-    private fun showAutoGradeLoading() {
-        autoGradeList.removeAllViews()
-        autoGradeStatus.text = getString(R.string.auto_grade_loading)
-        autoGradeStatus.isVisible = true
-        autoGradeScroll.isVisible = false
-        autoGradeCard.isVisible = true
-    }
-
-    /**
-     * 拍摄完成后分析降采样图（最长边 1024）。整个流程 3 秒超时、可取消；
-     * 解码在 IO、统计在 Default，主线程只更新建议卡片。关闭开关或简单模式下直接跳过。
-     */
-    private fun maybeStartAutoGrade(uri: Uri) {
-        if (!autoGradeEnabled || simpleMode || !isAlive()) return
-        autoGradeJob?.cancel()
-        autoGradeJob = lifecycleScope.launch {
-            showAutoGradeLoading()
-            val job = coroutineContext[Job]
-            var failureText: String? = null
-            val result: AutoGradeResult? = try {
-                withTimeout(AUTO_GRADE_TIMEOUT_MS) {
-                    analyzeCapturedPhoto(uri)
-                }
-            } catch (e: TimeoutCancellationException) {
-                failureText = getString(R.string.auto_grade_timeout)
-                null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "拍摄后自动调色分析失败", e)
-                failureText = getString(R.string.auto_grade_failed)
-                null
-            }
-            if (!isAlive() || !autoGradeEnabled || simpleMode) return@launch
-            val suggestions = result?.suggestions.orEmpty()
-            if (suggestions.isEmpty()) {
-                autoGradeList.removeAllViews()
-                autoGradeScroll.isVisible = false
-                autoGradeStatus.text = failureText ?: getString(R.string.auto_grade_empty)
-                autoGradeStatus.isVisible = true
-                autoGradeCard.isVisible = true
-            } else {
-                showAutoGradeSuggestions(suggestions)
-            }
-            if (autoGradeJob === job) autoGradeJob = null
-        }
-    }
-
-    private suspend fun analyzeCapturedPhoto(uri: Uri): AutoGradeResult? {
-        // 使用 withTimeout 子作用域的 Job 判断取消/超时，确保 CPU 统计能及时中止。
-        val analysisJob = coroutineContext[Job]
-        val sample = withContext(Dispatchers.IO) {
-            var bitmap: Bitmap? = null
-            try {
-                bitmap = PhotoPostProcessor.decodeSampled(
-                    this@CameraActivity, uri, AUTO_GRADE_MAX_DIMENSION
-                )
-                val source = bitmap ?: return@withContext null
-                val width = source.width
-                val height = source.height
-                if (width <= 0 || height <= 0) return@withContext null
-                val pixels = IntArray(width * height)
-                source.getPixels(pixels, 0, width, 0, 0, width, height)
-                val metadata = readSharedMetadata(uri)
-                AutoGradeSample(pixels, width, height, metadata)
-            } finally {
-                bitmap?.recycle()
-            }
-        } ?: return null
-        if (analysisJob?.isActive == false) return null
-        return withContext(Dispatchers.Default) {
-            AutoGradeEngine.analyze(
-                pixels = sample.pixels,
-                width = sample.width,
-                height = sample.height,
-                metadata = sample.metadata,
-                isCancelled = { analysisJob?.isActive == false }
-            )
-        }
-    }
-
-    /** 把相机侧 LC_META 转成 shared 的元数据模型，供 AutoGrade 的 EXIF 先验使用。 */
-    private fun readSharedMetadata(uri: Uri): SharedCaptureMetadata? {
-        val meta = try {
-            ExifMetaStore.read(this, uri)
-        } catch (e: Exception) {
-            Log.w(TAG, "读取拍摄信息失败（自动建议将仅使用图像统计）", e)
-            null
-        } ?: return null
-        return SharedCaptureMetadata(
-            capturedAt = meta.capturedAt,
-            device = meta.device,
-            lens = meta.lens,
-            iso = meta.iso,
-            shutterNs = meta.shutterNs,
-            aperture = meta.aperture,
-            focalLengthMm = meta.focalLengthMm,
-            zoomRatio = meta.zoomRatio,
-            whiteBalanceKelvin = meta.whiteBalanceKelvin,
-            exposureCompensation = meta.exposureCompensation,
-            flash = meta.flash,
-            focusDistance = meta.focusDistance,
-            width = meta.width,
-            height = meta.height,
-            orientation = meta.orientation,
-            gps = meta.gps?.let {
-                com.lumacraft.shared.metadata.GpsLocation(it.latitude, it.longitude)
-            },
-            lut = meta.lut,
-            flatProfile = meta.flatProfile,
-            gyroCsv = meta.gyroCsv,
-            app = meta.app
-        )
-    }
-
-    private fun showAutoGradeSuggestions(suggestions: List<StyleSuggestion>) {
-        autoGradeList.removeAllViews()
-        autoGradeStatus.isVisible = false
-        autoGradeScroll.isVisible = true
-        for (suggestion in suggestions.take(AutoGradeEngine.SUGGESTION_COUNT)) {
-            autoGradeList.addView(buildSuggestionCard(suggestion))
-        }
-        autoGradeCard.isVisible = true
-    }
-
-    private fun buildSuggestionCard(suggestion: StyleSuggestion): View {
-        val confidence = (suggestion.score.coerceIn(0f, 1f) * 100f)
-            .roundToInt().coerceIn(1, 97)
-        val card = MaterialCardView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(232), ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { marginEnd = dp(8) }
-            radius = dp(12).toFloat()
-            strokeWidth = dp(1)
-            setStrokeColor(ContextCompat.getColor(context, R.color.lc_outline))
-            setCardBackgroundColor(ContextCompat.getColor(context, R.color.lc_surface_elevated))
-            isClickable = true
-            isFocusable = true
-            contentDescription = getString(
-                R.string.cd_auto_grade_card,
-                suggestion.name,
-                getString(R.string.auto_grade_confidence, confidence)
-            )
-            setOnClickListener {
-                hideAutoGradePanel()
-                openGallery()
-            }
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-        }
-        val title = TextView(this).apply {
-            text = getString(
-                R.string.auto_grade_confidence,
-                confidence
-            ).let { "${suggestion.name} · $it" }
-            setTextColor(ContextCompat.getColor(context, R.color.lc_text_primary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-        }
-        val category = TextView(this).apply {
-            text = suggestion.category
-            setTextColor(ContextCompat.getColor(context, R.color.lc_cyan))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-        }
-        val reason = TextView(this).apply {
-            text = suggestion.reasons.joinToString("；")
-            setTextColor(ContextCompat.getColor(context, R.color.lc_text_secondary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            maxLines = 4
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, dp(4), 0, 0)
-        }
-        content.addView(title)
-        content.addView(category)
-        content.addView(reason)
-        card.addView(content)
-        return card
-    }
-
-    private data class AutoGradeSample(
-        val pixels: IntArray,
-        val width: Int,
-        val height: Int,
-        val metadata: SharedCaptureMetadata?
-    )
-
     private fun setProOpen(open: Boolean) {
         if (open && (!cameraReady || previewOnly || isRecordingUi)) return
         if (open) cancelCountdown()
@@ -2104,7 +1830,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             showMessage(getString(R.string.recording_busy))
             return
         }
-        hideAutoGradePanel()
         settingsContainer.isVisible = true
     }
 
@@ -2252,7 +1977,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         }
         if (mode == CaptureMode.PHOTO) {
             if (isRecordingUi || countdownJob?.isActive == true) return
-            hideAutoGradePanel()
             if (timerSeconds > 0) {
                 startCountdown()
             } else {
@@ -2297,7 +2021,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
                 delay(220L)
                 countdown.isVisible = false
                 if (isAlive() && cameraReady && !previewOnly) {
-                    hideAutoGradePanel()
                     photoCaptureBusy = true
                     btnShutter.busy = true
                     refreshControls()
@@ -2606,7 +2329,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         btnShutter.busy = false
         btnShutter.recording = active
         if (active) {
-            hideAutoGradePanel()
             setProOpen(false)
             startRecordingTimer()
         } else {
@@ -2675,7 +2397,8 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         updateShutterDescription()
         updateFlashIcon()
         glPreview.setSceneSamplingEnabled(
-            useGl && !simpleMode && aiFilterEnabled && mode == CaptureMode.PHOTO
+            useGl && !simpleMode && selectedPreset?.aiLook != null &&
+                mode == CaptureMode.PHOTO
         )
         applyBottomUi()
         updatePreviewAspect()
@@ -2772,12 +2495,11 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         setSwitchSilently(switchZebra, zebraEnabled && useGl && !simpleMode)
         sliderPeakingThreshold.isEnabled = glAvailable && peakingEnabled
         sliderZebraThreshold.isEnabled = glAvailable && zebraEnabled
-        switchAiFilter.isEnabled = glAvailable
         if (!glAvailable) {
             glPreview.setSceneSamplingEnabled(false)
         } else {
             glPreview.setSceneSamplingEnabled(
-                aiFilterEnabled && mode == CaptureMode.PHOTO
+                selectedPreset?.aiLook != null && mode == CaptureMode.PHOTO
             )
         }
         applyAssistSettings()
@@ -2789,7 +2511,7 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         glPreview.setPeakingEnabled(effective && peakingEnabled)
         glPreview.setZebraEnabled(effective && zebraEnabled)
         glPreview.setSceneSamplingEnabled(
-            effective && aiFilterEnabled && mode == CaptureMode.PHOTO
+            effective && selectedPreset?.aiLook != null && mode == CaptureMode.PHOTO
         )
         // 简单模式不展示平化预览，但保留用户开关，退出后恢复。
         glPreview.setFlattenStrength(if (!simpleMode && flattenEnabled) 1f else 0f)
@@ -2812,10 +2534,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         switchAutoOptimize.isEnabled = advancedEnabled
         setSwitchSilently(switchAutoOptimize, autoOptimizeEnabled)
         switchFlatten.isEnabled = advancedEnabled
-        switchAiFilter.isEnabled = advancedEnabled && useGl
-        switchAiLutCopy.isEnabled = advancedEnabled
-        setSwitchSilently(switchAiFilter, aiFilterEnabled)
-        setSwitchSilently(switchAiLutCopy, aiLutCopyEnabled)
         switchSimple.isEnabled = idle
         simpleLockHint.isVisible = simpleMode
         btnPhotoResolution.isEnabled = advancedEnabled && report != null
@@ -2965,8 +2683,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     private fun applySimpleMode(announce: Boolean = false) {
         if (simpleMode) {
             setProOpen(false)
-            // 简单模式不展示拍摄后建议卡，避免覆盖核心控件。
-            hideAutoGradePanel()
         }
         // 实时预览与成片参数：简单模式下不应用 LUT/平化，也不生成 LUT 副本。
         if (simpleMode) engine.cancelLutBake()
@@ -2978,7 +2694,8 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         )
         engine.setFlattenStrength(if (!simpleMode && flattenEnabled) 1f else 0f)
         glPreview.setSceneSamplingEnabled(
-            useGl && !simpleMode && aiFilterEnabled && mode == CaptureMode.PHOTO
+            useGl && !simpleMode && selectedPreset?.aiLook != null &&
+                mode == CaptureMode.PHOTO
         )
         updateEngineBakeLut()
         // 简易模式与 Harmony 对齐：不生成 _AUTO 副本，退出简易模式后恢复用户开关。
@@ -3374,11 +3091,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             LogProfile.HLG
         )
 
-        /** AutoGrade 分析图最长边；1024 平衡统计稳定性与内存/耗时。 */
-        private const val AUTO_GRADE_MAX_DIMENSION = 1024
-
-        /** 拍摄结果分析硬超时；超时后提示用户前往相册手动调色，不无限转圈。 */
-        private const val AUTO_GRADE_TIMEOUT_MS = 3000L
     }
 
     private enum class PhotoAspect(

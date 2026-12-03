@@ -17,7 +17,9 @@ internal static class ModelNodeSupport
     public sealed record ModelNodeRunOptions(
         int? FixedInputSize = null,
         bool InputMinusOneToOne = false,
-        bool OutputMinusOneToOne = false);
+        bool OutputMinusOneToOne = false,
+        string? InputName = null,
+        string? OutputName = null);
 
     public static bool TryResolveModelPath(
         NodeExecutionRequest request,
@@ -122,7 +124,9 @@ internal static class ModelNodeSupport
             FixedInputWidth = runOptions?.FixedInputSize ?? 0,
             FixedInputHeight = runOptions?.FixedInputSize ?? 0,
             InputMinusOneToOne = runOptions?.InputMinusOneToOne ?? false,
-            OutputMinusOneToOne = runOptions?.OutputMinusOneToOne ?? false
+            OutputMinusOneToOne = runOptions?.OutputMinusOneToOne ?? false,
+            InputName = runOptions?.InputName,
+            OutputName = runOptions?.OutputName
         };
 
         request.ReportProgress(0.02);

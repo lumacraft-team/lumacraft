@@ -37,17 +37,18 @@ public sealed class MqttBrokerPool : IMqttTunnelPublisher, IAsyncDisposable
     private readonly object _lock = new();
     private readonly string _clientPrefix;
     private readonly string[] _topics;
-    private readonly Action<string, byte[]> _onPublish;
+    private readonly Action<string, byte[], MqttEndpoint> _onPublish;
     private readonly Action<string> _diagnostic;
     private readonly Action? _onConnected;
     private readonly CancellationTokenSource _cts = new();
     private Task? _runTask;
+    private int _roundRobin;
     private int _disposed;
 
     public MqttBrokerPool(
         string clientPrefix,
         string[] topics,
-        Action<string, byte[]> onPublish,
+        Action<string, byte[], MqttEndpoint> onPublish,
         Action<string> diagnostic,
         Action? onConnected = null)
     {
@@ -134,7 +135,9 @@ public sealed class MqttBrokerPool : IMqttTunnelPublisher, IAsyncDisposable
                 cancellationToken).ConfigureAwait(false);
             await client.SubscribeAsync(_topics, TimeSpan.FromSeconds(10), cancellationToken)
                 .ConfigureAwait(false);
-            client.StartReadLoop(_onPublish);
+            // 把来源 broker 一起交给上层：ACK/结果优先从帧到达的那条连接回发，
+            // 该 broker 掉线后下一帧会从其它 broker 到达，回复目标随之切换。
+            client.StartReadLoop((topic, payload) => _onPublish(topic, payload, endpoint));
 
             bool duplicate = false;
             lock (_lock)
@@ -184,39 +187,74 @@ public sealed class MqttBrokerPool : IMqttTunnelPublisher, IAsyncDisposable
     {
         // 并行发布：单条慢/死连接不能拖住其它 broker，否则 ACK/OPEN_ACK 会被它卡住。
         Entry[] entries = Snapshot();
-        Task[] tasks = entries
+        Task<bool>[] tasks = entries
             .Select(entry => PublishOneAsync(entry, topic, payload, cancellationToken))
             .ToArray();
         return Task.WhenAll(tasks);
     }
 
     /// <summary>
-    /// 只向手机当前所在的 broker 发布；找不到匹配项时回退到全部连接。
-    /// 用于 ACK/结果下行，避免每帧都等 4 条连接里的最慢一条。
+    /// 智能选路：优先从帧到达的 broker 回发，失败或该 broker 已掉线时自动改走
+    /// 下一条健康连接（轮询起点随机错开），避免所有下行都卡在一条死连接上。
+    /// 任意一条连接可用即可完成发送；全部不可用时静默返回，由重传定时器稍后再试。
     /// </summary>
+    public async Task PublishBestAsync(
+        string? preferredHost,
+        int preferredPort,
+        string topic,
+        byte[] payload,
+        CancellationToken cancellationToken)
+    {
+        Entry[] entries = Snapshot()
+            .Where(static entry => entry.Client.Connected)
+            .ToArray();
+        if (entries.Length == 0)
+        {
+            return;
+        }
+
+        Entry? preferred = null;
+        if (!string.IsNullOrWhiteSpace(preferredHost) && preferredPort > 0)
+        {
+            preferred = entries.FirstOrDefault(entry =>
+                entry.Endpoint.Port == preferredPort &&
+                string.Equals(entry.Endpoint.Host, preferredHost,
+                    StringComparison.OrdinalIgnoreCase));
+            if (preferred is not null &&
+                await PublishOneAsync(preferred, topic, payload, cancellationToken)
+                    .ConfigureAwait(false))
+            {
+                return;
+            }
+        }
+
+        int start = (int)((uint)Interlocked.Increment(ref _roundRobin) % (uint)entries.Length);
+        for (int index = 0; index < entries.Length; index++)
+        {
+            Entry candidate = entries[(start + index) % entries.Length];
+            if (ReferenceEquals(candidate, preferred) || !candidate.Client.Connected)
+            {
+                continue;
+            }
+
+            if (await PublishOneAsync(candidate, topic, payload, cancellationToken)
+                .ConfigureAwait(false))
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>兼容旧调用：优先指定 broker，失败自动切换健康连接。</summary>
     public Task PublishToAsync(
         string? host,
         int port,
         string topic,
         byte[] payload,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(host))
-        {
-            return PublishAsync(topic, payload, cancellationToken);
-        }
+        CancellationToken cancellationToken) =>
+        PublishBestAsync(host, port, topic, payload, cancellationToken);
 
-        Entry[] entries = Snapshot();
-        Entry? target = entries.FirstOrDefault(entry =>
-            entry.Client.Connected &&
-            entry.Endpoint.Port == port &&
-            string.Equals(entry.Endpoint.Host, host, StringComparison.OrdinalIgnoreCase));
-        return target is null
-            ? PublishAsync(topic, payload, cancellationToken)
-            : PublishOneAsync(target, topic, payload, cancellationToken);
-    }
-
-    private async Task PublishOneAsync(
+    private async Task<bool> PublishOneAsync(
         Entry entry,
         string topic,
         byte[] payload,
@@ -228,11 +266,13 @@ public sealed class MqttBrokerPool : IMqttTunnelPublisher, IAsyncDisposable
         {
             await entry.Client.PublishAsync(topic, payload, timeout.Token)
                 .ConfigureAwait(false);
+            return true;
         }
         catch (Exception ex)
         {
             _diagnostic($"[{entry.Endpoint}] 发布失败：{ex.Message}");
             Remove(entry);
+            return false;
         }
     }
 
