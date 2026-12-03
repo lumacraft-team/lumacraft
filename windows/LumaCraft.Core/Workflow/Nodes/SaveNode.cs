@@ -35,7 +35,18 @@ public sealed class SaveNode : IWorkflowNode
         string? explicitPath = request.Parameters.GetOptionalString("path", 4096);
         string? directory = request.Parameters.GetOptionalString("directory", 4096);
         string? formatText = request.Parameters.GetOptionalString("format", 32);
-        int quality = request.Parameters.GetInt("quality", 90, 1, 100);
+        int quality;
+        if (request.Parameters.Contains("quality"))
+        {
+            quality = request.Parameters.GetInt("quality", 90, 1, 100);
+        }
+        else
+        {
+            quality = request.State.TryGetValue(WorkflowStateKeys.PreferredImageQuality, out object? q) &&
+                      q is int preferredQuality
+                ? Math.Clamp(preferredQuality, 1, 100)
+                : 90;
+        }
         string suffix = request.Parameters.GetString("suffix", string.Empty, 64);
         bool overwrite = request.Parameters.GetBool("overwrite", false);
 
@@ -47,6 +58,24 @@ public sealed class SaveNode : IWorkflowNode
             : null;
 
         ImageFileFormat? requestedFormat = ParseFormat(formatText);
+        bool forceLossless = string.IsNullOrEmpty(explicitPath) &&
+            request.State.TryGetValue(WorkflowStateKeys.ForceLosslessOutput, out object? losslessFlag) &&
+            losslessFlag is true;
+        if (forceLossless)
+        {
+            // “无损压缩”必须是最终文件无损，而不只是中间位图无损。
+            requestedFormat = ImageFileFormat.Png;
+            quality = 100;
+        }
+        else if (requestedFormat is null &&
+            string.IsNullOrEmpty(explicitPath) &&
+            request.State.TryGetValue(WorkflowStateKeys.PreferredImageFormat, out object? preferred) &&
+            preferred is string preferredText)
+        {
+            // compress 节点没有显式 save format 时接管：无损 PNG / WebP 选择
+            // 不会被 save 节点按源图扩展名又改回 JPEG。
+            requestedFormat = ParseFormat(preferredText);
+        }
         string? defaultDirectory = directory ?? request.Services.OutputDirectory ?? SourceDirectory(sourcePath);
 
         string targetPath;

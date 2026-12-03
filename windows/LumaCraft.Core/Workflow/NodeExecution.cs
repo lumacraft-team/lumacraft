@@ -249,6 +249,15 @@ public static class WorkflowStateKeys
 
     /// <summary>save 节点追加的已保存文件列表（List&lt;string&gt;）。</summary>
     public const string SavedFiles = "workflow.savedFiles";
+
+    /// <summary>compress 节点建议的最终输出格式（string：png/jpeg/webp）。</summary>
+    public const string PreferredImageFormat = "workflow.preferredImageFormat";
+
+    /// <summary>compress 节点建议的最终编码质量（int，1..100）。</summary>
+    public const string PreferredImageQuality = "workflow.preferredImageQuality";
+
+    /// <summary>compress 节点要求最终输出无损（bool）；save 默认路径强制 PNG。</summary>
+    public const string ForceLosslessOutput = "workflow.forceLosslessOutput";
 }
 
 /// <summary>一次节点执行的上下文。输入位图由引擎持有，节点不得释放。</summary>

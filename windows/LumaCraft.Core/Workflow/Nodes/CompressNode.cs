@@ -64,6 +64,13 @@ public sealed class CompressNode : IWorkflowNode
             quality = 100;
         }
 
+        // 仅改中间格式没有意义：save 节点会再编码一次。把 compress 的选择
+        // 传给下游 save（save 显式设置 format/quality 时仍以 save 为准）。
+        request.State[WorkflowStateKeys.PreferredImageFormat] =
+            format.ToString().ToLowerInvariant();
+        request.State[WorkflowStateKeys.PreferredImageQuality] = quality;
+        request.State[WorkflowStateKeys.ForceLosslessOutput] = lossless;
+
         request.ReportProgress(0.1);
         cancellationToken.ThrowIfCancellationRequested();
 

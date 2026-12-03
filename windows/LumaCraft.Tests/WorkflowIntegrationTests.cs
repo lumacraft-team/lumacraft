@@ -59,6 +59,42 @@ public sealed class WorkflowIntegrationTests
     }
 
     [Fact]
+    public async Task LosslessCompress_ForcesFinalPngWithoutColorLoss()
+    {
+        using var temp = new TempDirectory();
+        string inputPath = CreateInputPng(temp, 4, 4);
+
+        string json = ("""
+            {
+              "name": "无损压缩测试",
+              "nodes": [
+                {"id":"load","type":"load","params":{"path":__INPUT_JSON__}},
+                {"id":"compress","type":"compress","params":{"format":"jpeg","quality":60,"lossless":true}},
+                {"id":"save","type":"save","params":{"format":"jpeg","quality":60,"suffix":"_lossless","overwrite":true,"directory":__DIR_JSON__}}
+              ],
+              "edges": [["load","compress"],["compress","save"]]
+            }
+            """)
+            .Replace("__INPUT_JSON__", JsonSerializer.Serialize(inputPath), StringComparison.Ordinal)
+            .Replace("__DIR_JSON__", JsonSerializer.Serialize(temp.Path), StringComparison.Ordinal);
+
+        NodeRegistry registry = NodeRegistry.CreateDefault();
+        WorkflowGraph graph = WorkflowGraph.FromJson(json, registry);
+        var engine = new WorkflowEngine(registry);
+
+        using WorkflowExecutionResult result = await engine.ExecuteAsync(graph);
+
+        Assert.Single(result.SavedFiles);
+        Assert.EndsWith("input_lossless.png", result.SavedFiles[0], StringComparison.OrdinalIgnoreCase);
+        using SKBitmap output = SkiaImageCodec.DecodeFile(result.SavedFiles[0]);
+        SKColor pixel = output.GetPixel(0, 0);
+        Assert.Equal(120, pixel.Red);
+        Assert.Equal(80, pixel.Green);
+        Assert.Equal(40, pixel.Blue);
+        Assert.Equal(255, pixel.Alpha);
+    }
+
+    [Fact]
     public async Task ResizeSharpenChain_AdjustsDimensionsAndSaves()
     {
         using var temp = new TempDirectory();

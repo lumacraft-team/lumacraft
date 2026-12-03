@@ -528,10 +528,29 @@ public static class NodeTypeSchema
             bool numeric = definition.Type is NodeParameterType.Float or NodeParameterType.Int;
             bool isModelParameter = definition.Type == NodeParameterType.String &&
                                     (string.Equals(definition.Key, "model", StringComparison.OrdinalIgnoreCase) ||
-                                     string.Equals(definition.Key, "subjectModel", StringComparison.OrdinalIgnoreCase));
+                                     string.Equals(definition.Key, "subjectModel", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(definition.Key, "inpaintModel", StringComparison.OrdinalIgnoreCase));
+            // 模型 id 虽然 Core 声明为 String，但 UI 必须用下拉框而不是自由文本。
+            if (isModelParameter)
+            {
+                kind = ParameterKind.Choice;
+            }
             IReadOnlyList<string> options = definition.Type == NodeParameterType.Enum
                 ? definition.Options
-                : isModelParameter ? _modelOptions : Array.Empty<string>();
+                : Array.Empty<string>();
+            if (isModelParameter)
+            {
+                // 默认模型可能尚未出现在已加载的模型目录中；保留它作为首项，
+                // 否则下拉框会因为选中值不在列表里而显示空白。
+                var modelOptions = new List<string>(_modelOptions);
+                string defaultModel = FormatDefaultValue(definition);
+                if (defaultModel.Length > 0 &&
+                    !modelOptions.Contains(defaultModel, StringComparer.OrdinalIgnoreCase))
+                {
+                    modelOptions.Insert(0, defaultModel);
+                }
+                options = modelOptions;
+            }
 
             string hint = definition.Description;
             if (!string.IsNullOrWhiteSpace(definition.Unit))
@@ -559,7 +578,7 @@ public static class NodeTypeSchema
                 Min = numeric ? definition.Min : 0,
                 Max = numeric ? definition.Max : double.MaxValue,
                 Options = options,
-                AllowCustom = definition.Type != NodeParameterType.Enum,
+                AllowCustom = definition.Type != NodeParameterType.Enum && !isModelParameter,
                 Hint = hint
             });
         }
