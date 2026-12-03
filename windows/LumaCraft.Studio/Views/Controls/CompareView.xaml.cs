@@ -232,7 +232,9 @@ public partial class CompareView : UserControl
         }
 
         double splitX = content.Left + Math.Clamp(_splitFraction, 0.02, 0.98) * content.Width;
-        if (AfterImageControl.Visibility == Visibility.Visible)
+        // 只有“对比”模式才需要按分割线裁剪效果图；
+        // “效果”模式必须显示整张效果图，否则拖动过分割线后会被永久裁掉一块。
+        if (_mode == CompareMode.Split && AfterImageControl.Visibility == Visibility.Visible)
         {
             // Clip 使用 Image 本地坐标：把 Stage 的 splitX 减去 AfterImage 原点，
             // 这样即使两张图元素原点/尺寸不同，像素分界仍与分割线重合。
