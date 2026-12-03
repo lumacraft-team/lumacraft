@@ -84,6 +84,37 @@ public sealed class MainViewModel : ObservableObject
     private string _autoGradeName = string.Empty;
     private DateTime _lastGradeAutoSaveUtc = DateTime.MinValue;
 
+    /// <summary>
+    /// 手机远程处理读取画布快照：在 UI 线程导出，包含尚未保存的参数（如超分上限）。
+    /// 导出失败返回 null，手机端回退到磁盘上的工作流文件。
+    /// </summary>
+    private StudioWorkflowSnapshot? GetActiveWorkflowSnapshot()
+    {
+        try
+        {
+            return _dispatcher.Invoke(() =>
+            {
+                try
+                {
+                    string? source = Canvas.SourcePath;
+                    string name = string.IsNullOrWhiteSpace(Canvas.Name) ? "当前画布" : Canvas.Name;
+                    return new StudioWorkflowSnapshot(
+                        source,
+                        name,
+                        Canvas.BuildGraphJsonSnapshot());
+                }
+                catch
+                {
+                    return null;
+                }
+            });
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public MainViewModel(StudioContext context, Func<string, bool> confirm)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
@@ -91,6 +122,7 @@ public sealed class MainViewModel : ObservableObject
         _dispatcher = Dispatcher.CurrentDispatcher;
 
         Canvas = new WorkflowCanvasViewModel(context.Registry);
+        _context.ActiveWorkflowProvider = GetActiveWorkflowSnapshot;
         Palette = new NodePaletteViewModel(context.Registry);
         Banner = new BannerViewModel();
         PhoneSync = new PhoneSyncViewModel(context.PhoneSync);

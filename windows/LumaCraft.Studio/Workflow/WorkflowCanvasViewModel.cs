@@ -674,6 +674,15 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         return targetPath;
     }
 
+    /// <summary>
+    /// 导出当前画布的图 JSON（不含 load/save 的运行时路径，不含 UI 坐标），
+    /// 供手机远程处理使用：包含尚未保存到磁盘的参数修改，避免手机读到旧值。
+    /// </summary>
+    public string BuildGraphJsonSnapshot()
+    {
+        return BuildJson(null, null, includeUi: false);
+    }
+
     /// <summary>构建可供 Core 引擎执行的图；imagePath 自动填入 load 节点。</summary>
     public WorkflowGraph BuildExecutionGraph(string imagePath, string? outputDirectory)
     {

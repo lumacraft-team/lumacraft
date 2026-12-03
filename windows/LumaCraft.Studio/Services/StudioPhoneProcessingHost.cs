@@ -10,6 +10,9 @@ using SkiaSharp;
 
 namespace LumaCraft.Studio.Services;
 
+/// <summary>Studio 当前画布快照：源文件路径（可为空）、显示名与当前图 JSON。</summary>
+public sealed record StudioWorkflowSnapshot(string? SourcePath, string DisplayName, string Json);
+
 /// <summary>
 /// “手机上传 → 电脑工作流处理 → 结果回传”的 Studio 实现：
 /// - 工作流只从内置预设目录与用户工作流目录解析（id = 文件名去掉 .json）；
@@ -19,6 +22,8 @@ namespace LumaCraft.Studio.Services;
 /// </summary>
 public sealed class StudioPhoneProcessingHost : IPhoneProcessingHost
 {
+    private const string ActiveCanvasWorkflowId = "__active_canvas__";
+
     private readonly StudioContext _context;
     private readonly Func<IReadOnlyList<PresetWorkflow>> _libraryLoader;
     private readonly SemaphoreSlim _gpuGate = new(1, 1);
@@ -72,6 +77,21 @@ public sealed class StudioPhoneProcessingHost : IPhoneProcessingHost
             }
         }
 
+        // 当前画布可能含未保存的参数修改；若它还没有对应文件，补一个虚拟工作流，
+        // 让手机可以明确选择“当前画布”，而不是只能读到磁盘旧值。
+        StudioWorkflowSnapshot? active = TryGetActiveWorkflow();
+        string? activeId = ActiveWorkflowId(active);
+        if (active is not null && activeId is not null && !byId.ContainsKey(activeId))
+        {
+            string displayName = string.IsNullOrWhiteSpace(active.DisplayName)
+                ? "当前画布"
+                : active.DisplayName;
+            byId[activeId] = new PhoneWorkflowInfo(
+                activeId,
+                displayName,
+                "Studio 当前画布（包含未保存的参数修改）");
+        }
+
         return byId.Values
             .OrderBy(static item => item.Name, StringComparer.CurrentCulture)
             .Take(P2PProtocol.MaxWorkflows)
@@ -106,12 +126,23 @@ public sealed class StudioPhoneProcessingHost : IPhoneProcessingHost
             throw new InvalidOperationException($"无法创建任务输出目录：{ex.Message}", ex);
         }
 
-        string? workflowPath = WorkflowIdRules.Resolve(
-            request.WorkflowId,
-            [AppPaths.BuiltInWorkflowsDirectory, AppPaths.WorkflowsDirectory]);
-        if (workflowPath is null)
+        // 手机选中的正是当前画布（或其源文件）时，使用画布实时参数，
+        // 避免“电脑上没保存的超分上限 128M / 手机上读到的 64M”这类不一致。
+        StudioWorkflowSnapshot? active = TryGetActiveWorkflow();
+        string? activeId = ActiveWorkflowId(active);
+        bool useActive = active is not null && activeId is not null &&
+            string.Equals(request.WorkflowId, activeId, StringComparison.OrdinalIgnoreCase);
+
+        string? workflowPath = null;
+        if (!useActive)
         {
-            throw new FileNotFoundException($"未找到工作流“{request.WorkflowId}”。");
+            workflowPath = WorkflowIdRules.Resolve(
+                request.WorkflowId,
+                [AppPaths.BuiltInWorkflowsDirectory, AppPaths.WorkflowsDirectory]);
+            if (workflowPath is null)
+            {
+                throw new FileNotFoundException($"未找到工作流“{request.WorkflowId}”。");
+            }
         }
 
         await _gpuGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -119,7 +150,9 @@ public sealed class StudioPhoneProcessingHost : IPhoneProcessingHost
         {
             progress?.Report(new PhoneProcessingProgress(request.JobId, 0, "准备工作流"));
 
-            string graphJson = BuildGraphJson(workflowPath, request.ImagePath, outputDirectory);
+            string graphJson = useActive
+                ? BuildGraphJsonFromText(active!.Json, request.ImagePath, outputDirectory)
+                : BuildGraphJson(workflowPath!, request.ImagePath, outputDirectory);
             WorkflowGraph graph = WorkflowGraph.FromJson(graphJson, _context.Registry);
             WorkflowServices services = _context.CreateWorkflowServices(outputDirectory);
             WorkflowEngine engine = _context.CreateEngine();
@@ -180,6 +213,20 @@ public sealed class StudioPhoneProcessingHost : IPhoneProcessingHost
         }
 
         string text = File.ReadAllText(workflowPath, Encoding.UTF8);
+        return BuildGraphJsonFromText(text, imagePath, outputDirectory);
+    }
+
+    /// <summary>把已经读入内存的工作流 JSON 的 load/save 参数替换为本次任务路径。</summary>
+    private static string BuildGraphJsonFromText(
+        string text,
+        string imagePath,
+        string outputDirectory)
+    {
+        if (text.Length > WorkflowGraph.MaxJsonCharacters)
+        {
+            throw new InvalidOperationException("工作流 JSON 过大。");
+        }
+
         JsonNode? root = JsonNode.Parse(text, nodeOptions: null, new JsonDocumentOptions
         {
             AllowTrailingCommas = true,
@@ -339,6 +386,54 @@ public sealed class StudioPhoneProcessingHost : IPhoneProcessingHost
         }
 
         return string.Empty;
+    }
+
+    private StudioWorkflowSnapshot? TryGetActiveWorkflow()
+    {
+        try
+        {
+            StudioWorkflowSnapshot? snapshot = _context.ActiveWorkflowProvider?.Invoke();
+            if (snapshot is null || string.IsNullOrWhiteSpace(snapshot.Json))
+            {
+                return null;
+            }
+            return snapshot;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"读取 Studio 当前画布失败：{ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 当前画布的工作流 id：有源文件时沿用文件名，保证手机列表中的同名项
+    /// 命中实时快照；没有源文件时使用固定的虚拟 id。
+    /// </summary>
+    private static string? ActiveWorkflowId(StudioWorkflowSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(snapshot.SourcePath))
+        {
+            try
+            {
+                string id = Path.GetFileNameWithoutExtension(snapshot.SourcePath);
+                if (WorkflowIdRules.IsValid(id))
+                {
+                    return id;
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+            {
+                // 回退到虚拟 id。
+            }
+        }
+
+        return ActiveCanvasWorkflowId;
     }
 
     private static JsonObject GetOrCreateParameters(JsonObject node)

@@ -45,6 +45,12 @@ public sealed class StudioContext : IDisposable
     /// <summary>手机处理宿主（工作流列表与执行）。</summary>
     public StudioPhoneProcessingHost ProcessingHost { get; }
 
+    /// <summary>
+    /// 当前 Studio 画布快照提供者（含未保存参数修改）。由主窗口 ViewModel 注册；
+    /// 手机选中当前工作流时优先使用它，保证与电脑直接执行一致。
+    /// </summary>
+    public Func<StudioWorkflowSnapshot?>? ActiveWorkflowProvider { get; set; }
+
     /// <summary>BLE 配对广播实现；系统不支持时为 null。</summary>
     public WindowsBlePairingBeacon? PairingBeacon { get; }
 
