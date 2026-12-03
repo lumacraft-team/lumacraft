@@ -70,11 +70,6 @@
                                       IsChecked="{Binding Grade.IsHistogramVisible, Mode=TwoWay}"
                                       Margin="10,0,0,0"
                                       ToolTip="显示/隐藏直方图" />
-                        <ToggleButton Style="{StaticResource SegmentToggle}"
-                                      Content="自动同步工作流"
-                                      IsChecked="{Binding Grade.AutoSyncWorkflow, Mode=TwoWay}"
-                                      Margin="6,0,0,0"
-                                      ToolTip="参数变化 600 ms 后自动更新调色工作流；撤销/重做立即同步" />
 
                         <Border Width="1" Height="18" Background="{DynamicResource Token.BorderSubtleBrush}" Margin="10,0" />
 

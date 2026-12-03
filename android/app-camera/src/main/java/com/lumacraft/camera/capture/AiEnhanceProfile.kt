@@ -139,6 +139,21 @@ object AiEnhanceProfile {
     }
 
     /**
+     * 根据成片中位亮度自动修正曝光：偏暗提亮、偏亮压暗，限制 ±0.35 EV。
+     * 人像/夜景目标略低，文档目标略高；只用于 AI 副本，不影响 _AUTO。
+     */
+    fun adaptiveExposureBias(p50Srgb: Float, scene: SceneType): Float {
+        if (!p50Srgb.isFinite()) return 0f
+        val target = when (scene) {
+            SceneType.PORTRAIT -> 0.48f
+            SceneType.NIGHT -> 0.36f
+            SceneType.DOCUMENT -> 0.62f
+            else -> 0.46f
+        }
+        return ((target - p50Srgb.coerceIn(0f, 1f)) * 2f).coerceIn(-0.35f, 0.35f)
+    }
+
+    /**
      * 根据直方图跨度自动增减对比度：低对比（发灰）补 S 曲线，高对比（硬光）收一点，
      * 避免每个场景都套同一条曲线。
      */

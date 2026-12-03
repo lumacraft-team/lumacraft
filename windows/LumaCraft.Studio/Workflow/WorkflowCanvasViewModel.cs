@@ -592,6 +592,28 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         _rejectFlashTimer.Start();
     }
 
+    /// <summary>把当前画布转成 WorkflowGraph 快照（用于调色页反向同步）。</summary>
+    public WorkflowGraph CreateGraphSnapshot()
+    {
+        return WorkflowGraph.FromJson(BuildJson(null, null, includeUi: true), _registry);
+    }
+
+    /// <summary>导出当前工作流 JSON（用于“另存到自定义文件夹”）；会先做一次格式校验。</summary>
+    public string ExportJson()
+    {
+        string json = BuildJson(null, null, includeUi: true);
+        try
+        {
+            WorkflowGraph.FromJson(json, _registry);
+        }
+        catch (WorkflowFormatException ex)
+        {
+            throw new StudioWorkflowException($"工作流校验失败，未导出：{ex.Message}", ex);
+        }
+
+        return json;
+    }
+
     /// <summary>保存到用户工作流目录（内置预设不会被子覆盖）。</summary>
     public string Save()
     {
@@ -1019,8 +1041,9 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
                 string.IsNullOrWhiteSpace(name) ? "手动调色" : name.Trim(),
                 description ?? string.Empty);
 
-            // 只有此前也是自动生成的工作流才沿用保存路径；用户工作流被显式覆盖时另存新文件。
-            bool keepSource = wasGenerated && priorUserWorkflow;
+            // 自动同步会更新已加载的工作流：只要此前是用户工作流且有保存路径，就沿用该文件。
+            // 这样调色页的修改会写回原 JSON，而不是每次生成一个新文件。
+            bool keepSource = priorUserWorkflow && !string.IsNullOrWhiteSpace(priorSource);
             SourcePath = keepSource ? priorSource : string.Empty;
             IsUserWorkflow = keepSource;
             IsGradeGenerated = true;

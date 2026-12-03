@@ -16,6 +16,9 @@ public sealed class StudioSettings
     public string LastImageDirectory { get; set; } = string.Empty;
     public string LastWorkflowFile { get; set; } = string.Empty;
 
+    /// <summary>工作流 JSON 导出的自定义目录；空表示使用工作流库目录。</summary>
+    public string WorkflowExportDirectory { get; set; } = string.Empty;
+
     /// <summary>外观主题 ID（dark/light/system/...，见 ThemePalettes）。</summary>
     public string ThemeId { get; set; } = ThemePalettes.DefaultThemeId;
 
@@ -58,6 +61,7 @@ public sealed class StudioSettings
         JianyingExePath = JianyingExePath ?? string.Empty;
         LastImageDirectory = LastImageDirectory ?? string.Empty;
         LastWorkflowFile = LastWorkflowFile ?? string.Empty;
+        WorkflowExportDirectory = WorkflowExportDirectory ?? string.Empty;
         BackgroundImagePath = BackgroundImagePath ?? string.Empty;
 
         if (double.IsNaN(BackgroundDim) || BackgroundDim < 0 || BackgroundDim > 0.85)
@@ -90,6 +94,12 @@ public sealed class StudioSettings
             changed = true;
         }
 
+        if (WorkflowExportDirectory.Length > 4000)
+        {
+            WorkflowExportDirectory = WorkflowExportDirectory[..4000];
+            changed = true;
+        }
+
         if (JianyingExePath.Length > 4000)
         {
             JianyingExePath = JianyingExePath[..4000];
@@ -116,6 +126,7 @@ public sealed class StudioSettings
             TileOverlap = TileOverlap,
             LastImageDirectory = LastImageDirectory,
             LastWorkflowFile = LastWorkflowFile,
+            WorkflowExportDirectory = WorkflowExportDirectory,
             ThemeId = ThemeId,
             BackgroundImagePath = BackgroundImagePath,
             BackgroundDim = BackgroundDim,

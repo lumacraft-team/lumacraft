@@ -13,6 +13,7 @@ using LumaCraft.Core.Grading;
 using LumaCraft.Core.Workflow;
 using LumaCraft.Studio.MVVM;
 using LumaCraft.Studio.Services;
+using LumaCraft.Studio.Views;
 using LumaCraft.Studio.Workflow;
 using SkiaSharp;
 
@@ -80,7 +81,6 @@ public sealed class MainViewModel : ObservableObject
     private bool _gradeSyncInProgress;
     private bool _gradeApplyInProgress;
     private bool _gradeNameCustomized;
-    private bool _gradeUserWorkflowNoticeShown;
     private string _autoGradeName = string.Empty;
     private DateTime _lastGradeAutoSaveUtc = DateTime.MinValue;
 
@@ -109,7 +109,6 @@ public sealed class MainViewModel : ObservableObject
         Grade.PreviewReady += (frame, info) => ApplyGradePreview(frame, info);
         Grade.StateChanged += OnGradeStateChanged;
         Grade.ImmediateSyncRequested += OnGradeImmediateSyncRequested;
-        Grade.PropertyChanged += OnGradePropertyChanged;
 
         _gradeSyncTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
@@ -131,6 +130,9 @@ public sealed class MainViewModel : ObservableObject
             ex => ShowBanner("运行异常", ex.Message, ex.ToString(), true));
         CancelCommand = new RelayCommand(CancelRun, () => IsRunning);
         SaveWorkflowCommand = new RelayCommand(() => SaveWorkflow(), () => !IsRunning);
+        ExportWorkflowCommand = new RelayCommand(ExportWorkflow, () => !IsRunning && Canvas.Nodes.Count > 0);
+        ChooseWorkflowExportDirectoryCommand = new RelayCommand(ChooseWorkflowExportDirectory);
+        OpenWorkflowExportDirectoryCommand = new RelayCommand(OpenWorkflowExportDirectory);
         LoadPresetCommand = new RelayCommand(LoadSelectedPreset, () => !IsRunning && SelectedPreset is not null);
         AddNodeCommand = new RelayCommand(
             AddSelectedNode, () => !IsRunning && !string.IsNullOrWhiteSpace(SelectedAddNodeType));
@@ -200,6 +202,9 @@ public sealed class MainViewModel : ObservableObject
     public AsyncRelayCommand RunCommand { get; }
     public RelayCommand CancelCommand { get; }
     public RelayCommand SaveWorkflowCommand { get; }
+    public RelayCommand ExportWorkflowCommand { get; }
+    public RelayCommand ChooseWorkflowExportDirectoryCommand { get; }
+    public RelayCommand OpenWorkflowExportDirectoryCommand { get; }
     public RelayCommand LoadPresetCommand { get; }
     public RelayCommand AddNodeCommand { get; }
     public RelayCommand DeleteNodeCommand { get; }
@@ -222,6 +227,24 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public bool HasSelectedImage => SelectedImage is not null;
+
+    /// <summary>工作流 JSON 的自定义导出目录；空表示使用默认工作流库目录。</summary>
+    public string WorkflowExportDirectory
+    {
+        get => _context.Settings.WorkflowExportDirectory;
+        set
+        {
+            string normalized = (value ?? string.Empty).Trim();
+            if (string.Equals(_context.Settings.WorkflowExportDirectory, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _context.Settings.WorkflowExportDirectory = normalized;
+            SettingsQuiet();
+            OnPropertyChanged();
+        }
+    }
 
     public PresetWorkflow? SelectedPreset
     {
@@ -522,55 +545,19 @@ public sealed class MainViewModel : ObservableObject
                     true);
             }
 
-            // 优先恢复上次工作流；失败则依次尝试其他预设，避免单个损坏文件卡死启动
-            var ordered = new List<PresetWorkflow>();
-            if (!string.IsNullOrWhiteSpace(_context.Settings.LastWorkflowFile))
+            // 启动时不自动加载任何工作流；用户必须在工作流面板点击“加载”。
+            // 仅把上次使用的工作流预先选中，方便一键加载，不改变画布内容。
+            if (Presets.Count > 0)
             {
-                PresetWorkflow? last = Presets.FirstOrDefault(preset =>
-                    string.Equals(preset.FilePath, _context.Settings.LastWorkflowFile, StringComparison.OrdinalIgnoreCase));
-                if (last is not null)
-                {
-                    ordered.Add(last);
-                }
+                SelectedPreset = Presets.FirstOrDefault(preset =>
+                    string.Equals(preset.FilePath, _context.Settings.LastWorkflowFile, StringComparison.OrdinalIgnoreCase))
+                    ?? Presets[0];
             }
 
-            ordered.AddRange(Presets.Where(preset => !ordered.Contains(preset)));
-            bool loaded = false;
-            Exception? lastError = null;
-
-            foreach (PresetWorkflow candidate in ordered)
-            {
-                try
-                {
-                    Canvas.LoadPreset(candidate.FilePath);
-                    SelectedPreset = candidate;
-                    loaded = true;
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    lastError = ex;
-                    UiLog.Warn($"预设“{candidate.DisplayName}”加载失败：{ex.Message}", "工作流");
-                }
-            }
-
-            if (loaded)
-            {
-                LogWorkflowWarnings();
-                _context.Settings.LastWorkflowFile = Canvas.SourcePath;
-                SettingsQuiet();
-                StatusText = $"已加载工作流：{Canvas.Name}";
-                UiLog.Info($"已加载工作流“{Canvas.Name}”（{Canvas.SourcePath}）。", "工作流");
-            }
-            else
-            {
-                ShowBanner(
-                    "没有可用的工作流",
-                    lastError?.Message ??
-                    $"工作流目录为空：{AppPaths.BuiltInWorkflowsDirectory}",
-                    "可在右侧面板手动添加节点，或把 JSON 工作流放入上述目录。",
-                    true);
-            }
+            StatusText = Presets.Count > 0
+                ? "请选择工作流并点击“加载”"
+                : "工作流库为空，可新建节点或导入 JSON";
+            UiLog.Info("启动时不自动加载工作流；请在工作流面板点击“加载”。", "工作流");
 
             CudaSummary = "CUDA 驱动探测中…";
             var probe = await CudaProbe.DetectAsync().ConfigureAwait(true);
@@ -852,6 +839,7 @@ public sealed class MainViewModel : ObservableObject
         RunCommand.RaiseCanExecuteChanged();
         (CancelCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (SaveWorkflowCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        (ExportWorkflowCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (LoadPresetCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (AddNodeCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (DeleteNodeCommand as RelayCommand)?.RaiseCanExecuteChanged();
@@ -1190,7 +1178,7 @@ public sealed class MainViewModel : ObservableObject
             _runCts = null;
 
             // 运行期间若调整过调色参数，运行结束后补一次自动同步（应用流程自身已重建，跳过）。
-            if (Grade.AutoSyncWorkflow && !_gradeApplyInProgress &&
+            if (!_gradeApplyInProgress &&
                 (Canvas.IsGradeGenerated || Canvas.Nodes.Count == 0))
             {
                 ScheduleGradeWorkflowSync(immediate: false);
@@ -1365,6 +1353,22 @@ public sealed class MainViewModel : ObservableObject
     {
         try
         {
+            bool isNew = !Canvas.IsUserWorkflow || string.IsNullOrWhiteSpace(Canvas.SourcePath);
+            if (isNew)
+            {
+                var dialog = new WorkflowNameDialog(Canvas.Name)
+                {
+                    Owner = Application.Current?.MainWindow
+                };
+                if (dialog.ShowDialog() != true)
+                {
+                    return false;
+                }
+
+                Canvas.Name = dialog.WorkflowName;
+                _gradeNameCustomized = true;
+            }
+
             string path = Canvas.Save();
             RefreshPresets(path);
             _context.Settings.LastWorkflowFile = path;
@@ -1387,6 +1391,107 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>把当前工作流另存为 JSON 到用户选择的位置；不影响工作流库里的原文件。</summary>
+    private void ExportWorkflow()
+    {
+        if (Canvas.Nodes.Count == 0)
+        {
+            ShowBanner("没有可导出的工作流", "当前画布为空，请先加载或添加节点。", null, false);
+            return;
+        }
+
+        string initialDirectory = ResolveWorkflowExportDirectory(create: true);
+        string fileName = AppPaths.SanitizeFileName(Canvas.Name, "workflow") + ".json";
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出工作流",
+            Filter = "LumaCraft 工作流 (*.json)|*.json|所有文件 (*.*)|*.*",
+            DefaultExt = ".json",
+            AddExtension = true,
+            OverwritePrompt = true,
+            FileName = fileName,
+            InitialDirectory = initialDirectory
+        };
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        try
+        {
+            File.WriteAllText(
+                dialog.FileName,
+                Canvas.ExportJson(),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            string? parent = Path.GetDirectoryName(dialog.FileName);
+            if (!string.IsNullOrWhiteSpace(parent))
+            {
+                WorkflowExportDirectory = parent;
+            }
+
+            ShowBanner("工作流已导出", dialog.FileName, null, false);
+            UiLog.Info($"工作流已导出：{dialog.FileName}", "工作流");
+            StatusText = "工作流已导出";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or StudioWorkflowException or ArgumentException)
+        {
+            ShowBanner("导出工作流失败", ex.Message, ex.ToString(), true);
+            AppLog.Error("导出工作流失败", ex);
+        }
+    }
+
+    private void ChooseWorkflowExportDirectory()
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "选择工作流导出文件夹",
+            InitialDirectory = ResolveWorkflowExportDirectory(create: false)
+        };
+        if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+        {
+            WorkflowExportDirectory = dialog.FolderName;
+            StatusText = "工作流导出文件夹已更新";
+        }
+    }
+
+    private void OpenWorkflowExportDirectory()
+    {
+        string directory = ResolveWorkflowExportDirectory(create: true);
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"\"{directory}\"",
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            ShowBanner("打开导出文件夹失败", ex.Message, null, true);
+        }
+    }
+
+    private string ResolveWorkflowExportDirectory(bool create)
+    {
+        string configured = (WorkflowExportDirectory ?? string.Empty).Trim();
+        string directory = configured.Length == 0 ? AppPaths.WorkflowsDirectory : configured;
+        if (create && !Directory.Exists(directory))
+        {
+            try
+            {
+                Directory.CreateDirectory(directory);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return AppPaths.WorkflowsDirectory;
+            }
+        }
+
+        return directory;
+    }
+
     private void LoadSelectedPreset()
     {
         PresetWorkflow? preset = SelectedPreset;
@@ -1404,6 +1509,9 @@ public sealed class MainViewModel : ObservableObject
         {
             Canvas.LoadPreset(preset.FilePath);
             LogWorkflowWarnings();
+            // 加载工作流后把调色页反向同步到工作流参数；后续调色变化再自动写回。
+            _gradeNameCustomized = true;
+            Grade.LoadFromWorkflow(Canvas.CreateGraphSnapshot());
             _context.Settings.LastWorkflowFile = preset.FilePath;
             SettingsQuiet();
             StatusText = $"已加载：{Canvas.Name}";
@@ -1560,7 +1668,6 @@ public sealed class MainViewModel : ObservableObject
         else if (e.PropertyName == nameof(WorkflowCanvasViewModel.IsGradeGenerated) &&
                  Canvas.IsGradeGenerated)
         {
-            _gradeUserWorkflowNoticeShown = false;
         }
     }
 
@@ -1574,31 +1681,9 @@ public sealed class MainViewModel : ObservableObject
         ScheduleGradeWorkflowSync(immediate: true);
     }
 
-    private void OnGradePropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName != nameof(GradeViewModel.AutoSyncWorkflow))
-        {
-            return;
-        }
-
-        if (Grade.AutoSyncWorkflow)
-        {
-            ScheduleGradeWorkflowSync(immediate: true);
-        }
-        else
-        {
-            _gradeSyncTimer.Stop();
-        }
-    }
-
     /// <summary>调色参数变化 → 600 ms 去抖后重建自动工作流；撤销/重做/历史跳转立即重建。</summary>
     private void ScheduleGradeWorkflowSync(bool immediate)
     {
-        if (!Grade.AutoSyncWorkflow)
-        {
-            return;
-        }
-
         _gradeSyncTimer.Stop();
         if (immediate)
         {
@@ -1612,30 +1697,13 @@ public sealed class MainViewModel : ObservableObject
 
     private void TrySyncGradeWorkflow()
     {
-        if (!Grade.AutoSyncWorkflow || SelectedImage is null || IsRunning || _gradeApplyInProgress)
+        if (SelectedImage is null || IsRunning || _gradeApplyInProgress)
         {
             return;
         }
 
-        // 用户已有工作流：不静默覆盖，只提示。
-        if (Canvas.Nodes.Count > 0 && !Canvas.IsGradeGenerated)
-        {
-            Grade.WorkflowStatusText = "当前工作流非自动生成，点击“生成工作流”覆盖";
-            if (!_gradeUserWorkflowNoticeShown)
-            {
-                _gradeUserWorkflowNoticeShown = true;
-                ShowBanner(
-                    "工作流未自动覆盖",
-                    "当前画布是用户工作流；调色参数已就绪，点击“生成工作流”可替换为自动生成的调色工作流。",
-                    null,
-                    false);
-            }
-
-            return;
-        }
-
-        _gradeUserWorkflowNoticeShown = false;
-        GenerateGradeWorkflow(force: false, quiet: true);
+        // 自动同步始终开启：加载过的工作流/用户工作流直接更新，不再要求点击按钮。
+        GenerateGradeWorkflow(force: true, quiet: true);
     }
 
     /// <summary>
@@ -1680,9 +1748,10 @@ public sealed class MainViewModel : ObservableObject
         }
 
         bool wasGenerated = Canvas.IsGradeGenerated;
-        if (force && !wasGenerated)
+        bool loadedUserWorkflow = Canvas.IsUserWorkflow && !string.IsNullOrWhiteSpace(Canvas.SourcePath);
+        if (force && !wasGenerated && !loadedUserWorkflow)
         {
-            // 显式覆盖用户工作流时回到默认命名规则，避免沿用旧工作流名称。
+            // 仅在新建画布被强制覆盖时回到默认命名；已加载的工作流保留原名称。
             _gradeNameCustomized = false;
         }
 

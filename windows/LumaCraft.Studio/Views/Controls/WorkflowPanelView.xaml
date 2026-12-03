@@ -105,12 +105,17 @@
                             <TextBlock Text="未保存" FontSize="9.5" Foreground="{DynamicResource Token.WarningBrush}" />
                         </Border>
                     </StackPanel>
-                    <Button Content="保存"
-                            Style="{StaticResource LinkButton}"
-                            HorizontalAlignment="Right"
-                            VerticalAlignment="Center"
-                            Command="{Binding SaveWorkflowCommand}"
-                            ToolTip="保存到 %LOCALAPPDATA%\LumaCraft\workflows（Ctrl+S）" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Content="导出"
+                                Style="{StaticResource LinkButton}"
+                                Command="{Binding ExportWorkflowCommand}"
+                                ToolTip="把当前工作流另存为 JSON 到自定义文件夹" />
+                        <Button Content="保存"
+                                Style="{StaticResource LinkButton}"
+                                Margin="10,0,0,0"
+                                Command="{Binding SaveWorkflowCommand}"
+                                ToolTip="保存到工作流库（Ctrl+S）" />
+                    </StackPanel>
                 </Grid>
 
                 <TextBox Style="{StaticResource LumaTextBox}"
@@ -125,6 +130,28 @@
                          TextWrapping="Wrap"
                          VerticalScrollBarVisibility="Auto"
                          ToolTip="工作流描述（写入保存的 JSON）" />
+
+                <!-- 工作流导出文件夹 -->
+                <TextBlock Text="导出文件夹" Style="{StaticResource LabelText}" Margin="0,10,0,4" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox Style="{StaticResource LumaTextBox}"
+                             Text="{Binding WorkflowExportDirectory, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="留空使用默认工作流库：%LOCALAPPDATA%\LumaCraft\workflows" />
+                    <Button Grid.Column="1" Content="选择…"
+                            Style="{StaticResource LinkButton}"
+                            Margin="8,0,0,0"
+                            Command="{Binding ChooseWorkflowExportDirectoryCommand}" />
+                    <Button Grid.Column="2" Content="打开"
+                            Style="{StaticResource LinkButton}"
+                            Margin="8,0,0,0"
+                            Command="{Binding OpenWorkflowExportDirectoryCommand}"
+                            ToolTip="在资源管理器中打开导出文件夹" />
+                </Grid>
 
                 <!-- 预设 -->
                 <TextBlock Text="预设工作流" Style="{StaticResource LabelText}" Margin="0,12,0,4" />

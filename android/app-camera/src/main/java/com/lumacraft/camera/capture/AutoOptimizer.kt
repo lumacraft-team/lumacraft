@@ -199,9 +199,17 @@ object AutoOptimizer {
                 }
             val evValue = metadata.exposureCompensation ?: exif?.exposureBias?.toFloat()
             if (evValue == null) reasons.add("exposure_compensation_default_0")
+            // 统计量只做一次降采样遍历：98% 分位高光 + 灰世界均值 + AI 输出曲线分位。
+            val stats = withContext(Dispatchers.Default) { analyzeStats(working) }
+            val aiExposureBias = if (tuning != null) {
+                AiEnhanceProfile.adaptiveExposureBias(stats.p50Srgb, aiScene ?: SceneType.OTHER)
+            } else {
+                0f
+            }
+            if (abs(aiExposureBias) > 0.01f) reasons.add("ai_auto_exposure")
             val toneEv = (
                 AutoOptimizerProfile.toneExposureEv(evValue ?: 0f, safeIso) +
-                    (tuning?.toneEvBias ?: 0f)
+                    (tuning?.toneEvBias ?: 0f) + aiExposureBias
                 ).coerceIn(-1f, 1f)
             val flash = metadata.flash || (((exif?.flash ?: 0) and 1) == 1)
             val manualWhiteBalance = metadata.whiteBalanceKelvin != null ||
@@ -231,8 +239,6 @@ object AutoOptimizer {
                 ).coerceIn(0.05f, 0.95f)
             val sharpenRadius = AutoOptimizerProfile.sharpeningRadius(safeAperture)
 
-            // 统计量只做一次降采样遍历：98% 分位高光 + 灰世界均值 + AI 输出曲线分位。
-            val stats = withContext(Dispatchers.Default) { analyzeStats(working) }
             val highlightCompression = (
                 AutoOptimizerProfile.highlightCompression(stats.p98Linear) *
                     (tuning?.highlightScale ?: 1f)

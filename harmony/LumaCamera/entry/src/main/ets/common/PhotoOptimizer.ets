@@ -554,8 +554,10 @@ export class PhotoOptimizer {
       const p98: number = PhotoOptimizer.estimateP98(pixels, width, height);
       profile.highlightP98 = p98;
       const baseToneEv: number = PhotoOptimizer.computeToneEv(exif, scene);
+      const aiExposureBias: number = aiTuning !== undefined ?
+        PhotoOptimizer.adaptiveExposureBias(aiPercentiles[1], scene.scene) : 0;
       const toneEv: number = clamp(
-        baseToneEv + (aiTuning !== undefined ? aiTuning.toneEvBias : 0), -1, 1);
+        baseToneEv + (aiTuning !== undefined ? aiTuning.toneEvBias : 0) + aiExposureBias, -1, 1);
       const baseKnee: number = PhotoOptimizer.highlightKnee(p98);
       const knee: number = aiTuning !== undefined ?
         clamp(baseKnee / aiTuning.highlightScale, 0.55, 0.98) : baseKnee;
@@ -1617,6 +1619,22 @@ export class PhotoOptimizer {
       }
       await PhotoOptimizer.yield();
     }
+  }
+
+  /** 与 Android `AiEnhanceProfile.adaptiveExposureBias` 对齐，限制 ±0.35 EV。 */
+  private static adaptiveExposureBias(p50: number, scene: SceneType): number {
+    if (!Number.isFinite(p50)) {
+      return 0;
+    }
+    let target = 0.46;
+    if (scene === SceneType.PORTRAIT) {
+      target = 0.48;
+    } else if (scene === SceneType.NIGHT) {
+      target = 0.36;
+    } else if (scene === SceneType.DOCUMENT) {
+      target = 0.62;
+    }
+    return clamp((target - clamp01(p50)) * 2, -0.35, 0.35);
   }
 
   /** 与 Android `AiEnhanceProfile.adaptiveContrast` 一致：发灰补对比，硬光收一点。 */

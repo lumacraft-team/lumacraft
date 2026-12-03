@@ -1,10 +1,12 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
+using System.Text.Json;
 using System.Windows.Threading;
 using LumaCraft.Core.Grading;
 using LumaCraft.Core.Lut;
 using LumaCraft.Core.Models;
+using LumaCraft.Core.Workflow;
 using LumaCraft.Studio.MVVM;
 using LumaCraft.Studio.Services;
 using LumaCraft.Studio.Workflow;
@@ -732,6 +734,162 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         // 切图先让旧帧失效，再用新图帧重新渲染。
         CancelPreview();
         ScheduleRender();
+    }
+
+    /// <summary>
+    /// 从已加载的工作流反向同步调色参数：读取 colorWheels / curves / colorAdjust / lut /
+    /// denoise / sharpen / upscale 节点，尽量还原到调色页。不会触发 StateChanged，
+    /// 避免“加载 → 自动同步 → 重建工作流”的循环。
+    /// </summary>
+    public void LoadFromWorkflow(WorkflowGraph graph)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        GradeState next = BuildStateFromWorkflow(graph);
+        if (next == _state)
+        {
+            return;
+        }
+
+        CommitPendingHistory();
+        _state = next;
+        OnPropertyChanged(string.Empty);
+        ScheduleRender();
+        BeginHistoryCommit("载入工作流调色");
+    }
+
+    private static GradeState BuildStateFromWorkflow(WorkflowGraph graph)
+    {
+        var state = new GradeState();
+        WorkflowNodeDefinition? wheels = FirstEnabled(graph, "colorWheels");
+        if (wheels is not null)
+        {
+            state = state with
+            {
+                Wheels = new ColorWheels
+                {
+                    Lift = Wheel(wheels, "lift"),
+                    Gamma = Wheel(wheels, "gamma"),
+                    Gain = Wheel(wheels, "gain"),
+                    Offset = Wheel(wheels, "offset")
+                },
+                Primaries = new Primaries
+                {
+                    Temperature = (float)GetDouble(wheels, "temperature", 0),
+                    Tint = (float)GetDouble(wheels, "tint", 0),
+                    Exposure = (float)GetDouble(wheels, "exposure", 0),
+                    Contrast = (float)GetDouble(wheels, "contrast", 0),
+                    Pivot = (float)GetDouble(wheels, "pivot", 0.5),
+                    Saturation = (float)GetDouble(wheels, "saturation", 0),
+                    HueDegrees = (float)GetDouble(wheels, "hue", 0)
+                }
+            };
+        }
+
+        WorkflowNodeDefinition? curves = FirstEnabled(graph, "curves");
+        if (curves is not null)
+        {
+            state = state with
+            {
+                LumaCurve = GetString(curves, "luma", CurveText.IdentityText),
+                RedCurve = GetString(curves, "red", CurveText.IdentityText),
+                GreenCurve = GetString(curves, "green", CurveText.IdentityText),
+                BlueCurve = GetString(curves, "blue", CurveText.IdentityText)
+            };
+        }
+
+        WorkflowNodeDefinition? adjust = FirstEnabled(graph, "colorAdjust");
+        if (adjust is not null)
+        {
+            state = state with
+            {
+                Adjustments = new ColorAdjustments
+                {
+                    Highlights = (float)GetDouble(adjust, "highlights", 0),
+                    Shadows = (float)GetDouble(adjust, "shadows", 0),
+                    Vibrance = (float)GetDouble(adjust, "vibrance", 0),
+                    Clarity = (float)GetDouble(adjust, "clarity", 0),
+                    Vignette = (float)GetDouble(adjust, "vignette", 0),
+                    Grain = (float)GetDouble(adjust, "grain", 0)
+                }
+            };
+        }
+
+        WorkflowNodeDefinition? lut = FirstEnabled(graph, "lut");
+        if (lut is not null)
+        {
+            string name = GetString(lut, "lut", string.Empty);
+            double strength = GetDouble(lut, "strength", 1);
+            state = state with { Lut = name, LutStrength = Math.Clamp(strength, 0, 1) };
+        }
+
+        WorkflowNodeDefinition? sharpen = FirstEnabled(graph, "sharpen");
+        if (sharpen is not null)
+        {
+            state = state with { Sharpen = Math.Clamp(GetDouble(sharpen, "amount", 0), 0, 5) };
+        }
+
+        WorkflowNodeDefinition? denoise = FirstEnabled(graph, "denoise");
+        if (denoise is not null)
+        {
+            double strength = GetDouble(denoise, "strength", 1);
+            state = state with
+            {
+                DenoiseEnabled = strength > 0,
+                DenoiseModel = GetString(denoise, "model", "nafnet-denoise-sidd-w64"),
+                DenoiseStrength = Math.Clamp(strength, 0, 1)
+            };
+        }
+
+        WorkflowNodeDefinition? upscale = FirstEnabled(graph, "upscale");
+        if (upscale is not null)
+        {
+            double strength = GetDouble(upscale, "strength", 1);
+            state = state with
+            {
+                UpscaleEnabled = strength > 0,
+                UpscaleModel = GetString(upscale, "model", "heart-4x-otf-gan-fp32"),
+                UpscaleScale = (int)Math.Clamp(GetDouble(upscale, "scale", 4), 1, 8),
+                UpscaleStrength = Math.Clamp(strength, 0, 1)
+            };
+        }
+
+        return state;
+    }
+
+    private static WorkflowNodeDefinition? FirstEnabled(WorkflowGraph graph, string type)
+    {
+        return graph.Nodes.FirstOrDefault(node =>
+            node.Enabled && string.Equals(node.Type, type, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static ColorWheelValue Wheel(WorkflowNodeDefinition node, string prefix)
+    {
+        return new ColorWheelValue(
+            (float)GetDouble(node, prefix + "R", 0),
+            (float)GetDouble(node, prefix + "G", 0),
+            (float)GetDouble(node, prefix + "B", 0),
+            (float)GetDouble(node, prefix + "Master", 0));
+    }
+
+    private static double GetDouble(WorkflowNodeDefinition node, string name, double fallback)
+    {
+        if (node.Parameters.TryGetValue(name, out JsonElement element) &&
+            element.ValueKind == JsonValueKind.Number &&
+            element.TryGetDouble(out double value) &&
+            double.IsFinite(value))
+        {
+            return value;
+        }
+
+        return fallback;
+    }
+
+    private static string GetString(WorkflowNodeDefinition node, string name, string fallback)
+    {
+        return node.Parameters.TryGetValue(name, out JsonElement element) &&
+               element.ValueKind == JsonValueKind.String
+            ? element.GetString() ?? fallback
+            : fallback;
     }
 
     /// <summary>构建自动工作流计划（不修改画布）。</summary>
