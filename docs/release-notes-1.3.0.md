@@ -270,7 +270,7 @@ IAT 模型（`iat-exposure`）为 ONNX external data 格式，模型管理器现
 
 ## 构建与验证
 
-- Windows：`dotnet build`（Core / Studio）通过，`dotnet test` 422 项通过；
+- Windows：`dotnet build`（Core / Studio）通过，`dotnet test` 423 项通过；
 - Android：`app-camera`、`app-gallery` 单元测试通过；
 - HarmonyOS：LumaCamera / LumaGallery 构建通过（未签名 HAP）。
 
