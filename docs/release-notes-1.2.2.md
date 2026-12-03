@@ -17,6 +17,10 @@ Kotlin 的 `Byte.toInt()` 会符号扩展，SUBACK 固定头 `0x90` 变成负数
 修复为 `(packet[0].toInt() and 0xFF) ushr 4`。CONNACK/PUBLISH 因最高位为 0
 不受影响，所以此前只表现为订阅失败。
 
+同时修复 Android 加密帧解析：`nonceCounter` 只接受 12 字节 nonce，
+但调用方传入了完整 payload，导致 P2P 处理时报“nonce 必须 12 字节”/
+“P2P 读取失败”。现在只取 payload 前 12 字节。
+
 ## 2. 公共 MQTT 小文件中继（LCT1）
 
 三端新增最后兜底通道：当局域网、IPv6、UDP 打洞、自建中继都不可用时，

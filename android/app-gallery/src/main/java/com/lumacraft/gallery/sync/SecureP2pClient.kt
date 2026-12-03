@@ -530,7 +530,10 @@ class SecureP2pClient(
         if (!prefix.contentEquals(recvPrefix)) {
             throw P2pProtocolException("加密帧 nonce 前缀不匹配")
         }
-        val counter = SyncProtocol.nonceCounter(raw)
+        // nonceCounter 只接受 12 字节 nonce；raw 是完整 payload（nonce+cipher+tag）。
+        val counter = SyncProtocol.nonceCounter(
+            raw.copyOfRange(0, SyncProtocol.P2P_NONCE_BYTES)
+        )
         if (counter <= recvCounter) {
             throw P2pProtocolException("检测到重放帧，连接已拒绝")
         }
