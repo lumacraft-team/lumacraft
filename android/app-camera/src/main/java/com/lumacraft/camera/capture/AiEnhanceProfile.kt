@@ -74,15 +74,17 @@ object AiEnhanceProfile {
             skinProtection = 0.5f
         )
         SceneType.LANDSCAPE -> AiSceneTuning(
+            // 参考大疆无人机的“干净 HDR”观感：压高光、提暗部、保留天空蓝，
+            // 提高局部清晰度与自然饱和度，但不把绿色推成荧光色。
             denoiseScale = 1.0f,
-            toneEvBias = 0.02f,
-            highlightScale = 1.05f,
-            whiteBalanceBlend = 1.0f,
-            sharpenScale = 1.10f,
-            vibrance = 0.18f,
-            clarity = 0.22f,
-            contrast = 0.16f,
-            shadowLift = 0.04f,
+            toneEvBias = 0.03f,
+            highlightScale = 1.18f,
+            whiteBalanceBlend = 0.70f,
+            sharpenScale = 1.15f,
+            vibrance = 0.22f,
+            clarity = 0.30f,
+            contrast = 0.18f,
+            shadowLift = 0.08f,
             skinProtection = 0.0f
         )
         SceneType.SUNSET -> AiSceneTuning(

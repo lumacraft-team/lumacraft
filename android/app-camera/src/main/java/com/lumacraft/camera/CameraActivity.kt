@@ -188,7 +188,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
     private lateinit var switchFlatten: SwitchMaterial
     private lateinit var switchSaveLutCopy: SwitchMaterial
     private lateinit var switchAutoOptimize: SwitchMaterial
-    private lateinit var switchAutoGrade: SwitchMaterial
     private lateinit var switchAiFilter: SwitchMaterial
     private lateinit var switchAiLutCopy: SwitchMaterial
     private lateinit var switchStabilization: SwitchMaterial
@@ -568,7 +567,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         switchFlatten = findViewById(R.id.switch_flatten)
         switchSaveLutCopy = findViewById(R.id.switch_save_lut_copy)
         switchAutoOptimize = findViewById(R.id.switch_auto_optimize)
-        switchAutoGrade = findViewById(R.id.switch_auto_grade)
         switchAiFilter = findViewById(R.id.switch_ai_filter)
         switchAiLutCopy = findViewById(R.id.switch_ai_lut_copy)
         logProfileGroup = findViewById(R.id.log_profile_group)
@@ -1461,7 +1459,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         switchPeaking.isChecked = peakingEnabled
         switchZebra.isChecked = zebraEnabled
         switchFlatten.isChecked = flattenEnabled
-        switchAutoGrade.isChecked = autoGradeEnabled
         switchSaveLutCopy.isChecked = saveLutCopy
         switchAutoOptimize.isChecked = autoOptimizeEnabled
         switchAiFilter.isChecked = aiFilterEnabled
@@ -1544,12 +1541,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
             engine.setFlattenStrength(if (checked && !simpleMode) 1f else 0f)
             updateLogProfileAvailability()
             refreshFlattenLut()
-        }
-        switchAutoGrade.setOnCheckedChangeListener { _, checked ->
-            if (suppressSettingListeners) return@setOnCheckedChangeListener
-            autoGradeEnabled = checked
-            settingsStore.autoGradeEnabled = checked
-            if (!checked) hideAutoGradePanel()
         }
         switchSaveLutCopy.setOnCheckedChangeListener { _, checked ->
             if (suppressSettingListeners) return@setOnCheckedChangeListener
@@ -2419,7 +2410,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         refreshGalleryThumbnail()
         refreshControls()
         showMessage(getString(R.string.photo_saved))
-        maybeStartAutoGrade(uri)
     }
 
     override fun onPhotoFailed(message: String) {
@@ -2822,7 +2812,6 @@ class CameraActivity : AppCompatActivity(), CameraEngine.Callback, GlLutPreviewV
         switchAutoOptimize.isEnabled = advancedEnabled
         setSwitchSilently(switchAutoOptimize, autoOptimizeEnabled)
         switchFlatten.isEnabled = advancedEnabled
-        switchAutoGrade.isEnabled = advancedEnabled
         switchAiFilter.isEnabled = advancedEnabled && useGl
         switchAiLutCopy.isEnabled = advancedEnabled
         setSwitchSilently(switchAiFilter, aiFilterEnabled)

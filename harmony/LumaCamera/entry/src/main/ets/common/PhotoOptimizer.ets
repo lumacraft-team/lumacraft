@@ -1703,7 +1703,7 @@ export class PhotoOptimizer {
       case SceneType.FOOD:
         return new AiSceneTuning(1.0, 0.02, 1.0, 0.65, 1.05, 0.16, 0.14, 0.12, 0.03, 0.5);
       case SceneType.LANDSCAPE:
-        return new AiSceneTuning(1.0, 0.02, 1.05, 1.0, 1.10, 0.18, 0.22, 0.16, 0.04, 0.0);
+        return new AiSceneTuning(1.0, 0.03, 1.18, 0.70, 1.15, 0.22, 0.30, 0.18, 0.08, 0.0);
       case SceneType.SUNSET:
         return new AiSceneTuning(1.0, 0.0, 1.10, 0.40, 1.0, 0.12, 0.16, 0.12, 0.04, 0.0);
       case SceneType.NIGHT:
