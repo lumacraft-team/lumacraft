@@ -318,6 +318,7 @@
     <string name="sync_p2p_results_saved">已保存 %1$s 到相册</string>
     <string name="sync_p2p_album">电脑相册</string>
     <string name="sync_p2p_album_cache">电脑相册（缓存预览）</string>
+    <string name="sync_p2p_mqtt_transport_hint">当前经公共 MQTT 中继传输：受公共 broker 限速，回传较慢；同一局域网直连会快很多</string>
     <string name="pc_media_back">返回</string>
     <string name="pc_media_results_folder">处理结果</string>
     <string name="pc_media_results_hint">电脑保存的处理结果，点开可重新下载</string>

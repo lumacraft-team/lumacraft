@@ -113,6 +113,10 @@ class SecureP2pClient(
     val peerName: String
         get() = serverDisplayName
 
+    /** 当前是否走公共 MQTT 中继；该路径受 broker 限速，界面据此提示用户。 */
+    val usesMqttTunnel: Boolean
+        get() = mqttTunnel?.isOpen == true
+
     /** 最近一次任务的 jobId（只用于界面展示，不含敏感信息）。 */
     val lastJob: String?
         get() = lastJobId

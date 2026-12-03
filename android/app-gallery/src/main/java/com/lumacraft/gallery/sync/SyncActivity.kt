@@ -1406,6 +1406,14 @@ class SyncActivity : AppCompatActivity() {
         }
     }
 
+    private var mqttTransportHintShown = false
+
+    private fun maybeWarnMqttTransport(client: SecureP2pClient) {
+        if (mqttTransportHintShown || !client.usesMqttTunnel) return
+        mqttTransportHintShown = true
+        snackbar(getString(R.string.sync_p2p_mqtt_transport_hint))
+    }
+
     private fun startP2pProcessing(items: List<P2pItem>, workflow: WorkflowInfo) {
         if (items.isEmpty()) return
         if (p2pProcessing || p2pConnecting || syncing) {
@@ -1457,6 +1465,7 @@ class SyncActivity : AppCompatActivity() {
                         )
                         break
                     }
+                    maybeWarnMqttTransport(client)
                     binding.p2pStatusText.text = getString(
                         R.string.sync_p2p_status_connected,
                         client.peerName.ifBlank { "PC" }
