@@ -53,7 +53,7 @@
 | CUDA 推理 | 已实现（v1.2.0） | 自动查找 `LUMACRAFT_CUDA_DIR`、用户运行库、便携 `cuda`、`CUDA_PATH`、系统 cuDNN 9；内嵌 ORT 1.32 按 CUDA 13 + cuDNN 9 构建，其他环境回退 CPU。`windows/scripts/install-cuda-runtime.ps1` 可安装匹配 cuDNN |
 | AI 去水印 | 已实现（v1.2.0） | LaMa ONNX，掩膜模式 corner/bottom/rect/ocr/auto；模型可选下载（Apache-2.0，训练数据商用授权需自行评估）；自动掩膜是启发式，复杂全屏水印需手动矩形 |
 | OCR 文字提取 | 已实现（v1.2.0，Windows） | Windows.Media.Ocr，输出独立 txt/md/docx；依赖系统 OCR 语言包，复杂版式/竖排/手写准确率取决于系统引擎；移动端未接入 |
-| 端侧人脸/场景识别 | 已实现（实验性） | Android 系统 FaceDetector + dHash/embedding，严格过滤截图/卡通/贴纸；人物小类、命名、手动改派/移出、外部照片、快速扫描/深度扫描/深度续扫、同脸自动合并；Harmony 已对齐阈值与合并逻辑；非身份识别 |
+| 端侧人脸/场景识别 | 已实现（实验性） | Android 系统 FaceDetector + dHash/16×16 embedding，严格过滤截图/卡通/贴纸；新增 game/游戏/录屏路径与“屏幕比例+无相机 EXIF”过滤，避免游戏角色/CG 入人物小类；阈值 16/0.34/0.21、自动合并 0.18、每人 12 个代表特征，Harmony 已对齐。仍是轻量特征而非专用人脸 embedding 模型，姿态/遮挡差异大时同一人仍可能拆组；非身份识别 |
 | 手机相机 AI 自动滤镜 | 已实现（v1.1.2 升级） | Android/Harmony 均在拍摄后按全部可用相机参数/EXIF 执行降噪、高光保护、白平衡、锐化、清晰度、输出曲线与场景 LUT，另存 `_AI` 增强副本；Android 预览端负责实时场景采样。场景分类是端侧统计规则，非大模型；Harmony 无公开内参/畸变系数，镜头畸变阶段跳过 |
 | 手机电脑处理 | 已实现 | 手机选工作流/单张/批量，P2P 上传原图，电脑执行工作流并回传，手机保存到相册；Harmony 保存到系统默认相册（无法指定 Pictures/LumaCraft 子目录） |
 | 4K / 最高像素 | 设备相关 | 按设备能力启用，不承诺所有机型 |
