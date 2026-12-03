@@ -230,6 +230,7 @@ public sealed class WorkflowNodeViewModel : ObservableObject
                 "upscale" => SummarizeUpscale(),
                 "lut" => SummarizeLut(),
                 "curves" => SummarizeCurves(),
+                "hslCurves" => "HSL 颜色曲线",
                 "sharpen" => SummarizeSharpen(),
                 "save" => SummarizeSave(),
                 _ => BuildGenericSummary()

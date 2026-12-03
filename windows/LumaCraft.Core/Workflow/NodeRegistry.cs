@@ -123,6 +123,7 @@ public sealed class NodeRegistry
         registry.Register("colorWheels", static () => new ColorWheelsNode());
         registry.Register("colorAdjust", static () => new ColorAdjustNode());
         registry.Register("curves", static () => new CurvesNode());
+        registry.Register("hslCurves", static () => new HslCurvesNode());
         registry.Register("qualifier", static () => new QualifierNode());
         registry.Register("dlssNr", static () => new DlssNrNode());
 
@@ -141,6 +142,7 @@ public sealed class NodeRegistry
         NodeSchemaRegistry.RegisterOrReplace("colorWheels", ColorWheelsNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("colorAdjust", ColorAdjustNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("curves", CurvesNode.Schema);
+        NodeSchemaRegistry.RegisterOrReplace("hslCurves", HslCurvesNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("qualifier", QualifierNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("dlssNr", DlssNrNode.Schema);
         return registry;

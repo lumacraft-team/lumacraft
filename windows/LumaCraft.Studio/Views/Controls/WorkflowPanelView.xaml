@@ -195,6 +195,23 @@
                             Margin="8,0,0,0"
                             Command="{Binding LoadPresetCommand}" />
                 </Grid>
+                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                    <Button Content="打开工作流文件夹"
+                            Style="{StaticResource LinkButton}"
+                            Command="{Binding OpenWorkflowsFolderCommand}"
+                            ToolTip="%LOCALAPPDATA%\LumaCraft\workflows" />
+                    <Button Content="刷新"
+                            Style="{StaticResource LinkButton}"
+                            Margin="12,0,0,0"
+                            Command="{Binding RefreshPresetsCommand}"
+                            ToolTip="重新扫描工作流目录" />
+                    <Button Content="删除"
+                            Style="{StaticResource LinkButton}"
+                            Margin="12,0,0,0"
+                            Foreground="{DynamicResource Token.DangerBrush}"
+                            Command="{Binding DeletePresetCommand}"
+                            ToolTip="删除当前选中的用户工作流（内置预设不可删）" />
+                </StackPanel>
 
                 <!-- 添加节点 -->
                 <TextBlock Text="节点" Style="{StaticResource LabelText}" Margin="0,12,0,4" />

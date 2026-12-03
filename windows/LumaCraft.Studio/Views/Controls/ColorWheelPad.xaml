@@ -5,7 +5,13 @@
              Focusable="False"
              UseLayoutRounding="True">
     <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="128" />
+            <ColumnDefinition Width="12" />
+        </Grid.ColumnDefinitions>
+
         <Border x:Name="WheelBorder"
+                Grid.Column="0"
                 Background="{DynamicResource Token.BgInsetBrush}"
                 BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
                 BorderThickness="1"
@@ -29,5 +35,49 @@
                 </Canvas>
             </Grid>
         </Border>
+
+        <!-- 达芬奇式纵向主增益条：上=提亮，下=压暗，双击归零。 -->
+        <Grid x:Name="MasterStrip"
+              Grid.Column="1"
+              Width="10"
+              Height="128"
+              Margin="2,0,0,0"
+              HorizontalAlignment="Left"
+              VerticalAlignment="Top"
+              Background="Transparent"
+              Cursor="SizeNS"
+              ToolTip="主增益：上下拖动，双击归零"
+              AutomationProperties.Name="主增益"
+              MouseLeftButtonDown="MasterStrip_MouseLeftButtonDown"
+              MouseMove="MasterStrip_MouseMove"
+              MouseLeftButtonUp="MasterStrip_MouseLeftButtonUp">
+            <Canvas x:Name="MasterCanvas"
+                    Width="10"
+                    Height="128"
+                    ClipToBounds="True">
+                <Line x:Name="MasterTrackLine"
+                      X1="5" X2="5" Y1="0" Y2="128"
+                      Stroke="{DynamicResource Token.BgInsetBrush}"
+                      StrokeThickness="4"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round" />
+                <Line x:Name="MasterFillLine"
+                      X1="5" X2="5" Y1="64" Y2="64"
+                      Stroke="{DynamicResource Token.AccentBrush}"
+                      StrokeThickness="4"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round" />
+                <Line x:Name="MasterCenterTick"
+                      X1="1" X2="9" Y1="64" Y2="64"
+                      Stroke="{DynamicResource Token.TextTertiaryBrush}"
+                      StrokeThickness="1" />
+                <Ellipse x:Name="MasterThumb"
+                         Width="9"
+                         Height="9"
+                         Fill="{DynamicResource Token.TextPrimaryBrush}"
+                         Stroke="{DynamicResource Token.BgBaseBrush}"
+                         StrokeThickness="2" />
+            </Canvas>
+        </Grid>
     </Grid>
 </UserControl>

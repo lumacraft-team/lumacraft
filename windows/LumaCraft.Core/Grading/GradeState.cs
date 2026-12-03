@@ -27,6 +27,9 @@ public sealed record GradeState
 
     public string BlueCurve { get; init; } = CurveText.IdentityText;
 
+    /// <summary>DaVinci 风格 HSL 颜色曲线（色相→色相/饱和/亮度、亮度→饱和、饱和→亮度）。</summary>
+    public HslCurves Hsl { get; init; } = HslCurves.Neutral;
+
     /// <summary>内置预设名或 .cube 文件名；空表示不使用 LUT。</summary>
     public string Lut { get; init; } = string.Empty;
 
@@ -63,7 +66,8 @@ public sealed record GradeState
         !CurveText.IsIdentity(LumaCurve) ||
         !CurveText.IsIdentity(RedCurve) ||
         !CurveText.IsIdentity(GreenCurve) ||
-        !CurveText.IsIdentity(BlueCurve);
+        !CurveText.IsIdentity(BlueCurve) ||
+        !Hsl.IsIdentity();
 
     /// <summary>LUT 名称非空且强度大于 0。</summary>
     public bool HasLut => !string.IsNullOrWhiteSpace(Lut) && LutStrength > 0;

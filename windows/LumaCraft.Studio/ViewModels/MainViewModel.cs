@@ -166,6 +166,11 @@ public sealed class MainViewModel : ObservableObject
         ChooseWorkflowExportDirectoryCommand = new RelayCommand(ChooseWorkflowExportDirectory);
         OpenWorkflowExportDirectoryCommand = new RelayCommand(OpenWorkflowExportDirectory);
         LoadPresetCommand = new RelayCommand(LoadSelectedPreset, () => !IsRunning && SelectedPreset is not null);
+        OpenWorkflowsFolderCommand = new RelayCommand(OpenWorkflowsFolder);
+        RefreshPresetsCommand = new RelayCommand(() => RefreshPresets());
+        DeletePresetCommand = new RelayCommand(
+            DeleteSelectedPreset,
+            () => !IsRunning && SelectedPreset is { IsUser: true });
         AddNodeCommand = new RelayCommand(
             AddSelectedNode, () => !IsRunning && !string.IsNullOrWhiteSpace(SelectedAddNodeType));
         DeleteNodeCommand = new RelayCommand(
@@ -238,6 +243,9 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand ChooseWorkflowExportDirectoryCommand { get; }
     public RelayCommand OpenWorkflowExportDirectoryCommand { get; }
     public RelayCommand LoadPresetCommand { get; }
+    public RelayCommand OpenWorkflowsFolderCommand { get; }
+    public RelayCommand RefreshPresetsCommand { get; }
+    public RelayCommand DeletePresetCommand { get; }
     public RelayCommand AddNodeCommand { get; }
     public RelayCommand DeleteNodeCommand { get; }
     public RelayCommand ResetGradeCommand { get; }
@@ -286,6 +294,7 @@ public sealed class MainViewModel : ObservableObject
             if (SetProperty(ref _selectedPreset, value))
             {
                 (LoadPresetCommand as RelayCommand)?.RaiseCanExecuteChanged();
+                (DeletePresetCommand as RelayCommand)?.RaiseCanExecuteChanged();
             }
         }
     }
@@ -1557,6 +1566,51 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    private void OpenWorkflowsFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppPaths.WorkflowsDirectory);
+            var result = JianyingService.OpenDirectory(AppPaths.WorkflowsDirectory);
+            if (!result.Ok)
+            {
+                ShowBanner("无法打开工作流文件夹", result.Message, null, true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            ShowBanner("无法打开工作流文件夹", ex.Message, null, true);
+        }
+    }
+
+    private void DeleteSelectedPreset()
+    {
+        PresetWorkflow? preset = SelectedPreset;
+        if (preset is null || !preset.IsUser)
+        {
+            return;
+        }
+
+        if (!_confirm(
+                $"删除用户工作流“{preset.DisplayName}”？\n\n文件：{preset.FilePath}\n删除后不可恢复。"))
+        {
+            return;
+        }
+
+        try
+        {
+            File.Delete(preset.FilePath);
+            RefreshPresets();
+            StatusText = $"已删除工作流：{preset.DisplayName}";
+            UiLog.Info($"已删除用户工作流“{preset.DisplayName}”（{preset.FilePath}）。", "工作流");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            ShowBanner("删除工作流失败", ex.Message, ex.ToString(), true);
+            UiLog.Error($"删除工作流失败：{ex.Message}", "工作流");
+        }
+    }
+
     private void AddSelectedNode()
     {
         if (string.IsNullOrWhiteSpace(SelectedAddNodeType))
@@ -1744,7 +1798,7 @@ public sealed class MainViewModel : ObservableObject
     {
         foreach (WorkflowNodeViewModel node in Canvas.Nodes)
         {
-            if (node.Type is "colorWheels" or "curves" or "colorAdjust" or "lut"
+            if (node.Type is "colorWheels" or "curves" or "hslCurves" or "colorAdjust" or "lut"
                 or "denoise" or "sharpen" or "upscale")
             {
                 return true;

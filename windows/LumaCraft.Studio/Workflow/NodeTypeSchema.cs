@@ -1,4 +1,5 @@
 using System.Globalization;
+using LumaCraft.Core.Grading;
 using LumaCraft.Core.Lut;
 using LumaCraft.Core.Workflow;
 
@@ -356,6 +357,63 @@ public static class NodeTypeSchema
                         DefaultText = string.Empty,
                         Optional = true,
                         Hint = "留空表示恒等"
+                    }
+                ]
+            },
+            new NodeTypeDescriptor
+            {
+                Type = "hslCurves",
+                DisplayName = "HSL 颜色曲线",
+                Glyph = "◑",
+                AccentColor = "#F472B6",
+                Category = "调色",
+                Description = "DaVinci 风格颜色曲线：色相→色相/饱和/亮度、亮度→饱和、饱和→亮度；格式 x,y;x,y（0..1）。",
+                Parameters =
+                [
+                    new ParameterDescriptor
+                    {
+                        Key = "hueVsHue",
+                        Label = "色相 → 色相",
+                        Kind = ParameterKind.Text,
+                        DefaultText = HslCurves.HueNeutralText,
+                        Optional = true,
+                        Hint = "中性 y=x；按输入色相换色"
+                    },
+                    new ParameterDescriptor
+                    {
+                        Key = "hueVsSat",
+                        Label = "色相 → 饱和度",
+                        Kind = ParameterKind.Text,
+                        DefaultText = HslCurves.FactorNeutralText,
+                        Optional = true,
+                        Hint = "中性 y=0.5；按输入色相调饱和度"
+                    },
+                    new ParameterDescriptor
+                    {
+                        Key = "hueVsLum",
+                        Label = "色相 → 亮度",
+                        Kind = ParameterKind.Text,
+                        DefaultText = HslCurves.FactorNeutralText,
+                        Optional = true,
+                        Hint = "中性 y=0.5；按输入色相调亮度"
+                    },
+                    new ParameterDescriptor
+                    {
+                        Key = "lumVsSat",
+                        Label = "亮度 → 饱和度",
+                        Kind = ParameterKind.Text,
+                        DefaultText = HslCurves.FactorNeutralText,
+                        Optional = true,
+                        Hint = "中性 y=0.5；按输入亮度调饱和度"
+                    },
+                    new ParameterDescriptor
+                    {
+                        Key = "satVsLum",
+                        Label = "饱和度 → 亮度",
+                        Kind = ParameterKind.Text,
+                        DefaultText = HslCurves.FactorNeutralText,
+                        Optional = true,
+                        Hint = "中性 y=0.5；按输入饱和度调亮度"
                     }
                 ]
             },

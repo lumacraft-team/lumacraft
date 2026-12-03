@@ -172,11 +172,11 @@
 
                         <!-- 四向色轮 -->
                         <controls:GradeSection Title="色轮"
-                                               Description="拖动圆点：横向调红、纵向调蓝，绿色自动取 -(红+蓝)/2 保持亮度；主增益叠加到三通道。双击色轮或点标题旁的“重置”可重置整行（色轮 + 主增益）。">
+                                               Description="四段色轮：阴影 / 中间调 / 高光 / 偏移（Lift / Gamma / Gain / Offset）。拖动圆点：横向调红、纵向调蓝，绿色自动取 -(红+蓝)/2 保持亮度；右侧纵向主增益条上提亮、下压暗，下方数值框可精确输入。双击色轮重置整行，双击竖条只归零主增益。">
                             <controls:GradeSection.SectionContent>
                                 <!-- 窄窗口/窄检查器下自动换行，避免四个色轮互相挤压或堆叠。 -->
                                 <WrapPanel>
-                                    <StackPanel Margin="0,0,6,8">
+                                    <StackPanel Margin="0,0,6,8" Width="140">
                                         <Grid Width="128" HorizontalAlignment="Left" Margin="0,0,0,4">
                                             <TextBlock Text="阴影" Style="{StaticResource LabelText}"
                                                        VerticalAlignment="Center" />
@@ -188,22 +188,24 @@
                                                            FontFamily="{StaticResource UiFont}" />
                                             </Button>
                                         </Grid>
-                                        <controls:ColorWheelPad Width="128" Height="128"
+                                        <controls:ColorWheelPad Width="140" Height="128"
                                                                 HorizontalAlignment="Left"
                                                                 AutomationProperties.Name="Lift 色轮"
                                                                 ResetCommand="{Binding Grade.ResetLiftCommand}"
                                                                 X="{Binding Grade.LiftX, Mode=TwoWay}"
-                                                                Y="{Binding Grade.LiftY, Mode=TwoWay}" />
+                                                                Y="{Binding Grade.LiftY, Mode=TwoWay}"
+                                                                Master="{Binding Grade.LiftMaster, Mode=TwoWay}" />
                                         <TextBlock Text="{Binding Grade.LiftWheelReadout}"
-                                                   Style="{StaticResource MonoText}" FontSize="8.5"
+                                                   Style="{StaticResource MonoText}" FontSize="8"
                                                    Foreground="{DynamicResource Token.TextTertiaryBrush}"
-                                                   Margin="0,3,0,0" MaxWidth="128" TextWrapping="Wrap"
+                                                   Margin="0,3,0,0" Width="140" TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis"
                                                    HorizontalAlignment="Left" />
-                                        <controls:ValueSlider Label="主增益" Minimum="-1" Maximum="1" Step="0.01"
-                                                              DisplayFormat="0.00" Margin="0,6,0,0"
+                                        <controls:ValueSlider Label="主增益数值" Minimum="-1" Maximum="1" Step="0.01"
+                                                              DisplayFormat="0.00" Margin="0,4,0,0" ShowSlider="False"
                                                               Value="{Binding Grade.LiftMaster, Mode=TwoWay}" />
                                     </StackPanel>
-                                    <StackPanel Margin="6,0,0,8">
+                                    <StackPanel Margin="6,0,0,8" Width="140">
                                         <Grid Width="128" HorizontalAlignment="Left" Margin="0,0,0,4">
                                             <TextBlock Text="中间调" Style="{StaticResource LabelText}"
                                                        VerticalAlignment="Center" />
@@ -215,22 +217,24 @@
                                                            FontFamily="{StaticResource UiFont}" />
                                             </Button>
                                         </Grid>
-                                        <controls:ColorWheelPad Width="128" Height="128"
+                                        <controls:ColorWheelPad Width="140" Height="128"
                                                                 HorizontalAlignment="Left"
                                                                 AutomationProperties.Name="Gamma 色轮"
                                                                 ResetCommand="{Binding Grade.ResetGammaCommand}"
                                                                 X="{Binding Grade.GammaX, Mode=TwoWay}"
-                                                                Y="{Binding Grade.GammaY, Mode=TwoWay}" />
+                                                                Y="{Binding Grade.GammaY, Mode=TwoWay}"
+                                                                Master="{Binding Grade.GammaMaster, Mode=TwoWay}" />
                                         <TextBlock Text="{Binding Grade.GammaWheelReadout}"
-                                                   Style="{StaticResource MonoText}" FontSize="8.5"
+                                                   Style="{StaticResource MonoText}" FontSize="8"
                                                    Foreground="{DynamicResource Token.TextTertiaryBrush}"
-                                                   Margin="0,3,0,0" MaxWidth="128" TextWrapping="Wrap"
+                                                   Margin="0,3,0,0" Width="140" TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis"
                                                    HorizontalAlignment="Left" />
-                                        <controls:ValueSlider Label="主增益" Minimum="-1" Maximum="1" Step="0.01"
-                                                              DisplayFormat="0.00" Margin="0,6,0,0"
+                                        <controls:ValueSlider Label="主增益数值" Minimum="-1" Maximum="1" Step="0.01"
+                                                              DisplayFormat="0.00" Margin="0,4,0,0" ShowSlider="False"
                                                               Value="{Binding Grade.GammaMaster, Mode=TwoWay}" />
                                     </StackPanel>
-                                    <StackPanel Margin="0,0,6,8">
+                                    <StackPanel Margin="0,0,6,8" Width="140">
                                         <Grid Width="128" HorizontalAlignment="Left" Margin="0,0,0,4">
                                             <TextBlock Text="高光" Style="{StaticResource LabelText}"
                                                        VerticalAlignment="Center" />
@@ -242,22 +246,24 @@
                                                            FontFamily="{StaticResource UiFont}" />
                                             </Button>
                                         </Grid>
-                                        <controls:ColorWheelPad Width="128" Height="128"
+                                        <controls:ColorWheelPad Width="140" Height="128"
                                                                 HorizontalAlignment="Left"
                                                                 AutomationProperties.Name="Gain 色轮"
                                                                 ResetCommand="{Binding Grade.ResetGainCommand}"
                                                                 X="{Binding Grade.GainX, Mode=TwoWay}"
-                                                                Y="{Binding Grade.GainY, Mode=TwoWay}" />
+                                                                Y="{Binding Grade.GainY, Mode=TwoWay}"
+                                                                Master="{Binding Grade.GainMaster, Mode=TwoWay}" />
                                         <TextBlock Text="{Binding Grade.GainWheelReadout}"
-                                                   Style="{StaticResource MonoText}" FontSize="8.5"
+                                                   Style="{StaticResource MonoText}" FontSize="8"
                                                    Foreground="{DynamicResource Token.TextTertiaryBrush}"
-                                                   Margin="0,3,0,0" MaxWidth="128" TextWrapping="Wrap"
+                                                   Margin="0,3,0,0" Width="140" TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis"
                                                    HorizontalAlignment="Left" />
-                                        <controls:ValueSlider Label="主增益" Minimum="-1" Maximum="1" Step="0.01"
-                                                              DisplayFormat="0.00" Margin="0,6,0,0"
+                                        <controls:ValueSlider Label="主增益数值" Minimum="-1" Maximum="1" Step="0.01"
+                                                              DisplayFormat="0.00" Margin="0,4,0,0" ShowSlider="False"
                                                               Value="{Binding Grade.GainMaster, Mode=TwoWay}" />
                                     </StackPanel>
-                                    <StackPanel Margin="6,0,0,8">
+                                    <StackPanel Margin="6,0,0,8" Width="140">
                                         <Grid Width="128" HorizontalAlignment="Left" Margin="0,0,0,4">
                                             <TextBlock Text="偏移" Style="{StaticResource LabelText}"
                                                        VerticalAlignment="Center" />
@@ -269,19 +275,21 @@
                                                            FontFamily="{StaticResource UiFont}" />
                                             </Button>
                                         </Grid>
-                                        <controls:ColorWheelPad Width="128" Height="128"
+                                        <controls:ColorWheelPad Width="140" Height="128"
                                                                 HorizontalAlignment="Left"
                                                                 AutomationProperties.Name="Offset 色轮"
                                                                 ResetCommand="{Binding Grade.ResetOffsetCommand}"
                                                                 X="{Binding Grade.OffsetX, Mode=TwoWay}"
-                                                                Y="{Binding Grade.OffsetY, Mode=TwoWay}" />
+                                                                Y="{Binding Grade.OffsetY, Mode=TwoWay}"
+                                                                Master="{Binding Grade.OffsetMaster, Mode=TwoWay}" />
                                         <TextBlock Text="{Binding Grade.OffsetWheelReadout}"
-                                                   Style="{StaticResource MonoText}" FontSize="8.5"
+                                                   Style="{StaticResource MonoText}" FontSize="8"
                                                    Foreground="{DynamicResource Token.TextTertiaryBrush}"
-                                                   Margin="0,3,0,0" MaxWidth="128" TextWrapping="Wrap"
+                                                   Margin="0,3,0,0" Width="140" TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis"
                                                    HorizontalAlignment="Left" />
-                                        <controls:ValueSlider Label="主增益" Minimum="-1" Maximum="1" Step="0.01"
-                                                              DisplayFormat="0.00" Margin="0,6,0,0"
+                                        <controls:ValueSlider Label="主增益数值" Minimum="-1" Maximum="1" Step="0.01"
+                                                              DisplayFormat="0.00" Margin="0,4,0,0" ShowSlider="False"
                                                               Value="{Binding Grade.OffsetMaster, Mode=TwoWay}" />
                                     </StackPanel>
                                 </WrapPanel>
@@ -290,32 +298,67 @@
 
                         <!-- 曲线 -->
                         <controls:GradeSection Title="曲线"
-                                               Description="Luma / R / G / B 单调曲线：点击空白添加点，拖动移动，右键删除中间点（端点不可删，至少保留 2 个点）。">
+                                               Description="横轴 = 输入值，纵轴 = 输出值；背景直方图统计调色前的原图。RGB 曲线横轴为 0–255；HSL 颜色曲线按色相/饱和度/亮度选取。Luma / R / G / B / Hue vs Hue / Hue vs Sat / Hue vs Lum / Lum vs Sat / Sat vs Lum：点击空白添加点，拖动移动，右键删除中间点。">
                             <controls:GradeSection.SectionContent>
                                 <StackPanel>
                                     <StackPanel Orientation="Horizontal">
-                                        <ToggleButton Style="{StaticResource SegmentToggle}" Content="Luma"
-                                                      IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=Luma}" />
-                                        <ToggleButton Style="{StaticResource SegmentToggle}" Content="R" Margin="4,0,0,0"
-                                                      IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=Red}" />
-                                        <ToggleButton Style="{StaticResource SegmentToggle}" Content="G" Margin="4,0,0,0"
-                                                      IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=Green}" />
-                                        <ToggleButton Style="{StaticResource SegmentToggle}" Content="B" Margin="4,0,0,0"
-                                                      IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=Blue}" />
-                                    </StackPanel>
+                                    <ToggleButton Style="{StaticResource SegmentToggle}" Content="亮度"
+                                                  FontSize="10" Height="24" Padding="4,0"
+                                                  IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=Luma}" />
+                                    <ToggleButton Style="{StaticResource SegmentToggle}" Content="R" Margin="2,0,0,0"
+                                                  FontSize="10" Height="24" Padding="4,0"
+                                                  IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=Red}" />
+                                    <ToggleButton Style="{StaticResource SegmentToggle}" Content="G" Margin="2,0,0,0"
+                                                  FontSize="10" Height="24" Padding="4,0"
+                                                  IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=Green}" />
+                                    <ToggleButton Style="{StaticResource SegmentToggle}" Content="B" Margin="2,0,0,0"
+                                                  FontSize="10" Height="24" Padding="4,0"
+                                                  IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=Blue}" />
+                                    <ToggleButton Style="{StaticResource SegmentToggle}" Content="色→色" Margin="2,0,0,0"
+                                                  FontSize="10" Height="24" Padding="4,0"
+                                                  ToolTip="Hue vs Hue：按输入色相换色"
+                                                  IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=HueVsHue}" />
+                                    <ToggleButton Style="{StaticResource SegmentToggle}" Content="色→饱" Margin="2,0,0,0"
+                                                  FontSize="10" Height="24" Padding="4,0"
+                                                  ToolTip="Hue vs Sat：按输入色相调饱和度"
+                                                  IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=HueVsSat}" />
+                                    <ToggleButton Style="{StaticResource SegmentToggle}" Content="色→亮" Margin="2,0,0,0"
+                                                  FontSize="10" Height="24" Padding="4,0"
+                                                  ToolTip="Hue vs Lum：按输入色相调亮度"
+                                                  IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=HueVsLum}" />
+                                    <ToggleButton Style="{StaticResource SegmentToggle}" Content="亮→饱" Margin="2,0,0,0"
+                                                  FontSize="10" Height="24" Padding="4,0"
+                                                  ToolTip="Lum vs Sat：按输入亮度调饱和度"
+                                                  IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=LumVsSat}" />
+                                    <ToggleButton Style="{StaticResource SegmentToggle}" Content="饱→亮" Margin="2,0,0,0"
+                                                  FontSize="10" Height="24" Padding="4,0"
+                                                  ToolTip="Sat vs Lum：按输入饱和度调亮度"
+                                                  IsChecked="{Binding Grade.SelectedCurveChannel, Mode=TwoWay, Converter={StaticResource StringEquals}, ConverterParameter=SatVsLum}" />
+                                </StackPanel>
 
-                                    <Border Background="{DynamicResource Token.BgInsetBrush}"
-                                            BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                                    <Border Background="White"
+                                            BorderBrush="#D1D5DB"
                                             BorderThickness="1"
                                             CornerRadius="8"
                                             Padding="6"
                                             Margin="0,8,0,0">
                                         <controls:CurveEditor Height="188"
                                                               PointsText="{Binding Grade.ActiveCurveText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                              GridBrush="{DynamicResource Token.BorderSubtleBrush}"
-                                                              ReferenceBrush="{DynamicResource Token.BorderStrongBrush}"
-                                                              CurveBrush="{DynamicResource Token.AccentBrush}"
-                                                              PointBrush="{DynamicResource Token.TextPrimaryBrush}" />
+                                                              ModeKey="{Binding Grade.SelectedCurveChannel}"
+                                                              Histogram="{Binding Grade.CurveHistogram}"
+                                                              HistogramBrush="{Binding Grade.CurveDisplayHistogramBrush}"
+                                                              XAxisMax="{Binding Grade.CurveXAxisMax}"
+                                                              YAxisMax="{Binding Grade.CurveYAxisMax}"
+                                                              XAxisSuffix="{Binding Grade.CurveXAxisSuffix}"
+                                                              YAxisSuffix="{Binding Grade.CurveYAxisSuffix}"
+                                                              ReferenceHorizontal="{Binding Grade.CurveReferenceHorizontal}"
+                                                              GridBrush="#E2E8F0"
+                                                              AxisBrush="#475569"
+                                                              ReferenceBrush="#94A3B8"
+                                                              CurveBrush="{Binding Grade.CurveDisplayBrush}"
+                                                              GradientStripBrush="{Binding Grade.CurveDisplayStripBrush}"
+                                                              ShowGradientStrip="{Binding Grade.CurveShowGradientStrip}"
+                                                              PointBrush="{Binding Grade.CurveDisplayPointBrush}" />
                                     </Border>
 
                                     <Button Style="{StaticResource GhostButton}"

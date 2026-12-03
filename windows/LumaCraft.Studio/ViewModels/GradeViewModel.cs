@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Windows.Media;
 using System.Windows.Threading;
 using LumaCraft.Core.Grading;
 using LumaCraft.Core.Imaging;
@@ -57,7 +59,27 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     private static readonly TimeSpan HistoryCommitDelay = TimeSpan.FromMilliseconds(350);
     /// <summary>节流窗口：拖动期间最多每 50 ms 启动一帧，而不是等用户停手才渲染。</summary>
     private static readonly TimeSpan PreviewThrottle = TimeSpan.FromMilliseconds(50);
+    /// <summary>拖动期间按 640px 长边快速预览；停手 400 ms 后补一帧 1280px 全质量预览。</summary>
+    private const int InteractivePreviewEdge = 640;
+    private const int FullPreviewEdge = 1280;
+    private static readonly TimeSpan InteractiveIdleDelay = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan ReadoutThrottle = TimeSpan.FromMilliseconds(80);
     private static readonly GradeState DefaultState = new();
+
+    // 曲线编辑区固定白底，所以曲线/直方图使用与主题无关的深色高对比画笔。
+    private static readonly Brush LumaCurveBrush = Freeze(Color.FromRgb(0x0F, 0x17, 0x2A));
+    private static readonly Brush RedCurveBrush = Freeze(Color.FromRgb(0xDC, 0x26, 0x26));
+    private static readonly Brush GreenCurveBrush = Freeze(Color.FromRgb(0x16, 0xA3, 0x4A));
+    private static readonly Brush BlueCurveBrush = Freeze(Color.FromRgb(0x25, 0x63, 0xEB));
+    private static readonly Brush HslHueBrush = Freeze(Color.FromRgb(0xD9, 0x46, 0xEF));
+    private static readonly Brush HslSatBrush = Freeze(Color.FromRgb(0xEA, 0x58, 0x0C));
+    private static readonly Brush HslLumBrush = Freeze(Color.FromRgb(0x0D, 0x94, 0x88));
+    private static readonly Brush LumSatBrush = Freeze(Color.FromRgb(0x7C, 0x3A, 0xED));
+    private static readonly Brush SatLumBrush = Freeze(Color.FromRgb(0xDB, 0x27, 0x77));
+    private static readonly Brush GrayHistogramBrush = Freeze(Color.FromRgb(0x64, 0x74, 0x8B));
+    private static readonly Brush HueHistogramBrush = CreateHueGradient();
+    private static readonly Brush LumaHistogramBrush = CreateGrayGradient();
+    private static readonly Brush SatHistogramBrush = CreateSaturationGradient();
 
     private readonly Func<PreviewFrame?> _previewProvider;
     private readonly Func<string, string?>? _modelPathResolver;
@@ -66,6 +88,8 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _commitTimer;
     private readonly DispatcherTimer _renderTimer;
+    private readonly DispatcherTimer _idlePreviewTimer;
+    private readonly DispatcherTimer _readoutTimer;
     private readonly Dictionary<string, Lut3D> _lutCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lutLock = new();
 
@@ -78,10 +102,15 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     private int _renderVersion;
     private bool _isRendering;
     private bool _renderPending;
+    private bool _forceFullPreview = true;
+    private int _dirtyReadoutMask;
     private bool _isDisposed;
     private string _selectedCurveChannel = "Luma";
     private string _workflowStatusText = "调色参数会自动同步到工作流";
     private HistogramData? _scopeHistogram;
+    private HistogramData? _sourceHistogram;
+    private int[]? _sourceHueHistogram;
+    private int[]? _sourceSatHistogram;
     private string _imageName = string.Empty;
     private bool _autoSyncWorkflow = true;
     private bool _aiPreviewEnabled = true;
@@ -136,10 +165,29 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             }
         };
 
+        // 停手后补一帧全质量预览（拖动期间只渲染 640px 小图，避免 CPU 饱和拖慢交互）。
+        _idlePreviewTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = InteractiveIdleDelay
+        };
+        _idlePreviewTimer.Tick += (_, _) =>
+        {
+            _idlePreviewTimer.Stop();
+            _forceFullPreview = true;
+            ScheduleRender();
+        };
+
+        // 色轮 RGB 读数只是辅助信息，没必要每次 MouseMove 都触发布局；聚合到 80 ms 一次。
+        _readoutTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = ReadoutThrottle
+        };
+        _readoutTimer.Tick += (_, _) => FlushReadouts();
+
         UndoCommand = new RelayCommand(Undo, () => CanUndo);
         RedoCommand = new RelayCommand(Redo, () => CanRedo);
         ResetActiveCurveCommand = new RelayCommand(
-            () => SetCurve(SelectedCurveChannel, CurveText.IdentityText),
+            () => SetCurve(SelectedCurveChannel, null),
             () => true);
         ResetLiftCommand = new RelayCommand(
             () => ResetWheel(0, "阴影", nameof(LiftX), nameof(LiftY), nameof(LiftMaster)));
@@ -207,6 +255,17 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             _selectedCurveChannel = normalized;
             OnPropertyChanged();
             OnPropertyChanged(nameof(ActiveCurveText));
+            OnPropertyChanged(nameof(CurveHistogram));
+            OnPropertyChanged(nameof(CurveXAxisMax));
+            OnPropertyChanged(nameof(CurveYAxisMax));
+            OnPropertyChanged(nameof(CurveXAxisSuffix));
+            OnPropertyChanged(nameof(CurveYAxisSuffix));
+            OnPropertyChanged(nameof(CurveReferenceHorizontal));
+            OnPropertyChanged(nameof(CurveDisplayBrush));
+            OnPropertyChanged(nameof(CurveDisplayHistogramBrush));
+            OnPropertyChanged(nameof(CurveDisplayPointBrush));
+            OnPropertyChanged(nameof(CurveShowGradientStrip));
+            OnPropertyChanged(nameof(CurveDisplayStripBrush));
         }
     }
 
@@ -218,10 +277,101 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             "Red" => _state.RedCurve,
             "Green" => _state.GreenCurve,
             "Blue" => _state.BlueCurve,
+            "HueVsHue" => _state.Hsl.HueVsHue,
+            "HueVsSat" => _state.Hsl.HueVsSat,
+            "HueVsLum" => _state.Hsl.HueVsLum,
+            "LumVsSat" => _state.Hsl.LumVsSat,
+            "SatVsLum" => _state.Hsl.SatVsLum,
             _ => _state.LumaCurve
         };
         set => SetCurve(SelectedCurveChannel, value);
     }
+
+    /// <summary>当前通道曲线编辑器的背景直方图：统计对象是原图（调色前），不是调色结果。</summary>
+    public int[]? CurveHistogram
+    {
+        get
+        {
+            return SelectedCurveChannel switch
+            {
+                "HueVsHue" or "HueVsSat" or "HueVsLum" => _sourceHueHistogram,
+                "SatVsLum" => _sourceSatHistogram,
+                "LumVsSat" => _sourceHistogram?.Luma,
+                _ when _sourceHistogram is null => null,
+                "Red" => _sourceHistogram.Red,
+                "Green" => _sourceHistogram.Green,
+                "Blue" => _sourceHistogram.Blue,
+                _ => _sourceHistogram.Luma
+            };
+        }
+    }
+
+    /// <summary>曲线横轴最大值：RGB 为 255，色相为 360°，饱和度/亮度为 100%。</summary>
+    public double CurveXAxisMax => SelectedCurveChannel switch
+    {
+        "HueVsHue" or "HueVsSat" or "HueVsLum" => 360,
+        "LumVsSat" or "SatVsLum" => 100,
+        _ => 255
+    };
+
+    /// <summary>曲线纵轴最大值：Hue vs Hue 是 360°，其余是 0–100%。</summary>
+    public double CurveYAxisMax => SelectedCurveChannel == "HueVsHue" ? 360 : SelectedCurveChannel is
+        "HueVsSat" or "HueVsLum" or "LumVsSat" or "SatVsLum"
+        ? 100
+        : 255;
+
+    public string CurveXAxisSuffix => SelectedCurveChannel is
+        "HueVsHue" or "HueVsSat" or "HueVsLum"
+        ? "°"
+        : SelectedCurveChannel is "LumVsSat" or "SatVsLum"
+            ? "%"
+            : string.Empty;
+
+    public string CurveYAxisSuffix => SelectedCurveChannel switch
+    {
+        "HueVsHue" => "°",
+        "HueVsSat" or "HueVsLum" or "LumVsSat" or "SatVsLum" => "%",
+        _ => string.Empty
+    };
+
+    /// <summary>因数曲线（Hue vs Sat/Lum、Lum vs Sat、Sat vs Lum）的中性线是水平的。</summary>
+    public bool CurveReferenceHorizontal => SelectedCurveChannel is
+        "HueVsSat" or "HueVsLum" or "LumVsSat" or "SatVsLum";
+
+    /// <summary>曲线线条颜色：RGB 通道用对应通道色，HSL 曲线用各自强调色。</summary>
+    public Brush CurveDisplayBrush => SelectedCurveChannel switch
+    {
+        "Red" => RedCurveBrush,
+        "Green" => GreenCurveBrush,
+        "Blue" => BlueCurveBrush,
+        "HueVsHue" => HslHueBrush,
+        "HueVsSat" => HslSatBrush,
+        "HueVsLum" => HslLumBrush,
+        "LumVsSat" => LumSatBrush,
+        "SatVsLum" => SatLumBrush,
+        _ => LumaCurveBrush
+    };
+
+    /// <summary>曲线背景直方图：通道色 / 色相光谱 / 亮度或饱和度渐变。</summary>
+    public Brush CurveDisplayHistogramBrush => SelectedCurveChannel switch
+    {
+        "Red" => RedCurveBrush,
+        "Green" => GreenCurveBrush,
+        "Blue" => BlueCurveBrush,
+        "HueVsHue" or "HueVsSat" or "HueVsLum" => HueHistogramBrush,
+        "LumVsSat" => LumaHistogramBrush,
+        "SatVsLum" => SatHistogramBrush,
+        _ => GrayHistogramBrush
+    };
+
+    /// <summary>控制点与曲线同色，切换映射时整组控件有明确的颜色身份。</summary>
+    public Brush CurveDisplayPointBrush => CurveDisplayBrush;
+
+    /// <summary>HSL 曲线在横轴底部叠加色带：色相光谱 / 亮度渐变 / 饱和度渐变。</summary>
+    public bool CurveShowGradientStrip => SelectedCurveChannel is
+        "HueVsHue" or "HueVsSat" or "HueVsLum" or "LumVsSat" or "SatVsLum";
+
+    public Brush CurveDisplayStripBrush => CurveDisplayHistogramBrush;
 
     public string LumaCurve
     {
@@ -799,13 +949,117 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         _imageName = fileName ?? string.Empty;
         if (string.IsNullOrWhiteSpace(_imageName))
         {
+            _sourceHistogram = null;
+            _sourceHueHistogram = null;
+            _sourceSatHistogram = null;
+            OnPropertyChanged(nameof(CurveHistogram));
             CancelPreview();
             return;
         }
 
         // 切图先让旧帧失效，再用新图帧重新渲染。
         CancelPreview();
+        RefreshSourceHistogram();
+        _forceFullPreview = true;
         ScheduleRender();
+    }
+
+    /// <summary>统计原图（调色前）的 Luma/R/G/B 分布，作为曲线编辑器横轴背景。</summary>
+    private void RefreshSourceHistogram()
+    {
+        PreviewFrame frame = _previewProvider() ?? default;
+        if (frame.Bgra is null || frame.Width <= 0 || frame.Height <= 0)
+        {
+            _sourceHistogram = null;
+            _sourceHueHistogram = null;
+            _sourceSatHistogram = null;
+            OnPropertyChanged(nameof(CurveHistogram));
+            return;
+        }
+
+        _sourceHistogram = ComputeSourceHistogram(frame, out _sourceHueHistogram, out _sourceSatHistogram);
+        OnPropertyChanged(nameof(CurveHistogram));
+    }
+
+    private static HistogramData ComputeSourceHistogram(
+        PreviewFrame frame,
+        out int[] hueHistogram,
+        out int[] satHistogram)
+    {
+        int width = frame.Width;
+        int height = frame.Height;
+        byte[] bgra = frame.Bgra;
+        int step = Scopes.DownsampleStep(width, height);
+        var luma = new int[HistogramData.Size];
+        var red = new int[HistogramData.Size];
+        var green = new int[HistogramData.Size];
+        var blue = new int[HistogramData.Size];
+        hueHistogram = new int[HistogramData.Size];
+        satHistogram = new int[HistogramData.Size];
+        int count = 0;
+
+        for (int y = 0; y < height; y += step)
+        {
+            int row = y * width * 4;
+            for (int x = 0; x < width; x += step)
+            {
+                int index = row + x * 4;
+                int b = bgra[index];
+                int g = bgra[index + 1];
+                int r = bgra[index + 2];
+                int lumaBin = (int)MathF.Round(
+                    ColorMath.Luma(r / 255f, g / 255f, b / 255f) * 255f,
+                    MidpointRounding.AwayFromZero);
+                luma[Math.Clamp(lumaBin, 0, 255)]++;
+                red[r]++;
+                green[g]++;
+                blue[b]++;
+                count++;
+
+                // 颜色曲线背景：色相分布忽略近灰像素，饱和度按 HSV 定义统计。
+                float max = Math.Max(r, Math.Max(g, b)) / 255f;
+                float min = Math.Min(r, Math.Min(g, b)) / 255f;
+                float delta = max - min;
+                float saturation = max <= 1e-6f ? 0f : delta / max;
+                int satBin = Math.Clamp(
+                    (int)MathF.Round(saturation * 255f, MidpointRounding.AwayFromZero), 0, 255);
+                satHistogram[satBin]++;
+
+                if (saturation > 0.04f && delta > 1e-6f)
+                {
+                    float hue;
+                    if (max == r / 255f)
+                    {
+                        hue = (g - b) / 255f / delta;
+                        if (hue < 0f)
+                        {
+                            hue += 6f;
+                        }
+                    }
+                    else if (max == g / 255f)
+                    {
+                        hue = (b - r) / 255f / delta + 2f;
+                    }
+                    else
+                    {
+                        hue = (r - g) / 255f / delta + 4f;
+                    }
+
+                    int hueBin = Math.Clamp(
+                        (int)MathF.Round(hue / 6f * 255f, MidpointRounding.AwayFromZero), 0, 255);
+                    hueHistogram[hueBin]++;
+                }
+            }
+        }
+
+        return new HistogramData
+        {
+            Luma = luma,
+            Red = red,
+            Green = green,
+            Blue = blue,
+            SampleCount = count
+        };
     }
 
     /// <summary>
@@ -825,6 +1079,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         CommitPendingHistory();
         _state = next;
         OnPropertyChanged(string.Empty);
+        _forceFullPreview = true;
         ScheduleRender();
         BeginHistoryCommit("载入工作流调色");
     }
@@ -866,6 +1121,22 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
                 RedCurve = GetString(curves, "red", CurveText.IdentityText),
                 GreenCurve = GetString(curves, "green", CurveText.IdentityText),
                 BlueCurve = GetString(curves, "blue", CurveText.IdentityText)
+            };
+        }
+
+        WorkflowNodeDefinition? hslCurves = FirstEnabled(graph, "hslCurves");
+        if (hslCurves is not null)
+        {
+            state = state with
+            {
+                Hsl = new HslCurves
+                {
+                    HueVsHue = GetString(hslCurves, "hueVsHue", HslCurves.HueNeutralText),
+                    HueVsSat = GetString(hslCurves, "hueVsSat", HslCurves.FactorNeutralText),
+                    HueVsLum = GetString(hslCurves, "hueVsLum", HslCurves.FactorNeutralText),
+                    LumVsSat = GetString(hslCurves, "lumVsSat", HslCurves.FactorNeutralText),
+                    SatVsLum = GetString(hslCurves, "satVsLum", HslCurves.FactorNeutralText)
+                }
             };
         }
 
@@ -977,6 +1248,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     public void CancelPreview()
     {
         _renderTimer.Stop();
+        _idlePreviewTimer.Stop();
         _renderPending = false;
         // 让仍在后台运行的旧帧失效，避免切图后被旧结果覆盖。
         _renderVersion++;
@@ -1001,6 +1273,8 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
 
         _isDisposed = true;
         _commitTimer.Stop();
+        _idlePreviewTimer.Stop();
+        _readoutTimer.Stop();
         CancelPreview();
         try
         {
@@ -1031,9 +1305,18 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             OnPropertyChanged(property);
         }
 
+        MarkInteractiveInput();
         ScheduleRender();
         BeginHistoryCommit(label);
         StateChanged?.Invoke();
+    }
+
+    /// <summary>记录一次参数输入：拖动期间用小图预览，停手 400 ms 后自动补全质量帧。</summary>
+    private void MarkInteractiveInput()
+    {
+        _forceFullPreview = false;
+        _idlePreviewTimer.Stop();
+        _idlePreviewTimer.Start();
     }
 
     /// <summary>重置单个色轮：X/Y 回到中心，并清零同一行的 Master。</summary>
@@ -1051,7 +1334,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             $"{label}色轮重置",
             propertyNames[0],
             propertyNames[1..]);
-        OnPropertyChanged(WheelReadoutProperty(wheelIndex));
+        QueueReadoutUpdate(wheelIndex);
     }
 
     private void SetWheel(
@@ -1071,7 +1354,30 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
 
         ColorWheels wheels = WithWheel(_state.Wheels, wheelIndex, updated);
         Mutate(_state with { Wheels = wheels }, label, propertyName);
-        OnPropertyChanged(WheelReadoutProperty(wheelIndex));
+        QueueReadoutUpdate(wheelIndex);
+    }
+
+    private void QueueReadoutUpdate(int wheelIndex)
+    {
+        _dirtyReadoutMask |= 1 << wheelIndex;
+        if (!_readoutTimer.IsEnabled)
+        {
+            _readoutTimer.Start();
+        }
+    }
+
+    private void FlushReadouts()
+    {
+        _readoutTimer.Stop();
+        int mask = _dirtyReadoutMask;
+        _dirtyReadoutMask = 0;
+        for (int index = 0; index < 4; index++)
+        {
+            if ((mask & (1 << index)) != 0)
+            {
+                OnPropertyChanged(WheelReadoutProperty(index));
+            }
+        }
     }
 
     private static string WheelReadoutProperty(int wheelIndex) => wheelIndex switch
@@ -1084,12 +1390,71 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
 
     private static string FormatWheel(ColorWheelValue wheel)
     {
-        return $"红 {Signed2(wheel.Red)}  绿 {Signed2(wheel.Green)}  蓝 {Signed2(wheel.Blue)}";
+        return $"红{Signed2(wheel.Red)} 绿{Signed2(wheel.Green)} 蓝{Signed2(wheel.Blue)}";
     }
 
     private static string Signed2(float value)
     {
         return value.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture);
+    }
+
+    private static Brush Freeze(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Brush CreateHueGradient()
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new System.Windows.Point(0, 0.5),
+            EndPoint = new System.Windows.Point(1, 0.5)
+        };
+        (double Offset, Color Color)[] stops =
+        [
+            (0.0, Color.FromRgb(0xFF, 0x00, 0x00)),
+            (1.0 / 6, Color.FromRgb(0xFF, 0xFF, 0x00)),
+            (2.0 / 6, Color.FromRgb(0x00, 0xFF, 0x00)),
+            (3.0 / 6, Color.FromRgb(0x00, 0xFF, 0xFF)),
+            (4.0 / 6, Color.FromRgb(0x00, 0x00, 0xFF)),
+            (5.0 / 6, Color.FromRgb(0xFF, 0x00, 0xFF)),
+            (1.0, Color.FromRgb(0xFF, 0x00, 0x00))
+        ];
+        foreach ((double offset, Color color) in stops)
+        {
+            brush.GradientStops.Add(new GradientStop(color, offset));
+        }
+
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Brush CreateGrayGradient()
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new System.Windows.Point(0, 0.5),
+            EndPoint = new System.Windows.Point(1, 0.5)
+        };
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x0F, 0x17, 0x2A), 0));
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0xCB, 0xD5, 0xE1), 1));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Brush CreateSaturationGradient()
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new System.Windows.Point(0, 0.5),
+            EndPoint = new System.Windows.Point(1, 0.5)
+        };
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0xCB, 0xD5, 0xE1), 0));
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0xDB, 0x27, 0x77), 1));
+        brush.Freeze();
+        return brush;
     }
 
     private static ColorWheelValue GetWheel(ColorWheels wheels, int index)
@@ -1136,18 +1501,25 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
 
     private void SetCurve(string channel, string? value)
     {
-        string text = string.IsNullOrWhiteSpace(value) ? CurveText.IdentityText : value.Trim();
+        string mode = NormalizeChannel(channel);
+        string fallback = IsHslMode(mode) ? HslCurves.NeutralText(mode) : CurveText.IdentityText;
+        string text = string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
         if (!CurveText.TryParse(text, out _, out string? error))
         {
             RaiseWarning($"曲线格式错误：{error ?? "无法解析曲线文本"}");
             return;
         }
 
-        GradeState next = NormalizeChannel(channel) switch
+        GradeState next = mode switch
         {
             "Red" => _state with { RedCurve = text },
             "Green" => _state with { GreenCurve = text },
             "Blue" => _state with { BlueCurve = text },
+            "HueVsHue" => _state with { Hsl = _state.Hsl with { HueVsHue = text } },
+            "HueVsSat" => _state with { Hsl = _state.Hsl with { HueVsSat = text } },
+            "HueVsLum" => _state with { Hsl = _state.Hsl with { HueVsLum = text } },
+            "LumVsSat" => _state with { Hsl = _state.Hsl with { LumVsSat = text } },
+            "SatVsLum" => _state with { Hsl = _state.Hsl with { SatVsLum = text } },
             _ => _state with { LumaCurve = text }
         };
 
@@ -1158,9 +1530,14 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
 
         Mutate(
             next,
-            $"{ChannelLabel(channel)} 曲线",
+            $"{ChannelLabel(mode)} 曲线",
             nameof(ActiveCurveText),
-            ChannelPropertyName(channel));
+            ChannelPropertyName(mode));
+    }
+
+    private static bool IsHslMode(string mode)
+    {
+        return mode is "HueVsHue" or "HueVsSat" or "HueVsLum" or "LumVsSat" or "SatVsLum";
     }
 
     private static string NormalizeChannel(string? channel)
@@ -1180,6 +1557,31 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             return "Blue";
         }
 
+        if (string.Equals(channel, "HueVsHue", StringComparison.OrdinalIgnoreCase))
+        {
+            return "HueVsHue";
+        }
+
+        if (string.Equals(channel, "HueVsSat", StringComparison.OrdinalIgnoreCase))
+        {
+            return "HueVsSat";
+        }
+
+        if (string.Equals(channel, "HueVsLum", StringComparison.OrdinalIgnoreCase))
+        {
+            return "HueVsLum";
+        }
+
+        if (string.Equals(channel, "LumVsSat", StringComparison.OrdinalIgnoreCase))
+        {
+            return "LumVsSat";
+        }
+
+        if (string.Equals(channel, "SatVsLum", StringComparison.OrdinalIgnoreCase))
+        {
+            return "SatVsLum";
+        }
+
         return "Luma";
     }
 
@@ -1190,6 +1592,11 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             "Red" => "红色",
             "Green" => "绿色",
             "Blue" => "蓝色",
+            "HueVsHue" => "色相 → 色相",
+            "HueVsSat" => "色相 → 饱和度",
+            "HueVsLum" => "色相 → 亮度",
+            "LumVsSat" => "亮度 → 饱和度",
+            "SatVsLum" => "饱和度 → 亮度",
             _ => "亮度"
         };
     }
@@ -1201,7 +1608,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             "Red" => nameof(RedCurve),
             "Green" => nameof(GreenCurve),
             "Blue" => nameof(BlueCurve),
-            _ => nameof(LumaCurve)
+            _ => nameof(ActiveCurveText)
         };
     }
 
@@ -1222,6 +1629,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
 
         string label = _pendingLabel;
         _pendingLabel = null;
+        FlushReadouts();
         AddHistoryEntry(label);
     }
 
@@ -1256,6 +1664,8 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         _historyIndex = index;
         _state = History[index].State;
         OnPropertyChanged(string.Empty);
+        FlushReadouts();
+        _forceFullPreview = true;
         ScheduleRender();
         UpdateHistoryFlags();
         SelectCurrentHistoryItem();
@@ -1344,6 +1754,14 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         _renderPending = false;
         IsRendering = true;
 
+        // 拖动参数时只渲染 640px 快速预览（像素量约 1/4），并把 AI 预览推迟到停手后，
+        // 避免 ONNX 推理与全分辨率调色把 CPU 占满，导致色轮/滑杆拖动滞后。
+        bool fullQuality = _forceFullPreview;
+        if (fullQuality)
+        {
+            _forceFullPreview = false;
+        }
+
         _ = Task.Run(() =>
         {
             try
@@ -1351,24 +1769,12 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
                 CancellationToken token = cts.Token;
                 token.ThrowIfCancellationRequested();
 
-                int width = sourceFrame.Width;
-                int height = sourceFrame.Height;
-                long expected = (long)width * height * 4;
-                if (sourceFrame.Bgra.Length < expected)
-                {
-                    throw new InvalidOperationException("预览帧像素数据不足。");
-                }
-
-                // PreviewFrame 为 BGRA；调色管线要求 RGBA。
-                var rgba = new byte[expected];
-                byte[] bgra = sourceFrame.Bgra;
-                for (int i = 0; i + 3 < expected; i += 4)
-                {
-                    rgba[i] = bgra[i + 2];
-                    rgba[i + 1] = bgra[i + 1];
-                    rgba[i + 2] = bgra[i];
-                    rgba[i + 3] = bgra[i + 3];
-                }
+                PrepareSourceRgba(
+                    sourceFrame,
+                    fullQuality ? FullPreviewEdge : InteractivePreviewEdge,
+                    out byte[] rgba,
+                    out int width,
+                    out int height);
 
                 string? lutWarning = null;
                 Lut3D? lut = null;
@@ -1388,7 +1794,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
                 token.ThrowIfCancellationRequested();
 
                 bool aiApplied = false;
-                if (AiPreviewEnabled && (snapshot.DenoiseEnabled || snapshot.UpscaleEnabled))
+                if (fullQuality && AiPreviewEnabled && (snapshot.DenoiseEnabled || snapshot.UpscaleEnabled))
                 {
                     graded = ApplyAiPreview(graded, width, height, snapshot, token, out aiApplied);
                     token.ThrowIfCancellationRequested();
@@ -1407,9 +1813,8 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
                 }
 
                 var frameResult = new PreviewFrame(output, width, height);
-                string info = $"调色预览 · {width}×{height}";
                 _dispatcher.BeginInvoke(new Action(() =>
-                    CompleteRender(version, frameResult, histogram, lutWarning, aiApplied)));
+                    CompleteRender(version, frameResult, histogram, lutWarning, aiApplied, fullQuality)));
             }
             catch (OperationCanceledException)
             {
@@ -1491,7 +1896,8 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         PreviewFrame frame,
         HistogramData histogram,
         string? lutWarning,
-        bool aiApplied)
+        bool aiApplied,
+        bool fullQuality)
     {
         if (_isDisposed || version != _renderVersion)
         {
@@ -1500,16 +1906,80 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
 
         IsRendering = false;
         ScopeHistogram = histogram;
-        PreviewReady?.Invoke(frame, $"{(aiApplied ? "调色 + AI 预览" : "调色预览")} · {frame.Width}×{frame.Height}");
+        string info = fullQuality
+            ? $"{(aiApplied ? "调色 + AI 预览" : "调色预览")} · {frame.Width}×{frame.Height}"
+            : $"快速调色预览 · {frame.Width}×{frame.Height}";
+        PreviewReady?.Invoke(frame, info);
         if (!string.IsNullOrWhiteSpace(lutWarning))
         {
             RaiseWarning($"LUT 未应用：{lutWarning}");
         }
 
-        // 拖动期间参数持续变化：上一帧完成后立即用最新状态补一帧，保持跟手。
+        // 拖动期间参数持续变化：让出 50 ms 给输入/布局，再用最新状态补一帧，避免连续
+        // 后台渲染把 UI 线程的位图拷贝压满。
         if (_renderPending && !_isDisposed)
         {
-            StartRender();
+            ScheduleRender();
+        }
+    }
+
+    /// <summary>
+    /// 把预览帧（BGRA）按最长边限制转换为调色管线使用的 RGBA。
+    /// 交互期间限制到 640px，像素量约为 1280px 的 1/4；最近邻采样只用于拖动预览，
+    /// 停手后会补一帧全质量结果，不影响导出。
+    /// </summary>
+    private static void PrepareSourceRgba(
+        PreviewFrame source,
+        int maxEdge,
+        out byte[] rgba,
+        out int width,
+        out int height)
+    {
+        int sourceWidth = source.Width;
+        int sourceHeight = source.Height;
+        long expected = (long)sourceWidth * sourceHeight * 4;
+        if (source.Bgra.Length < expected)
+        {
+            throw new InvalidOperationException("预览帧像素数据不足。");
+        }
+
+        int longest = Math.Max(sourceWidth, sourceHeight);
+        int targetLongest = Math.Min(Math.Max(32, maxEdge), longest);
+        double scale = (double)targetLongest / longest;
+        width = Math.Max(1, (int)Math.Round(sourceWidth * scale));
+        height = Math.Max(1, (int)Math.Round(sourceHeight * scale));
+
+        byte[] bgra = source.Bgra;
+        if (width == sourceWidth && height == sourceHeight)
+        {
+            rgba = new byte[expected];
+            for (int i = 0; i + 3 < expected; i += 4)
+            {
+                rgba[i] = bgra[i + 2];
+                rgba[i + 1] = bgra[i + 1];
+                rgba[i + 2] = bgra[i];
+                rgba[i + 3] = bgra[i + 3];
+            }
+
+            return;
+        }
+
+        rgba = new byte[(long)width * height * 4];
+        for (int y = 0; y < height; y++)
+        {
+            int sourceY = (int)((long)y * sourceHeight / height);
+            int sourceRow = sourceY * sourceWidth * 4;
+            int targetRow = y * width * 4;
+            for (int x = 0; x < width; x++)
+            {
+                int sourceX = (int)((long)x * sourceWidth / width);
+                int sourceIndex = sourceRow + sourceX * 4;
+                int targetIndex = targetRow + x * 4;
+                rgba[targetIndex] = bgra[sourceIndex + 2];
+                rgba[targetIndex + 1] = bgra[sourceIndex + 1];
+                rgba[targetIndex + 2] = bgra[sourceIndex];
+                rgba[targetIndex + 3] = bgra[sourceIndex + 3];
+            }
         }
     }
 

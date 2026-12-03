@@ -966,7 +966,7 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
     {
         foreach (WorkflowNodeViewModel node in Nodes)
         {
-            if (node.Type is not ("load" or "save" or "colorWheels" or "curves"
+            if (node.Type is not ("load" or "save" or "colorWheels" or "curves" or "hslCurves"
                 or "colorAdjust" or "lut" or "denoise" or "sharpen" or "upscale"))
             {
                 return true;
@@ -1052,12 +1052,13 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         "load" => 0,
         "colorwheels" => 1,
         "curves" => 2,
-        "coloradjust" => 3,
-        "lut" => 4,
-        "denoise" => 5,
-        "sharpen" => 6,
-        "upscale" => 7,
-        "save" => 8,
+        "hslcurves" => 3,
+        "coloradjust" => 4,
+        "lut" => 5,
+        "denoise" => 6,
+        "sharpen" => 7,
+        "upscale" => 8,
+        "save" => 9,
         _ => -1
     };
 
@@ -1071,13 +1072,13 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         }
 
         int rank = GradeStageRank(stage.Type);
-        if (rank <= 0 || rank >= 8)
+        if (rank <= 0 || rank >= 9)
         {
             return null;
         }
 
         WorkflowNodeViewModel? anchor = Nodes
-            .Where(node => GradeStageRank(node.Type) > rank && GradeStageRank(node.Type) < 8)
+            .Where(node => GradeStageRank(node.Type) > rank && GradeStageRank(node.Type) < 9)
             .OrderBy(node => GradeStageRank(node.Type))
             .FirstOrDefault()
             ?? Nodes.FirstOrDefault(node => string.Equals(node.Type, "save", StringComparison.OrdinalIgnoreCase));

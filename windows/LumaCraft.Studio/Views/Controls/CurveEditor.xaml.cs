@@ -1,7 +1,10 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using LumaCraft.Core.Grading;
 
 namespace LumaCraft.Studio.Views.Controls;
@@ -20,7 +23,7 @@ namespace LumaCraft.Studio.Views.Controls;
 /// </summary>
 public partial class CurveEditor : UserControl
 {
-    private const double PlotPadding = 8;
+    private const double PlotPadding = 14;
     private const double HitRadius = 10;
 
     public static readonly DependencyProperty PointsTextProperty = DependencyProperty.Register(
@@ -55,6 +58,77 @@ public partial class CurveEditor : UserControl
         typeof(Brush),
         typeof(CurveEditor),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>原图（调色前）该通道的 256 桶直方图，用于给横轴输入值提供参考。</summary>
+    public static readonly DependencyProperty HistogramProperty = DependencyProperty.Register(
+        nameof(Histogram),
+        typeof(int[]),
+        typeof(CurveEditor),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty HistogramBrushProperty = DependencyProperty.Register(
+        nameof(HistogramBrush),
+        typeof(Brush),
+        typeof(CurveEditor),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty XAxisMaxProperty = DependencyProperty.Register(
+        nameof(XAxisMax),
+        typeof(double),
+        typeof(CurveEditor),
+        new FrameworkPropertyMetadata(255.0, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty YAxisMaxProperty = DependencyProperty.Register(
+        nameof(YAxisMax),
+        typeof(double),
+        typeof(CurveEditor),
+        new FrameworkPropertyMetadata(255.0, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty XAxisSuffixProperty = DependencyProperty.Register(
+        nameof(XAxisSuffix),
+        typeof(string),
+        typeof(CurveEditor),
+        new FrameworkPropertyMetadata(string.Empty, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty YAxisSuffixProperty = DependencyProperty.Register(
+        nameof(YAxisSuffix),
+        typeof(string),
+        typeof(CurveEditor),
+        new FrameworkPropertyMetadata(string.Empty, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>Hue vs Sat 等因数曲线的中性参考线是水平 y=0.5，而不是对角线。</summary>
+    public static readonly DependencyProperty ReferenceHorizontalProperty = DependencyProperty.Register(
+        nameof(ReferenceHorizontal),
+        typeof(bool),
+        typeof(CurveEditor),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>坐标刻度文字画笔；曲线区固定白底时使用深灰以保证可读性。</summary>
+    public static readonly DependencyProperty AxisBrushProperty = DependencyProperty.Register(
+        nameof(AxisBrush),
+        typeof(Brush),
+        typeof(CurveEditor),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>当前曲线模式（Luma/Red/.../HueVsHue）。切换时强制刷新 PointsText 绑定，
+    /// 避免目标值未回写导致把上一条曲线带到新通道。</summary>
+    public static readonly DependencyProperty ModeKeyProperty = DependencyProperty.Register(
+        nameof(ModeKey),
+        typeof(string),
+        typeof(CurveEditor),
+        new PropertyMetadata(string.Empty, OnModeKeyChanged));
+
+    public static readonly DependencyProperty GradientStripBrushProperty = DependencyProperty.Register(
+        nameof(GradientStripBrush),
+        typeof(Brush),
+        typeof(CurveEditor),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty ShowGradientStripProperty = DependencyProperty.Register(
+        nameof(ShowGradientStrip),
+        typeof(bool),
+        typeof(CurveEditor),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
 
     private readonly List<CurvePoint> _points =
     [
@@ -105,6 +179,72 @@ public partial class CurveEditor : UserControl
         set => SetValue(PointBrushProperty, value);
     }
 
+    public int[]? Histogram
+    {
+        get => (int[]?)GetValue(HistogramProperty);
+        set => SetValue(HistogramProperty, value);
+    }
+
+    public Brush? HistogramBrush
+    {
+        get => (Brush?)GetValue(HistogramBrushProperty);
+        set => SetValue(HistogramBrushProperty, value);
+    }
+
+    public double XAxisMax
+    {
+        get => (double)GetValue(XAxisMaxProperty);
+        set => SetValue(XAxisMaxProperty, value);
+    }
+
+    public double YAxisMax
+    {
+        get => (double)GetValue(YAxisMaxProperty);
+        set => SetValue(YAxisMaxProperty, value);
+    }
+
+    public string XAxisSuffix
+    {
+        get => (string)GetValue(XAxisSuffixProperty);
+        set => SetValue(XAxisSuffixProperty, value);
+    }
+
+    public string YAxisSuffix
+    {
+        get => (string)GetValue(YAxisSuffixProperty);
+        set => SetValue(YAxisSuffixProperty, value);
+    }
+
+    public bool ReferenceHorizontal
+    {
+        get => (bool)GetValue(ReferenceHorizontalProperty);
+        set => SetValue(ReferenceHorizontalProperty, value);
+    }
+
+    public Brush? AxisBrush
+    {
+        get => (Brush?)GetValue(AxisBrushProperty);
+        set => SetValue(AxisBrushProperty, value);
+    }
+
+    public string ModeKey
+    {
+        get => (string)GetValue(ModeKeyProperty);
+        set => SetValue(ModeKeyProperty, value);
+    }
+
+    public Brush? GradientStripBrush
+    {
+        get => (Brush?)GetValue(GradientStripBrushProperty);
+        set => SetValue(GradientStripBrushProperty, value);
+    }
+
+    public bool ShowGradientStrip
+    {
+        get => (bool)GetValue(ShowGradientStripProperty);
+        set => SetValue(ShowGradientStripProperty, value);
+    }
+
     protected override void OnRender(DrawingContext drawingContext)
     {
         base.OnRender(drawingContext);
@@ -117,6 +257,9 @@ public partial class CurveEditor : UserControl
 
         double plotWidth = width - PlotPadding * 2;
         double plotHeight = height - PlotPadding * 2;
+
+        DrawHistogram(drawingContext, width, height, plotWidth, plotHeight);
+        DrawGradientStrip(drawingContext, width, height, plotWidth, plotHeight);
 
         Brush gridBrush = GridBrush ?? Brushes.Transparent;
         var gridPen = new Pen(gridBrush, 1);
@@ -131,10 +274,21 @@ public partial class CurveEditor : UserControl
 
         Brush referenceBrush = ReferenceBrush ?? Brushes.Transparent;
         var referencePen = new Pen(referenceBrush, 1) { DashStyle = DashStyles.Dash };
-        drawingContext.DrawLine(
-            referencePen,
-            new Point(PlotPadding, height - PlotPadding),
-            new Point(width - PlotPadding, PlotPadding));
+        if (ReferenceHorizontal)
+        {
+            double centerY = PlotPadding + plotHeight / 2;
+            drawingContext.DrawLine(
+                referencePen,
+                new Point(PlotPadding, centerY),
+                new Point(width - PlotPadding, centerY));
+        }
+        else
+        {
+            drawingContext.DrawLine(
+                referencePen,
+                new Point(PlotPadding, height - PlotPadding),
+                new Point(width - PlotPadding, PlotPadding));
+        }
 
         Brush curveBrush = CurveBrush ?? Brushes.Transparent;
         var curvePen = new Pen(curveBrush, 2) { LineJoin = PenLineJoin.Round };
@@ -168,6 +322,132 @@ public partial class CurveEditor : UserControl
             Point screen = ToScreen(point.X, point.Y, width, height);
             drawingContext.DrawEllipse(pointBrush, pointPen, screen, 4.5, 4.5);
         }
+
+        DrawAxisLabels(drawingContext, width, height, AxisBrush ?? gridBrush);
+    }
+
+    /// <summary>HSL 曲线：在横轴底部叠一条色带，直观显示 0–360° 色相或亮度/饱和度映射。</summary>
+    private void DrawGradientStrip(
+        DrawingContext drawingContext,
+        double width,
+        double height,
+        double plotWidth,
+        double plotHeight)
+    {
+        if (!ShowGradientStrip || GradientStripBrush is not { } brush)
+        {
+            return;
+        }
+
+        double stripHeight = 8;
+        double bottom = height - PlotPadding - stripHeight;
+        var rect = new Rect(PlotPadding, bottom, plotWidth, stripHeight);
+        drawingContext.DrawRoundedRectangle(brush, null, rect, 2, 2);
+    }
+
+    /// <summary>原图直方图作为曲线背景：横轴就是原图输入值，纵轴为输出值。</summary>
+    private void DrawHistogram(
+        DrawingContext drawingContext,
+        double width,
+        double height,
+        double plotWidth,
+        double plotHeight)
+    {
+        int[]? histogram = Histogram;
+        if (histogram is not { Length: HistogramData.Size })
+        {
+            return;
+        }
+
+        int max = 0;
+        foreach (int value in histogram)
+        {
+            if (value > max)
+            {
+                max = value;
+            }
+        }
+
+        if (max <= 0)
+        {
+            return;
+        }
+
+        Brush brush = HistogramBrush ?? Brushes.Transparent;
+        double bottom = height - PlotPadding;
+        var geometry = new StreamGeometry();
+        using (StreamGeometryContext context = geometry.Open())
+        {
+            context.BeginFigure(new Point(PlotPadding, bottom), isFilled: true, isClosed: true);
+            for (int i = 0; i < HistogramData.Size; i++)
+            {
+                double x = PlotPadding + plotWidth * i / (HistogramData.Size - 1.0);
+                double value = plotHeight * histogram[i] / max;
+                context.LineTo(new Point(x, bottom - value), isStroked: false, isSmoothJoin: false);
+            }
+
+            context.LineTo(new Point(width - PlotPadding, bottom), isStroked: false, isSmoothJoin: false);
+        }
+
+        geometry.Freeze();
+        drawingContext.PushOpacity(0.42);
+        drawingContext.DrawGeometry(brush, null, geometry);
+        drawingContext.Pop();
+    }
+
+    private void DrawAxisLabels(
+        DrawingContext drawingContext,
+        double width,
+        double height,
+        Brush brush)
+    {
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var typeface = new Typeface(
+            new FontFamily("Microsoft YaHei UI"),
+            FontStyles.Normal,
+            FontWeights.Normal,
+            FontStretches.Normal);
+
+        FormattedText Create(string text)
+        {
+            return new FormattedText(
+                text,
+                CultureInfo.CurrentUICulture,
+                FlowDirection.LeftToRight,
+                typeface,
+                9,
+                brush,
+                dpi);
+        }
+
+        void DrawAt(FormattedText text, double x, double y)
+        {
+            drawingContext.DrawText(text, new Point(x, y));
+        }
+
+        double xMax = Math.Max(1, XAxisMax);
+        double yMax = Math.Max(1, YAxisMax);
+        string xSuffix = XAxisSuffix ?? string.Empty;
+        string ySuffix = YAxisSuffix ?? string.Empty;
+
+        string Format(double value, string suffix) =>
+            value.ToString("0", CultureInfo.CurrentUICulture) + suffix;
+
+        double bottomLabelY = height - PlotPadding + 2;
+        DrawAt(Create(Format(0, xSuffix)), PlotPadding, bottomLabelY);
+
+        FormattedText xMiddle = Create(Format(xMax / 2, xSuffix));
+        DrawAt(
+            xMiddle,
+            PlotPadding + (width - PlotPadding * 2 - xMiddle.Width) / 2,
+            bottomLabelY);
+
+        FormattedText xMaxLabel = Create(Format(xMax, xSuffix));
+        DrawAt(xMaxLabel, width - PlotPadding - xMaxLabel.Width, bottomLabelY);
+
+        // 左轴：输出值；Hue vs Hue 为色相 0–360°，其余为 0–100%。
+        DrawAt(Create(Format(yMax, ySuffix)), 0, PlotPadding - 11);
+        DrawAt(Create(Format(0, ySuffix)), 0, height - PlotPadding - 10);
     }
 
     private static void OnPointsTextChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -177,6 +457,20 @@ public partial class CurveEditor : UserControl
         {
             editor.ApplyPointsText(e.NewValue as string);
         }
+    }
+
+    private static void OnModeKeyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var editor = (CurveEditor)d;
+        // 切换曲线模式时，绑定更新可能比 ToggleButton 晚一拍；强制拉取新通道的文本，
+        // 并丢弃编辑器里尚未回写的旧控制点。
+        editor.Dispatcher.BeginInvoke(
+            DispatcherPriority.DataBind,
+            new Action(() =>
+            {
+                editor.GetBindingExpression(PointsTextProperty)?.UpdateTarget();
+                editor.ApplyPointsText(editor.PointsText);
+            }));
     }
 
     private void ApplyPointsText(string? text)
@@ -208,6 +502,9 @@ public partial class CurveEditor : UserControl
         try
         {
             SetCurrentValue(PointsTextProperty, CurveText.Format(_points));
+            // SetCurrentValue 保留绑定，但 TwoWay 绑定不一定立即回写 ViewModel；
+            // 显式 UpdateSource，避免切换通道时把旧曲线带到新通道。
+            GetBindingExpression(PointsTextProperty)?.UpdateSource();
         }
         finally
         {

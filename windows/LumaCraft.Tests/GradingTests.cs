@@ -200,6 +200,58 @@ public sealed class GradingTests
     }
 
     [Fact]
+    public void HslCurves_Identity_LeavesPixelsUnchanged()
+    {
+        byte[] original = PatternRgba(12, 8);
+        byte[] actual = (byte[])original.Clone();
+
+        HslCurves.Neutral.ApplyToRgbaBytes(actual, 12, 8);
+
+        Assert.Equal(original, actual);
+    }
+
+    [Fact]
+    public void HueVsSat_ZeroAtRed_DesaturatesPureRed()
+    {
+        byte[] rgba = SolidRgba(2, 2, 255, 0, 0);
+        var curves = new HslCurves { HueVsSat = "0,0;1,0.5" };
+
+        curves.ApplyToRgbaBytes(rgba, 2, 2);
+
+        Assert.Equal(rgba[0], rgba[1]);
+        Assert.Equal(rgba[1], rgba[2]);
+        Assert.True(rgba[0] > 250, $"红色饱和度归零后应接近白色，实际 R={rgba[0]}");
+    }
+
+    [Fact]
+    public void HueVsHue_RedToGreen_ChangesHue()
+    {
+        byte[] rgba = SolidRgba(2, 2, 255, 0, 0);
+        var curves = new HslCurves { HueVsHue = "0,0.333;1,1" };
+
+        curves.ApplyToRgbaBytes(rgba, 2, 2);
+
+        Assert.True(rgba[1] > rgba[0], $"色相应转向绿色，实际 R={rgba[0]} G={rgba[1]} B={rgba[2]}");
+        Assert.True(rgba[1] > 200);
+    }
+
+    [Fact]
+    public void HslCurves_StrengthZero_LeavesPixelsUnchanged()
+    {
+        byte[] original = PatternRgba(8, 8);
+        byte[] actual = (byte[])original.Clone();
+        var curves = new HslCurves
+        {
+            HueVsHue = "0,0.2;1,0.8",
+            LumVsSat = "0,0;1,1"
+        };
+
+        curves.ApplyToRgbaBytes(actual, 8, 8, strength: 0f);
+
+        Assert.Equal(original, actual);
+    }
+
+    [Fact]
     public void Scopes_HistogramCountsSumToSampleCount()
     {
         byte[] rgba = PatternRgba(16, 12);

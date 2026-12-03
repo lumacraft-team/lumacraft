@@ -98,6 +98,51 @@ public sealed class GradeWorkflowTests
         Assert.Contains("typo", error.Message, StringComparison.Ordinal);
     }
 
+    private static async Task<WorkflowExecutionResult> RunHslCurvesAsync(
+        string paramsJson,
+        Func<SKBitmap> inputFactory)
+    {
+        var registry = new NodeRegistry();
+        registry.Register("load", () => new DelegateNode("load", inputFactory));
+        registry.Register("hslCurves", static () => new HslCurvesNode());
+
+        string json = $$$"""
+            {
+              "name": "hsl-curves-test",
+              "nodes": [
+                {"id":"load","type":"load","params":{}},
+                {"id":"hsl","type":"hslCurves","params":{{{paramsJson}}}}
+              ],
+              "edges": [["load","hsl"]]
+            }
+            """;
+        WorkflowGraph graph = WorkflowGraph.FromJson(json, registry);
+        var engine = new WorkflowEngine(registry);
+        return await engine.ExecuteAsync(graph, new WorkflowServices());
+    }
+
+    [Fact]
+    public async Task HslCurvesNode_HueVsSat_DesaturatesRedAndKeepsAlpha()
+    {
+        using SKBitmap input = SolidBitmap(4, 4, new SKColor(255, 0, 0, 200));
+        using WorkflowExecutionResult result = await RunHslCurvesAsync(
+            """{"hueVsSat":"0,0;1,0.5"}""",
+            () => input.Copy());
+
+        SKColor pixel = result.Outputs["hsl"].GetPixel(1, 1);
+        Assert.Equal(pixel.Red, pixel.Green);
+        Assert.Equal(pixel.Green, pixel.Blue);
+        Assert.Equal(200, pixel.Alpha);
+    }
+
+    [Fact]
+    public void DefaultRegistry_RegistersHslCurvesNodeAndSchema()
+    {
+        NodeRegistry registry = NodeRegistry.CreateDefault();
+        Assert.True(registry.IsRegistered("hslCurves"));
+        Assert.NotNull(NodeSchemaRegistry.Find("hslCurves"));
+    }
+
     [Fact]
     public void DefaultRegistry_RegistersCurvesNodeAndSchema()
     {
@@ -176,6 +221,30 @@ public sealed class GradeWorkflowTests
         Assert.Equal(0.2, adjust.GetDouble("shadows"), 5);
         Assert.Equal(0.3, adjust.GetDouble("vibrance"), 5);
         Assert.Equal(0.6, adjust.GetDouble("strength"), 5);
+    }
+
+    [Fact]
+    public void Builder_HslCurves_IncludeStageAfterRgbCurves()
+    {
+        var state = new GradeState
+        {
+            RedCurve = "0,0;0.5,0.6;1,1",
+            Hsl = new HslCurves
+            {
+                HueVsHue = "0,0.1;1,1",
+                HueVsSat = "0,0;1,0.5"
+            }
+        };
+
+        GradeWorkflowPlan plan = GradeWorkflowBuilder.Build(state, "x.png");
+        Assert.Equal(
+            new[] { "load", "curves", "hslCurves", "save" },
+            plan.Stages.Select(static stage => stage.Type));
+
+        GradeWorkflowStage hsl = plan.Stages[2];
+        Assert.Equal("0,0.1;1,1", hsl.GetString("hueVsHue"));
+        Assert.Equal("0,0;1,0.5", hsl.GetString("hueVsSat"));
+        Assert.Equal(HslCurves.FactorNeutralText, hsl.GetString("hueVsLum"));
     }
 
     [Fact]

@@ -43,6 +43,13 @@ public partial class ValueSlider : UserControl
         typeof(ValueSlider),
         new PropertyMetadata("0.00"));
 
+    /// <summary>是否显示横向滑杆；色轮主增益用纵向条时关闭，只保留标签与数值输入。</summary>
+    public static readonly DependencyProperty ShowSliderProperty = DependencyProperty.Register(
+        nameof(ShowSlider),
+        typeof(bool),
+        typeof(ValueSlider),
+        new PropertyMetadata(true, OnShowSliderChanged));
+
     public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
         nameof(Value),
         typeof(double),
@@ -58,7 +65,11 @@ public partial class ValueSlider : UserControl
     public ValueSlider()
     {
         InitializeComponent();
-        Loaded += (_, _) => UpdateTextFromValue();
+        Loaded += (_, _) =>
+        {
+            UpdateTextFromValue();
+            UpdateSliderVisibility();
+        };
     }
 
     public string Label
@@ -91,6 +102,12 @@ public partial class ValueSlider : UserControl
         set => SetValue(DisplayFormatProperty, value);
     }
 
+    public bool ShowSlider
+    {
+        get => (bool)GetValue(ShowSliderProperty);
+        set => SetValue(ShowSliderProperty, value);
+    }
+
     public double Value
     {
         get => (double)GetValue(ValueProperty);
@@ -114,6 +131,21 @@ public partial class ValueSlider : UserControl
     private static void OnValueChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         ((ValueSlider)d).UpdateTextFromValue();
+    }
+
+    private static void OnShowSliderChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        ((ValueSlider)d).UpdateSliderVisibility();
+    }
+
+    private void UpdateSliderVisibility()
+    {
+        if (ValueSliderControl is null)
+        {
+            return;
+        }
+
+        ValueSliderControl.Visibility = ShowSlider ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateTextFromValue()

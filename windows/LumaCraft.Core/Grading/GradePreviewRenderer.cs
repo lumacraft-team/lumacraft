@@ -84,6 +84,12 @@ public static class GradePreviewRenderer
             cancellationToken.ThrowIfCancellationRequested();
         }
 
+        if (!state.Hsl.IsIdentity())
+        {
+            state.Hsl.ApplyToRgbaBytes(work, width, height, 1f, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
         if (lut is not null && state.LutStrength > 0)
         {
             lut.ApplyToRgbaBytes(

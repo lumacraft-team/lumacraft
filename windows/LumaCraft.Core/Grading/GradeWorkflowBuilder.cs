@@ -57,7 +57,7 @@ public static class GradeWorkflowBuilder
     public const string NamePrefix = "手动调色 · ";
     public const string DefaultImageStem = "未命名";
     public const string DefaultDescription =
-        "由调色页自动生成：色轮/主调色 → 曲线 → 全局调整 → LUT → 降噪 → 锐化 → 超分 → 保存；" +
+        "由调色页自动生成：色轮/主调色 → 曲线 → HSL 颜色曲线 → 全局调整 → LUT → 降噪 → 锐化 → 超分 → 保存；" +
         "全局强度会缩放各阶段参数，AI 阶段仅在应用/导出时执行。近似 sRGB 管线，不承诺与 DaVinci 逐像素一致。";
 
     /// <summary>根据调色状态生成工作流计划。</summary>
@@ -104,6 +104,23 @@ public static class GradeWorkflowBuilder
                     ("red", JsonSerializer.SerializeToElement(ScaleCurveText(state.RedCurve, global))),
                     ("green", JsonSerializer.SerializeToElement(ScaleCurveText(state.GreenCurve, global))),
                     ("blue", JsonSerializer.SerializeToElement(ScaleCurveText(state.BlueCurve, global))))));
+        }
+
+        if (global > 0 && !state.Hsl.IsIdentity())
+        {
+            stages.Add(new GradeWorkflowStage(
+                "hslCurves",
+                Parameters(
+                    ("hueVsHue", JsonSerializer.SerializeToElement(
+                        ScaleCurveText(state.Hsl.HueVsHue, global, towardsIdentity: true))),
+                    ("hueVsSat", JsonSerializer.SerializeToElement(
+                        ScaleCurveText(state.Hsl.HueVsSat, global, towardsIdentity: false))),
+                    ("hueVsLum", JsonSerializer.SerializeToElement(
+                        ScaleCurveText(state.Hsl.HueVsLum, global, towardsIdentity: false))),
+                    ("lumVsSat", JsonSerializer.SerializeToElement(
+                        ScaleCurveText(state.Hsl.LumVsSat, global, towardsIdentity: false))),
+                    ("satVsLum", JsonSerializer.SerializeToElement(
+                        ScaleCurveText(state.Hsl.SatVsLum, global, towardsIdentity: false))))));
         }
 
         if (state.HasAdjustments && global > 0)
@@ -250,10 +267,11 @@ public static class GradeWorkflowBuilder
     }
 
     /// <summary>
-    /// 全局强度对曲线的影响：每个控制点 y 向恒等线 y=x 收缩。
-    /// strength=1 保持原曲线，0 得到恒等曲线。
+    /// 全局强度对曲线的影响：每个控制点 y 向中性目标收缩。
+    /// <paramref name="towardsIdentity"/> 为 true 时目标 y=x（RGB/Hue vs Hue），
+    /// 为 false 时目标 y=0.5（Hue vs Sat 等因数曲线）。
     /// </summary>
-    private static string ScaleCurveText(string? text, double strength)
+    private static string ScaleCurveText(string? text, double strength, bool towardsIdentity = true)
     {
         string normalized = NormalizeCurveText(text);
         if (strength >= 1)
@@ -267,9 +285,12 @@ public static class GradeWorkflowBuilder
         }
 
         IEnumerable<CurvePoint> points = curve.ControlPoints.Select(point =>
-            new CurvePoint(
+        {
+            float target = towardsIdentity ? point.X : 0.5f;
+            return new CurvePoint(
                 point.X,
-                (float)Math.Clamp(point.X + (point.Y - point.X) * strength, 0, 1)));
+                (float)Math.Clamp(target + (point.Y - target) * strength, 0, 1));
+        });
         return CurveText.Format(points);
     }
 
