@@ -45,8 +45,10 @@ object MqttTunnelProtocol {
     /** 公共 broker 是共享资源，单会话限制 64 MiB。 */
     const val MAX_SESSION_BYTES = 64 * 1024 * 1024
     const val CAPABILITY_BYTES = 4
-    const val INITIAL_CHUNK_SIZE = 32 * 1024
-    const val INITIAL_WINDOW_FRAMES = 16
+    // 1.3.0：初始即用更大的分片/窗口（48 KiB × 32 帧，约 1.5 MiB 在途），
+    // 公共 broker 限速下比 32 KiB × 16 帧有明显吞吐提升；旧版对端会自动钳制。
+    const val INITIAL_CHUNK_SIZE = 48 * 1024
+    const val INITIAL_WINDOW_FRAMES = 32
     const val MAX_FRAME_BYTES = 4 + 1 + 12 + 15 + MAX_FRAME_PAYLOAD + 16
     const val MAX_RETRIES = 8
     const val OPEN_RETRY_MS = 1200L

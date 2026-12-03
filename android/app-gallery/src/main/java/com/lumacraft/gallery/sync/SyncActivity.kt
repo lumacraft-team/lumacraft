@@ -58,12 +58,44 @@ class SyncActivity : AppCompatActivity() {
     private var suppressAutoSwitchCallback = false
 
     private val bleDiscovery = BleDiscovery()
-    private var p2pClient: SecureP2pClient? = null
-    private var p2pConnecting = false
-    private var p2pProcessing = false
-    private var p2pJob: Job? = null
-    private var workflows: List<WorkflowInfo> = emptyList()
-    private var selectedWorkflow: WorkflowInfo? = null
+
+    // 连接与任务放在进程级持有者中：切页/重建/退后台不丢连接。
+    private var p2pClient: SecureP2pClient?
+        get() = P2pSessionHolder.client
+        set(value) {
+            P2pSessionHolder.client = value
+            if (value != null) P2pKeepAliveService.start(this)
+        }
+
+    private var p2pConnecting: Boolean
+        get() = P2pSessionHolder.connecting
+        set(value) {
+            P2pSessionHolder.connecting = value
+        }
+
+    private var p2pProcessing: Boolean
+        get() = P2pSessionHolder.processing
+        set(value) {
+            P2pSessionHolder.processing = value
+        }
+
+    private var p2pJob: Job?
+        get() = P2pSessionHolder.job
+        set(value) {
+            P2pSessionHolder.job = value
+        }
+
+    private var workflows: List<WorkflowInfo>
+        get() = P2pSessionHolder.workflows
+        set(value) {
+            P2pSessionHolder.workflows = value
+        }
+
+    private var selectedWorkflow: WorkflowInfo?
+        get() = P2pSessionHolder.selectedWorkflow
+        set(value) {
+            P2pSessionHolder.selectedWorkflow = value
+        }
 
     private val pickPhotosLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_SYNC_PHOTOS)
@@ -113,17 +145,50 @@ class SyncActivity : AppCompatActivity() {
         // 自动同步期间 token 失效会关闭开关，回到页面时同步 UI 状态。
         syncSwitchFromStore()
         updateActions()
+        renderP2pSessionState()
+        if (P2pSessionHolder.hasSession() || p2pProcessing) {
+            P2pKeepAliveService.start(this)
+        }
         if (manager.isPaired() && p2pClient == null && !p2pConnecting && !p2pProcessing) {
             refreshP2p(loadWorkflows = workflows.isEmpty())
         }
     }
 
     override fun onDestroy() {
-        p2pJob?.cancel()
-        p2pJob = null
-        p2pClient?.close()
-        p2pClient = null
+        // 不关闭连接、不取消任务：由 P2pSessionHolder + 前台服务在后台保活。
+        if (P2pSessionHolder.hasSession() || p2pProcessing) {
+            P2pKeepAliveService.start(this)
+        }
         super.onDestroy()
+    }
+
+    /** 从进程级持有者恢复连接状态、处理进度与结果，切页回来不会显示“未连接”。 */
+    private fun renderP2pSessionState() {
+        val client = p2pClient
+        if (client?.connected == true) {
+            binding.p2pStatusText.text = getString(
+                R.string.sync_p2p_status_connected,
+                client.peerName.ifBlank { "PC" }
+            )
+        } else if (p2pProcessing) {
+            binding.p2pStatusText.text = getString(R.string.sync_p2p_status_connecting)
+        }
+        P2pSessionHolder.progressPercent.takeIf { it >= 0 }?.let {
+            binding.p2pProgress.isVisible = true
+            binding.p2pProgress.progress = it
+        }
+        P2pSessionHolder.progressText?.takeIf { it.isNotBlank() }?.let {
+            binding.p2pProgressText.isVisible = true
+            binding.p2pProgressText.text = it
+        }
+        P2pSessionHolder.resultText?.takeIf { it.isNotBlank() }?.let {
+            binding.p2pResultText.isVisible = true
+            binding.p2pResultText.text = it
+        }
+        binding.p2pCancelButton.isVisible = p2pProcessing
+        val list = workflows
+        if (list.isNotEmpty()) populateWorkflows(list)
+        updateActions()
     }
 
     // ---------------------------------------------------------------------
@@ -803,6 +868,7 @@ class SyncActivity : AppCompatActivity() {
     private fun clearP2pState() {
         p2pClient?.close()
         p2pClient = null
+        P2pKeepAliveService.stop(this)
         workflows = emptyList()
         selectedWorkflow = null
         binding.p2pWorkflowDropdown.setAdapter(null)
@@ -839,7 +905,7 @@ class SyncActivity : AppCompatActivity() {
         p2pConnecting = true
         binding.p2pStatusText.text = getString(R.string.sync_p2p_status_connecting)
         updateActions()
-        lifecycleScope.launch {
+        P2pSessionHolder.scope.launch {
             var client: SecureP2pClient? = null
             try {
                 client = obtainP2pClient()
@@ -1196,7 +1262,8 @@ class SyncActivity : AppCompatActivity() {
         updateActions()
         binding.p2pStatusText.text =
             getString(R.string.sync_p2p_results_downloading, item.displayName)
-        lifecycleScope.launch {
+        P2pKeepAliveService.start(this)
+        P2pSessionHolder.scope.launch {
             try {
                 val client = obtainP2pClient()
                 val photo = withContext(Dispatchers.IO) { client.downloadPcResult(item.id) }
@@ -1218,8 +1285,9 @@ class SyncActivity : AppCompatActivity() {
      * 点击任意图片/结果下载原文件。
      */
     private fun showPcAlbum() {
-        if (p2pConnecting || p2pProcessing) {
-            snackbar(getString(R.string.sync_p2p_busy))
+        val cacheOnly = p2pProcessing || p2pConnecting
+        if (cacheOnly && PcMediaCache.loadItems(this, "album").isEmpty()) {
+            snackbar(getString(R.string.pc_media_cache_empty))
             return
         }
         val browser = RemoteMediaDialog(
@@ -1227,38 +1295,62 @@ class SyncActivity : AppCompatActivity() {
             lifecycleScope,
             object : RemoteMediaDialog.Source {
                 override suspend fun items(kind: String): List<RemoteMediaItem> {
-                    val client = obtainP2pClient()
-                    return withContext(Dispatchers.IO) {
-                        if (kind == "album") {
-                            client.listPcAlbum().map {
-                                RemoteMediaItem(
-                                    kind = "album",
-                                    id = it.id,
-                                    name = it.displayName,
-                                    size = it.size,
-                                    isVideo = it.isVideo,
-                                    modifiedMs = it.modifiedMs
-                                )
-                            }
-                        } else {
-                            client.listPcResults().map {
-                                RemoteMediaItem(
-                                    kind = "result",
-                                    id = it.id,
-                                    name = it.displayName,
-                                    size = it.size
-                                )
+                    if (cacheOnly) return PcMediaCache.loadItems(this@SyncActivity, kind)
+                    return try {
+                        val client = obtainP2pClient()
+                        val items = withContext(Dispatchers.IO) {
+                            if (kind == "album") {
+                                client.listPcAlbum().map {
+                                    RemoteMediaItem(
+                                        kind = "album",
+                                        id = it.id,
+                                        name = it.displayName,
+                                        size = it.size,
+                                        isVideo = it.isVideo,
+                                        modifiedMs = it.modifiedMs
+                                    )
+                                }
+                            } else {
+                                client.listPcResults().map {
+                                    RemoteMediaItem(
+                                        kind = "result",
+                                        id = it.id,
+                                        name = it.displayName,
+                                        size = it.size
+                                    )
+                                }
                             }
                         }
+                        PcMediaCache.saveItems(this@SyncActivity, kind, items)
+                        items
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        val cached = PcMediaCache.loadItems(this@SyncActivity, kind)
+                        if (cached.isNotEmpty()) cached else throw e
                     }
                 }
 
                 override suspend fun thumb(kind: String, id: String): ByteArray {
-                    val client = obtainP2pClient()
-                    return withContext(Dispatchers.IO) { client.loadPcThumb(kind, id) }
+                    if (cacheOnly) {
+                        return PcMediaCache.loadThumb(this@SyncActivity, kind, id)
+                            ?: throw P2pProtocolException("该缩略图尚未缓存")
+                    }
+                    return try {
+                        val client = obtainP2pClient()
+                        val bytes = withContext(Dispatchers.IO) { client.loadPcThumb(kind, id) }
+                        PcMediaCache.saveThumb(this@SyncActivity, kind, id, bytes)
+                        bytes
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        PcMediaCache.loadThumb(this@SyncActivity, kind, id) ?: throw e
+                    }
                 }
 
                 override fun onDownload(item: RemoteMediaItem) {
+                    if (p2pProcessing || p2pConnecting) {
+                        snackbar(getString(R.string.sync_p2p_busy))
+                        return
+                    }
                     if (item.kind == "album") {
                         downloadPcAlbum(
                             PcAlbumItem(
@@ -1282,7 +1374,8 @@ class SyncActivity : AppCompatActivity() {
                         )
                     }
                 }
-            }
+            },
+            cacheOnly = cacheOnly
         )
         browser.show()
     }
@@ -1296,7 +1389,8 @@ class SyncActivity : AppCompatActivity() {
         updateActions()
         binding.p2pStatusText.text =
             getString(R.string.sync_p2p_album_downloading, item.displayName)
-        lifecycleScope.launch {
+        P2pKeepAliveService.start(this)
+        P2pSessionHolder.scope.launch {
             try {
                 val client = obtainP2pClient()
                 val photo = withContext(Dispatchers.IO) { client.downloadPcAlbum(item.id) }
@@ -1331,7 +1425,8 @@ class SyncActivity : AppCompatActivity() {
         binding.p2pProgressText.text = getString(R.string.sync_progress_preparing)
         updateActions()
 
-        p2pJob = lifecycleScope.launch {
+        P2pKeepAliveService.start(this)
+        p2pJob = P2pSessionHolder.scope.launch {
             var saved = 0
             var connectionFailure: String? = null
             var cancelled = false
@@ -1441,6 +1536,8 @@ class SyncActivity : AppCompatActivity() {
             } finally {
                 p2pProcessing = false
                 p2pJob = null
+                P2pSessionHolder.progressPercent = -1
+                P2pSessionHolder.progressText = null
                 if (cancelled) {
                     // 取消时 socket 已关闭，旧会话不可复用。
                     p2pClient?.close()
@@ -1481,7 +1578,7 @@ class SyncActivity : AppCompatActivity() {
         binding.p2pProgressText.isVisible = true
         val percent = (fraction.coerceIn(0f, 1f) * 100f).toInt()
         binding.p2pProgress.setProgressCompat(percent, true)
-        binding.p2pProgressText.text = getString(
+        val text = getString(
             R.string.sync_p2p_progress,
             current,
             total,
@@ -1489,6 +1586,9 @@ class SyncActivity : AppCompatActivity() {
             stageLabel(stage),
             percent
         )
+        binding.p2pProgressText.text = text
+        P2pSessionHolder.progressPercent = percent
+        P2pSessionHolder.progressText = text
     }
 
     private fun stageLabel(stage: P2pStage): String = getString(
@@ -1522,6 +1622,7 @@ class SyncActivity : AppCompatActivity() {
         }
         binding.p2pResultText.text = message
         binding.p2pResultText.isVisible = true
+        P2pSessionHolder.resultText = message
         val snackbar = Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG)
         if (failures.isNotEmpty()) {
             snackbar.setAction(R.string.sync_p2p_failures_detail) {

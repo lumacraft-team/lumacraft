@@ -245,6 +245,40 @@ public sealed class MqttBrokerPool : IMqttTunnelPublisher, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 数据帧分散发布：在全部健康连接间轮询，单帧只走一条 broker，接收端按 seq 重组。
+    /// 用于电脑→手机的大文件结果回传，避免所有下行都压在一条连接上。
+    /// </summary>
+    public async Task PublishSpreadAsync(
+        string topic,
+        byte[] payload,
+        CancellationToken cancellationToken)
+    {
+        Entry[] entries = Snapshot()
+            .Where(static entry => entry.Client.Connected)
+            .ToArray();
+        if (entries.Length == 0)
+        {
+            return;
+        }
+
+        int start = (int)((uint)Interlocked.Increment(ref _roundRobin) % (uint)entries.Length);
+        for (int index = 0; index < entries.Length; index++)
+        {
+            Entry candidate = entries[(start + index) % entries.Length];
+            if (!candidate.Client.Connected)
+            {
+                continue;
+            }
+
+            if (await PublishOneAsync(candidate, topic, payload, cancellationToken)
+                .ConfigureAwait(false))
+            {
+                return;
+            }
+        }
+    }
+
     /// <summary>兼容旧调用：优先指定 broker，失败自动切换健康连接。</summary>
     public Task PublishToAsync(
         string? host,

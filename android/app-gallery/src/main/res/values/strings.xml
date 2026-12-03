@@ -321,10 +321,15 @@
     <string name="pc_media_results_folder">处理结果</string>
     <string name="pc_media_results_hint">电脑保存的处理结果，点开可重新下载</string>
     <string name="pc_media_loading">正在读取…</string>
+    <string name="pc_media_cache_only">电脑处理中：显示已缓存的低清预览，完成后可刷新</string>
+    <string name="pc_media_cache_empty">还没有缓存：请先在空闲时打开一次电脑相册</string>
     <string name="pc_media_empty">没有可显示的图片</string>
     <string name="pc_media_video">▶</string>
     <string name="pc_media_folder_icon">📁</string>
     <string name="pc_media_tap_download">点击图片下载，点击“处理结果”查看电脑保存的结果</string>
+    <string name="p2p_keepalive_title">LumaCraft 远程处理</string>
+    <string name="p2p_keepalive_text">P2P 连接保持中，切页/后台不会断开</string>
+    <string name="p2p_keepalive_channel">远程处理保活</string>
     <string name="sync_p2p_album_loading">正在读取电脑相册…</string>
     <string name="sync_p2p_album_empty">电脑相册里没有可下载的图片/视频</string>
     <string name="sync_p2p_album_downloading">正在从电脑相册下载 %1$s…</string>

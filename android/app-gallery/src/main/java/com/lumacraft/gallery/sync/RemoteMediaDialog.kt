@@ -45,7 +45,8 @@ data class RemoteMediaItem(
 class RemoteMediaDialog(
     private val activity: Activity,
     private val scope: CoroutineScope,
-    private val source: Source
+    private val source: Source,
+    private val cacheOnly: Boolean = false
 ) {
 
     interface Source {
@@ -76,8 +77,8 @@ class RemoteMediaDialog(
         binding.pcMediaClose.setOnClickListener { dialog.dismiss() }
         binding.pcMediaBack.setOnClickListener { loadItems("album") }
         dialog.setOnDismissListener {
-            loadJob?.cancel()
-            thumbJob.cancel()
+            // 不取消已经在途的缩略图请求：取消会触发共享 P2P 客户端关闭，
+            // 表现为“看完相册就断联”。请求很小，让它们在后台自然结束即可。
             thumbCache.evictAll()
         }
     }
@@ -103,7 +104,9 @@ class RemoteMediaDialog(
             if (kind == "album") R.string.sync_p2p_album else R.string.pc_media_results_folder
         )
         binding.pcMediaBack.visibility = if (kind == "album") View.GONE else View.VISIBLE
-        binding.pcMediaStatus.text = activity.getString(R.string.pc_media_loading)
+        binding.pcMediaStatus.text = activity.getString(
+            if (cacheOnly) R.string.pc_media_cache_only else R.string.pc_media_loading
+        )
         adapter.submit(emptyList())
         loadJob = scope.launch {
             val items = try {
@@ -129,6 +132,8 @@ class RemoteMediaDialog(
             adapter.submit(merged)
             binding.pcMediaStatus.text = if (merged.isEmpty()) {
                 activity.getString(R.string.pc_media_empty)
+            } else if (cacheOnly) {
+                activity.getString(R.string.pc_media_cache_only)
             } else {
                 activity.getString(R.string.pc_media_tap_download)
             }

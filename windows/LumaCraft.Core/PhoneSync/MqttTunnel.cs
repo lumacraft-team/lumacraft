@@ -43,9 +43,9 @@ public static class MqttTunnelProtocol
     public const int CapabilityBytes = 4;
 
     /// <summary>新客户端发起会话时的提议值。</summary>
-    public const int InitialChunkSize = 32 * 1024;
+    public const int InitialChunkSize = 48 * 1024;
 
-    public const int InitialWindowFrames = 16;
+    public const int InitialWindowFrames = 32;
 
     public const int MaxFrameBytes = 4 + 1 + 12 + 15 + MaxFramePayload + 16;
     public const int MaxRetries = 8;
@@ -631,7 +631,15 @@ public sealed class MqttTunnelStream : Stream
             seq,
             0,
             payload);
-        await PublishFrameAsync(_sendTopic, frame, cancellationToken).ConfigureAwait(false);
+        // 大块 DATA 在多条健康 broker 间分散，ACK/控制帧仍走最近来源 broker。
+        if (_mqtt is MqttBrokerPool pool)
+        {
+            await pool.PublishSpreadAsync(_sendTopic, frame, cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        await _mqtt.PublishAsync(_sendTopic, frame, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task SendControlAsync(byte type, uint seq, uint ack)
