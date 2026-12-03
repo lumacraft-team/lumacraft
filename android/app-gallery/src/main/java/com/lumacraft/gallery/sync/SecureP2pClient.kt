@@ -619,6 +619,63 @@ class SecureP2pClient(
         }
     }
 
+    /** 电脑“处理结果”文件夹里可重新下载的项。 */
+    suspend fun listPcResults(): List<PcResultInfo> = withContext(Dispatchers.IO) {
+        withCloseOnCancellation<List<PcResultInfo>> {
+            ensureConnected()
+            sendJson(SyncProtocol.P2pType.LIST_RESULTS, JSONObject())
+            while (true) {
+                val frame = nextFrame()
+                when (frame.type) {
+                    SyncProtocol.P2pType.PC_RESULTS ->
+                        return@withCloseOnCancellation parsePcResults(parseJson(frame.payload))
+                    SyncProtocol.P2pType.ERROR -> throw remoteError(frame)
+                    else -> throw P2pProtocolException("等待电脑结果列表时收到帧类型 ${frame.type}")
+                }
+            }
+            @Suppress("UNREACHABLE_CODE")
+            throw P2pProtocolException("电脑结果列表读取意外结束")
+        }
+    }
+
+    /** 重新下载电脑上已保存的处理结果（上次回传失败时使用）。 */
+    suspend fun downloadPcResult(id: String): ProcessedPhoto = withContext(Dispatchers.IO) {
+        withCloseOnCancellation {
+            ensureConnected()
+            val safeId = id.trim().lowercase(Locale.US)
+            if (safeId.length != 32 || !SyncProtocol.isValidHex64(safeId)) {
+                throw SyncProtocolException("结果 id 无效")
+            }
+            sendJson(SyncProtocol.P2pType.GET_RESULT, JSONObject().put("id", safeId))
+            receiveResult(safeId, ArrayDeque(), null)
+        }
+    }
+
+    private fun parsePcResults(json: JSONObject): List<PcResultInfo> {
+        val array = json.optJSONArray("items") ?: return emptyList()
+        val result = ArrayList<PcResultInfo>()
+        for (i in 0 until minOf(array.length(), 200)) {
+            val item = array.optJSONObject(i) ?: continue
+            val id = item.optString("id").trim().lowercase(Locale.US)
+            if (id.length != 32 || !SyncProtocol.isValidHex64(id)) continue
+            val size = item.optLong("size", 0L)
+            if (size <= 0L || size > SyncProtocol.P2P_MAX_RESULT_BYTES) continue
+            val fileName = item.optString("fileName").ifBlank { item.optString("name") }
+                .trim().take(180).ifBlank { id }
+            result.add(
+                PcResultInfo(
+                    id = id,
+                    fileName = fileName,
+                    size = size,
+                    sha256 = item.optString("sha256").trim().lowercase(Locale.US),
+                    workflowId = item.optString("workflowId").trim().take(128),
+                    createdAtMs = item.optLong("createdAtMs", 0L)
+                )
+            )
+        }
+        return result
+    }
+
     private fun parseWorkflows(json: JSONObject): List<WorkflowInfo> {
         val array = json.optJSONArray("workflows") ?: return emptyList()
         val result = ArrayList<WorkflowInfo>()

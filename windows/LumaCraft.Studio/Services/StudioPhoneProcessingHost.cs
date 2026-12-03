@@ -136,6 +136,22 @@ public sealed class StudioPhoneProcessingHost : IPhoneProcessingHost
             }
 
             string sha256 = await ComputeSha256Async(resultPath, cancellationToken).ConfigureAwait(false);
+
+            // 持久化一份结果到“电脑处理结果”，手机回传失败时可稍后重新下载。
+            string syncDirectory = Path.GetDirectoryName(request.ImagePath) ?? outputDirectory;
+            PhoneProcessingResult? archived = PhoneResultStore.Save(
+                syncDirectory,
+                resultPath,
+                Path.GetFileName(request.ImagePath),
+                request.WorkflowId,
+                request.JobId,
+                sha256);
+            if (archived is not null)
+            {
+                resultPath = archived.FilePath;
+                size = archived.Size;
+            }
+
             progress?.Report(new PhoneProcessingProgress(request.JobId, 100, "完成"));
             return new PhoneProcessingResult(
                 request.JobId, resultPath, Path.GetFileName(resultPath), size, sha256);

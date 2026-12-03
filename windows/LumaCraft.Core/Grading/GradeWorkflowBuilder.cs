@@ -33,6 +33,16 @@ public sealed record GradeWorkflowPlan(
     string Description,
     IReadOnlyList<GradeWorkflowStage> Stages);
 
+/// <summary>调色页导出/压缩选项：写入生成工作流的 save 节点。</summary>
+public sealed record GradeWorkflowExport(string Format = "jpeg", int Quality = 90, bool Lossless = false)
+{
+    public string EffectiveFormat => Lossless
+        ? "png"
+        : Format is "png" or "jpeg" or "webp" ? Format : "jpeg";
+
+    public int EffectiveQuality => Math.Clamp(Quality, 1, 100);
+}
+
 /// <summary>
 /// 把 <see cref="GradeState"/> 映射为固定线性工作流链（load → 调色阶段 → save）。
 ///
@@ -53,7 +63,17 @@ public static class GradeWorkflowBuilder
     /// <summary>根据调色状态生成工作流计划。</summary>
     public static GradeWorkflowPlan Build(GradeState state, string? imagePathOrName)
     {
+        return Build(state, imagePathOrName, null);
+    }
+
+    /// <summary>根据调色状态与导出压缩选项生成工作流计划。</summary>
+    public static GradeWorkflowPlan Build(
+        GradeState state,
+        string? imagePathOrName,
+        GradeWorkflowExport? export)
+    {
         ArgumentNullException.ThrowIfNull(state);
+        export ??= new GradeWorkflowExport();
 
         var stages = new List<GradeWorkflowStage>
         {
@@ -146,7 +166,8 @@ public static class GradeWorkflowBuilder
         stages.Add(new GradeWorkflowStage(
             "save",
             Parameters(
-                ("format", JsonSerializer.SerializeToElement("png")),
+                ("format", JsonSerializer.SerializeToElement(export.EffectiveFormat)),
+                ("quality", JsonSerializer.SerializeToElement(export.EffectiveQuality)),
                 ("suffix", JsonSerializer.SerializeToElement("_graded")),
                 ("directory", JsonSerializer.SerializeToElement(string.Empty)))));
 

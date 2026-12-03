@@ -325,6 +325,27 @@
                             </controls:GradeSection.SectionContent>
                         </controls:GradeSection>
 
+                        <!-- 导出压缩 -->
+                        <controls:GradeSection Title="导出压缩"
+                                               Description="写入“应用/生成工作流”的 save 节点；超分后体积过大时改用 JPEG/WebP 或降低质量。">
+                            <controls:GradeSection.SectionContent>
+                                <StackPanel>
+                                    <TextBlock Text="格式" Style="{StaticResource LabelText}" />
+                                    <ComboBox Style="{StaticResource LumaComboBox}"
+                                              ItemsSource="{Binding Grade.ExportFormats}"
+                                              SelectedItem="{Binding Grade.ExportFormat, Mode=TwoWay}"
+                                              Margin="0,4,0,0" />
+                                    <controls:ValueSlider Label="质量" Minimum="1" Maximum="100" Step="1"
+                                                          DisplayFormat="0" Margin="0,8,0,0"
+                                                          Value="{Binding Grade.ExportQuality, Mode=TwoWay}" />
+                                    <CheckBox Style="{StaticResource LumaCheckBox}"
+                                              Content="无损（强制 PNG）"
+                                              IsChecked="{Binding Grade.ExportLossless, Mode=TwoWay}"
+                                              Margin="0,8,0,0" />
+                                </StackPanel>
+                            </controls:GradeSection.SectionContent>
+                        </controls:GradeSection>
+
                         <!-- 细节 -->
                         <controls:GradeSection Title="细节"
                                                Description="锐化、高光、阴影、自然饱和、清晰度、暗角、颗粒都会写入自动工作流，并在应用/导出时按相同参数执行。">

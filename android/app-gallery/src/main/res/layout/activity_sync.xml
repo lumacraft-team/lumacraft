@@ -394,6 +394,14 @@
                             android:layout_marginStart="4dp"
                             android:text="@string/sync_p2p_refresh"
                             android:textColor="@color/accent_teal" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/p2pResultsButton"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/sync_p2p_results"
+                            android:textColor="@color/accent_teal" />
                     </LinearLayout>
 
                     <TextView

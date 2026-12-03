@@ -89,6 +89,9 @@ object SyncProtocol {
 
         const val LIST_WORKFLOWS = 10
         const val WORKFLOWS = 11
+        const val LIST_RESULTS = 12
+        const val PC_RESULTS = 13
+        const val GET_RESULT = 14
 
         const val PUT_BEGIN = 20
         const val PUT_CHUNK = 21

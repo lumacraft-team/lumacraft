@@ -311,6 +311,11 @@
     <string name="sync_p2p_stage_discover">正在重新发现电脑…</string>
     <string name="sync_p2p_stage_mqtt">正在尝试公共 MQTT 中继…</string>
     <string name="sync_p2p_stage_reconnect">连接中断，正在重连并续传…</string>
+    <string name="sync_p2p_results">电脑结果</string>
+    <string name="sync_p2p_results_loading">正在读取电脑结果…</string>
+    <string name="sync_p2p_results_empty">电脑上还没有处理结果</string>
+    <string name="sync_p2p_results_downloading">正在下载 %1$s…</string>
+    <string name="sync_p2p_results_saved">已保存 %1$s 到相册</string>
     <string name="sync_p2p_status_connected">已连接：%1$s</string>
     <string name="sync_p2p_status_failed">连接失败：%1$s</string>
     <string name="sync_p2p_status_no_key">电脑处理通道不可用，请重新配对电脑</string>

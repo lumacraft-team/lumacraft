@@ -987,6 +987,16 @@ public sealed partial class PhoneSyncServer
                             .ConfigureAwait(false);
                         break;
 
+                    case P2PMessageType.ListResults:
+                        await HandleListResultsAsync(stream, session.Channel, gate, cancellationToken)
+                            .ConfigureAwait(false);
+                        break;
+
+                    case P2PMessageType.GetResult:
+                        await HandleGetResultAsync(
+                            stream, session.Channel, gate, payload, cancellationToken).ConfigureAwait(false);
+                        break;
+
                     case P2PMessageType.PutBegin:
                         await HandlePutBeginAsync(stream, session.Channel, gate, state, payload, cancellationToken)
                             .ConfigureAwait(false);
@@ -1285,6 +1295,80 @@ public sealed partial class PhoneSyncServer
         };
         await SendEncryptedJsonAsync(
             stream, channel, gate, P2PMessageType.Workflows, payload, cancellationToken).ConfigureAwait(false);
+    }
+
+    // ============================ 电脑结果：LIST_RESULTS / GET_RESULT ============================
+
+    private async Task HandleListResultsAsync(
+        Stream stream,
+        P2PSecureChannel channel,
+        SemaphoreSlim gate,
+        CancellationToken cancellationToken)
+    {
+        string syncDirectory;
+        lock (_sync)
+        {
+            syncDirectory = _settings.SyncDirectory;
+        }
+
+        IReadOnlyList<PhoneResultInfo> results = PhoneResultStore.List(syncDirectory, 200);
+        var payload = new
+        {
+            items = results.Select(static result => new
+            {
+                id = result.Id,
+                name = result.FileName,
+                fileName = result.FileName,
+                size = result.Size,
+                sha256 = result.Sha256,
+                workflowId = result.WorkflowId,
+                createdAtMs = result.CreatedAtMs,
+            }).ToArray(),
+        };
+        await SendEncryptedJsonAsync(
+            stream, channel, gate, P2PMessageType.PcResults, payload, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task HandleGetResultAsync(
+        Stream stream,
+        P2PSecureChannel channel,
+        SemaphoreSlim gate,
+        byte[] payload,
+        CancellationToken cancellationToken)
+    {
+        if (payload.Length is <= 0 or > 8192)
+        {
+            throw new P2PProtocolException("bad_request", "GET_RESULT 参数无效。");
+        }
+
+        string id;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(payload, new JsonDocumentOptions
+            {
+                MaxDepth = 8,
+            });
+            id = document.RootElement.TryGetProperty("id", out JsonElement element) &&
+                 element.ValueKind == JsonValueKind.String
+                ? (element.GetString() ?? string.Empty).Trim().ToLowerInvariant()
+                : string.Empty;
+        }
+        catch (JsonException)
+        {
+            throw new P2PProtocolException("bad_request", "GET_RESULT JSON 无效。");
+        }
+
+        string syncDirectory;
+        lock (_sync)
+        {
+            syncDirectory = _settings.SyncDirectory;
+        }
+
+        PhoneProcessingResult result = PhoneResultStore.Find(syncDirectory, id)
+            ?? throw new P2PProtocolException("result_not_found", "电脑上找不到该结果。");
+        await SendJobResultAsync(stream, channel, gate, result.JobId, result, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     // ============================ 上传：PUT_BEGIN / CHUNK / END ============================

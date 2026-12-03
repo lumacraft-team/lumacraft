@@ -66,6 +66,18 @@ data class WorkflowInfo(
     val displayName: String get() = name.ifBlank { id }
 }
 
+/** 电脑“处理结果”文件夹里的可重新下载项。 */
+data class PcResultInfo(
+    val id: String,
+    val fileName: String,
+    val size: Long,
+    val sha256: String,
+    val workflowId: String,
+    val createdAtMs: Long
+) {
+    val displayName: String get() = fileName.ifBlank { id }
+}
+
 /** P2P 单文件处理阶段。 */
 enum class P2pStage(val label: String) {
     CONNECTING("连接电脑"),

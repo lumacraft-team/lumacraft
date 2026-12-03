@@ -7,6 +7,7 @@ import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
@@ -25,6 +26,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.Locale
 
@@ -181,6 +183,7 @@ class SyncActivity : AppCompatActivity() {
         }
         binding.p2pPickButton.setOnClickListener { launchProcessPicker() }
         binding.p2pBatchButton.setOnClickListener { startBatchProcessing() }
+        binding.p2pResultsButton.setOnClickListener { showPcResults() }
         binding.p2pCancelButton.setOnClickListener { cancelP2pProcessing() }
         binding.saveRelayButton.setOnClickListener { saveRelaySettings() }
     }
@@ -308,6 +311,7 @@ class SyncActivity : AppCompatActivity() {
         binding.connectionProgress.isVisible = connecting
         binding.pairProgress.isVisible = pairing
         binding.p2pRefreshButton.isEnabled = paired && !p2pConnecting && !p2pProcessing
+        binding.p2pResultsButton.isEnabled = paired && !p2pConnecting && !p2pProcessing
         binding.p2pPickButton.isEnabled = paired && !p2pProcessing && !syncing &&
             !p2pConnecting
         binding.p2pBatchButton.isEnabled = paired && !p2pProcessing && !syncing &&
@@ -1137,6 +1141,67 @@ class SyncActivity : AppCompatActivity() {
                 }
                 .setNegativeButton(R.string.action_cancel, null)
                 .show()
+        }
+    }
+
+    /** 列出电脑“处理结果”文件夹；上次回传失败的图可以在这里重新下载。 */
+    private fun showPcResults() {
+        if (p2pConnecting || p2pProcessing) {
+            snackbar(getString(R.string.sync_p2p_busy))
+            return
+        }
+        lifecycleScope.launch {
+            try {
+                val client = obtainP2pClient()
+                binding.p2pStatusText.text = getString(R.string.sync_p2p_results_loading)
+                val results = withContext(Dispatchers.IO) { client.listPcResults() }
+                if (results.isEmpty()) {
+                    snackbar(getString(R.string.sync_p2p_results_empty))
+                    return@launch
+                }
+                val labels = results.map { item ->
+                    String.format(
+                        Locale.US,
+                        "%s · %.1f MB",
+                        item.displayName,
+                        item.size / (1024.0 * 1024.0)
+                    )
+                }.toTypedArray()
+                AlertDialog.Builder(this@SyncActivity)
+                    .setTitle(R.string.sync_p2p_results)
+                    .setItems(labels) { _, which -> downloadPcResult(results[which]) }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                snackbar(e.message ?: getString(R.string.sync_p2p_status_failed, "网络错误"))
+            }
+        }
+    }
+
+    private fun downloadPcResult(item: PcResultInfo) {
+        if (p2pProcessing) {
+            snackbar(getString(R.string.sync_p2p_busy))
+            return
+        }
+        p2pProcessing = true
+        updateActions()
+        binding.p2pStatusText.text =
+            getString(R.string.sync_p2p_results_downloading, item.displayName)
+        lifecycleScope.launch {
+            try {
+                val client = obtainP2pClient()
+                val photo = withContext(Dispatchers.IO) { client.downloadPcResult(item.id) }
+                snackbar(getString(R.string.sync_p2p_results_saved, photo.savedName))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                snackbar(e.message ?: getString(R.string.sync_p2p_status_failed, "下载失败"))
+            } finally {
+                p2pProcessing = false
+                updateActions()
+            }
         }
     }
 

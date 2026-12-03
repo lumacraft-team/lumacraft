@@ -37,6 +37,7 @@
 | [release-notes-1.2.2.md](release-notes-1.2.2.md) | v1.2.2 发行说明：Android SUBACK 修复、LCT1 公共 MQTT 中继、TLS/并行 broker、默认工作流、去水印 CPU 限制 | 全员/发布 |
 | [release-notes-1.2.3.md](release-notes-1.2.3.md) | v1.2.3 发行说明：公共 MQTT 中继主通道化、直连/中继并行建链、LCT1 32 KiB×16 帧协商、三端对齐 | 全员/发布 |
 | [release-notes-1.2.4.md](release-notes-1.2.4.md) | v1.2.4 发行说明：MQTT 中继传图稳定性、30 秒假死检测与断点续传、Android PINGREQ、LUT 可编辑下拉与 .look | 全员/发布 |
+| [release-notes-1.2.5.md](release-notes-1.2.5.md) | v1.2.5 发行说明：电脑结果持久化与手机重新下载、compress 节点、调色页导出压缩 | 全员/发布 |
 | [known-issues.md](known-issues.md) | 已知限制与后续路线（诚实披露） | 全员 |
 | [testing.md](testing.md) | 测试分层（单元/构建/集成/真实端到端/模拟器/华为云）与当前状态 | 开发/测试 |
 

@@ -3,7 +3,7 @@
 ; 再运行 windows/scripts/build-installer.ps1 或 ISCC.exe 本文件。
 
 #define MyAppName "LumaCraft Studio"
-#define MyAppVersion "1.2.4"
+#define MyAppVersion "1.2.5"
 #define MyAppPublisher "LumaCraft Team"
 #define MyAppExeName "LumaCraft.Studio.exe"
 

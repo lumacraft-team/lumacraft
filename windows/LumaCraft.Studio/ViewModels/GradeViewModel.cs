@@ -86,6 +86,9 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     private bool _autoSyncWorkflow = true;
     private bool _aiPreviewEnabled = true;
     private bool _isHistogramVisible = true;
+    private string _exportFormat = "jpeg";
+    private int _exportQuality = 90;
+    private bool _exportLossless;
 
     public GradeViewModel(
         StudioContext context,
@@ -268,6 +271,48 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         get => _isHistogramVisible;
         set => SetProperty(ref _isHistogramVisible, value);
     }
+
+    /// <summary>调色导出的图像格式（jpeg / webp / png）；无损时强制 PNG。</summary>
+    public string ExportFormat
+    {
+        get => _exportFormat;
+        set
+        {
+            string normalized = value is "jpeg" or "webp" or "png" ? value : "jpeg";
+            if (SetProperty(ref _exportFormat, normalized))
+            {
+                ImmediateSyncRequested?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>导出质量 1..100；PNG 忽略该值。</summary>
+    public int ExportQuality
+    {
+        get => _exportQuality;
+        set
+        {
+            if (SetProperty(ref _exportQuality, Math.Clamp(value, 1, 100)))
+            {
+                ImmediateSyncRequested?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>无损压缩：强制 PNG，体积通常更大但像素无损。</summary>
+    public bool ExportLossless
+    {
+        get => _exportLossless;
+        set
+        {
+            if (SetProperty(ref _exportLossless, value))
+            {
+                ImmediateSyncRequested?.Invoke();
+            }
+        }
+    }
+
+    public IReadOnlyList<string> ExportFormats { get; } = ["jpeg", "webp", "png"];
 
     public bool IsRendering
     {
@@ -916,7 +961,10 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     /// <summary>构建自动工作流计划（不修改画布）。</summary>
     public GradeWorkflowPlan BuildWorkflowPlan(string? imageName = null)
     {
-        return GradeWorkflowBuilder.Build(_state, imageName ?? _imageName);
+        return GradeWorkflowBuilder.Build(
+            _state,
+            imageName ?? _imageName,
+            new GradeWorkflowExport(_exportFormat, _exportQuality, _exportLossless));
     }
 
     /// <summary>取消当前预览渲染（例如应用全分辨率工作流前）。</summary>

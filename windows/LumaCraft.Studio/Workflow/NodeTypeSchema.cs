@@ -487,6 +487,9 @@ public static class NodeTypeSchema
         AddCoreNode(
             descriptors, "dlssNr", "DLSS 降噪", "", "#94A3B8", "AI 增强",
             "实验性 DLSS 降噪外部工具；未安装对应工具时运行会给出明确错误。");
+        AddCoreNode(
+            descriptors, "compress", "压缩导出", " ", "#34D399", "输出",
+            "按目标格式/质量重新编码以减小体积；PNG 为无损，JPEG/WebP 为有损重编码。");
 
         return descriptors;
     }
