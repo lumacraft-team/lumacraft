@@ -837,7 +837,7 @@ class AutoOrganizer(
                 val category = MediaClassifier.classify(item, stats)
                 // 人脸只在普通照片上检测；截图（含路径/相册名标记）直接跳过。
                 if (detectFaces && category == MediaCategory.PHOTO &&
-                    !item.hasScreenshotPath &&
+                    !MediaClassifier.isLikelyScreenOrGameForFace(item) &&
                     faceCollector != null && faceCollector.size < MAX_FACE_OBSERVATIONS
                 ) {
                     var faceSource: android.graphics.Bitmap? = null

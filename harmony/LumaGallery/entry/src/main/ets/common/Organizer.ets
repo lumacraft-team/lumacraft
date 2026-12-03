@@ -321,7 +321,25 @@ export class Organizer {
       return false;
     }
     const name = entry.displayName.toLowerCase();
-    return name.indexOf('screenshot') >= 0 || name.indexOf('截屏') >= 0 || name.indexOf('截图') >= 0;
+    const hints: string[] = ['screenshot', 'screen_shot', '截屏', '截图', '录屏', 'game', '游戏', 'xbox', 'steam'];
+    for (let i = 0; i < hints.length; i++) {
+      if (name.indexOf(hints[i]) >= 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 人脸扫描专用：游戏截图/录屏常为屏幕比例且没有相机文件名前缀。
+   * 这类图不参与人物归类，避免游戏角色/CG 被归入真实人物。
+   */
+  static isLikelyScreenOrGameForFace(entry: MediaEntry, width: number, height: number): boolean {
+    if (entry.isVideo || Organizer.isScreenshot(entry)) {
+      return true;
+    }
+    return Organizer.matchesScreenAspect(width, height) &&
+      !Organizer.hasCameraLikeFileName(entry.displayName);
   }
 
   /** 长边/短边是否接近常见手机/平板屏幕比例。 */
@@ -1084,6 +1102,7 @@ export class Organizer {
     let faceFailed = false;
     // 截图/聊天记录/文档截图通常包含人脸图片或文字，跳过可降低误检与耗时。
     if (detectFaces && !analysisRecord.screenshot &&
+      !Organizer.isLikelyScreenOrGameForFace(entry, analysisRecord.width, analysisRecord.height) &&
       !Organizer.isDocumentLike(analysisRecord.stats)) {
       let faceMap: image.PixelMap | undefined = undefined;
       try {

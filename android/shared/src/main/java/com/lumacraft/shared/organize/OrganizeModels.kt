@@ -40,10 +40,14 @@ data class MediaItem(
 
     val pixelCount: Long get() = if (width > 0 && height > 0) width.toLong() * height.toLong() else 0L
 
-    /** 路径/名称/相册名中出现 screenshot 时视为截图候选（最终判定见 MediaClassifier）。 */
+    /**
+     * 路径/名称/相册名中出现截图或游戏抓取标记时视为截图候选（最终判定见 MediaClassifier）。
+     * 游戏截图常被放在游戏名目录下，不一定是 Screenshots 目录，因此一并识别。
+     */
     val hasScreenshotPath: Boolean
-        get() = listOfNotNull(relativePath, displayName, bucketName)
-            .any { it.contains("screenshot", ignoreCase = true) }
+        get() = listOfNotNull(relativePath, displayName, bucketName).any { text ->
+            SCREEN_OR_GAME_HINTS.any { hint -> text.contains(hint, ignoreCase = true) }
+        }
 
     val hasValidGps: Boolean
         get() {
@@ -51,6 +55,13 @@ data class MediaItem(
             val lon = longitude ?: return false
             return lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0
         }
+
+    companion object {
+        private val SCREEN_OR_GAME_HINTS = listOf(
+            "screenshot", "screen_shot", "screen-", "截屏", "截图", "录屏",
+            "game", "游戏", "xbox", "steam", "capture"
+        )
+    }
 }
 
 /**

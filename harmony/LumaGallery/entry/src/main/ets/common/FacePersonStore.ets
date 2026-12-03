@@ -22,7 +22,7 @@ export const FACE_EMBEDDING_SIZE: number = FACE_EMBEDDING_SIDE * FACE_EMBEDDING_
 const STORE_VERSION: number = 1;
 const STORE_FILENAME: string = 'face_people.json';
 const MAX_PERSONS: number = 100;
-const MAX_REPRESENTATIVES: number = 8;
+const MAX_REPRESENTATIVES: number = 12;
 const MAX_MEDIA_URIS_PER_PERSON: number = 5000;
 const MAX_EXCLUDED_URIS_PER_PERSON: number = 10000;
 const MAX_EXTERNAL_URIS_PER_PERSON: number = 300;
@@ -35,9 +35,9 @@ const MIN_FEATURE_QUALITY: number = 0.12;
 const MIN_REP_QUALITY: number = 0.18;
 const REP_DUPLICATE_DISTANCE: number = 0.06;
 /** 自动合并重复人物组要求的高置信距离（与 Android FacePersonStore 对齐，比常规匹配更严格）。 */
-const AUTO_MERGE_MAX_DISTANCE: number = 0.13;
-const AUTO_MERGE_MAX_HASH_DISTANCE: number = 11;
-const AUTO_MERGE_MAX_EMBEDDING_DISTANCE: number = 0.26;
+const AUTO_MERGE_MAX_DISTANCE: number = 0.18;
+const AUTO_MERGE_MAX_HASH_DISTANCE: number = 15;
+const AUTO_MERGE_MAX_EMBEDDING_DISTANCE: number = 0.32;
 // Harmony 成员以 URI 字符串存储，比 Android 数字 id 占用更大；上限放宽到 64MB。
 const MAX_JSON_CHARS: number = 64 * 1024 * 1024;
 const MAX_URI_LENGTH: number = 4096;
@@ -108,9 +108,9 @@ export function watermarkHasValue(watermark: FaceScanWatermark): boolean {
  * 同时仍由 FaceAnalyzer 的真人脸校验拒绝截图/贴纸。
  */
 export class FaceMatcher {
-  static readonly MAX_HASH_DISTANCE: number = 14;
-  static readonly MAX_EMBEDDING_DISTANCE: number = 0.30;
-  static readonly MAX_MATCH_DISTANCE: number = 0.18;
+  static readonly MAX_HASH_DISTANCE: number = 16;
+  static readonly MAX_EMBEDDING_DISTANCE: number = 0.34;
+  static readonly MAX_MATCH_DISTANCE: number = 0.21;
   static readonly HASH_WEIGHT: number = 0.55;
   static readonly EMBEDDING_WEIGHT: number = 0.45;
 

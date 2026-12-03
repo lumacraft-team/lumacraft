@@ -61,13 +61,13 @@ object FaceMatcher {
     const val EMBEDDING_SIZE = EMBEDDING_SIDE * EMBEDDING_SIDE
 
     /** dHash 硬门槛：大于该值的两张脸不可能是同一人（适度放宽，减少同一人被拆组）。 */
-    const val MAX_HASH_DISTANCE = 14
+    const val MAX_HASH_DISTANCE = 16
 
     /** embedding 归一化 RMS 差硬门槛，避免“哈希碰巧相同但五官差异很大”。 */
-    const val MAX_EMBEDDING_DISTANCE = 0.30f
+    const val MAX_EMBEDDING_DISTANCE = 0.34f
 
     /** 综合距离阈值（0..1 左右），适度放宽但仍保持误并风险可控。 */
-    const val MAX_MATCH_DISTANCE = 0.18f
+    const val MAX_MATCH_DISTANCE = 0.21f
 
     const val HASH_WEIGHT = 0.55f
     const val EMBEDDING_WEIGHT = 0.45f

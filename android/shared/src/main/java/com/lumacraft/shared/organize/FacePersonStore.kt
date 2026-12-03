@@ -903,7 +903,7 @@ class FacePersonStore(private val file: File) {
 
         /** 人物数量上限：避免陌生场景里每张脸都新建一个人物。 */
         const val MAX_PERSONS = 100
-        const val MAX_REPRESENTATIVES = 8
+        const val MAX_REPRESENTATIVES = 12
         const val MAX_MEDIA_IDS_PER_PERSON = 5_000
         const val MAX_EXCLUDED_IDS_PER_PERSON = 10_000
         const val MAX_EXTERNAL_URIS_PER_PERSON = 300
@@ -916,9 +916,9 @@ class FacePersonStore(private val file: File) {
         const val MIN_REP_QUALITY = 0.16f
         const val REP_DUPLICATE_DISTANCE = 0.06f
         /** 自动合并重复人物组要求的高置信距离（比常规匹配更严格）。 */
-        const val AUTO_MERGE_MAX_DISTANCE = 0.13f
-        const val AUTO_MERGE_MAX_HASH_DISTANCE = 11
-        const val AUTO_MERGE_MAX_EMBEDDING_DISTANCE = 0.26f
+        const val AUTO_MERGE_MAX_DISTANCE = 0.18f
+        const val AUTO_MERGE_MAX_HASH_DISTANCE = 15
+        const val AUTO_MERGE_MAX_EMBEDDING_DISTANCE = 0.32f
         const val MAX_JSON_CHARS = 16 * 1024 * 1024
 
         private val instances = HashMap<String, FacePersonStore>()

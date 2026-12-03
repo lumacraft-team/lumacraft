@@ -113,6 +113,17 @@ object MediaClassifier {
             stats.meanSaturation <= DOCUMENT_MAX_SATURATION
     }
 
+    /**
+     * 人脸扫描的额外门槛：游戏截图/录屏即使没有 Screenshots 目录，也常满足
+     * “屏幕比例 + 没有相机 EXIF”。这类图不参与人物归类，避免游戏角色/CG 被当成人脸。
+     * 注意：只影响人物扫描，不影响普通照片相册；EXIF 明确为相机拍摄的图不受影响。
+     */
+    fun isLikelyScreenOrGameForFace(item: MediaItem): Boolean {
+        if (item.isVideo) return true
+        if (item.hasScreenshotPath) return true
+        return item.hasCameraExif != true && matchesScreenAspect(item.width, item.height)
+    }
+
     /** 宽高比是否接近常见屏幕比例。 */
     fun matchesScreenAspect(width: Int, height: Int): Boolean {
         if (width <= 0 || height <= 0) return false
