@@ -70,11 +70,6 @@
                                       IsChecked="{Binding Grade.IsHistogramVisible, Mode=TwoWay}"
                                       Margin="10,0,0,0"
                                       ToolTip="显示/隐藏直方图" />
-                        <ToggleButton Style="{StaticResource SegmentToggle}"
-                                      Content="AI 预览"
-                                      IsChecked="{Binding Grade.AiPreviewEnabled, Mode=TwoWay}"
-                                      Margin="6,0,0,0"
-                                      ToolTip="在调色预览中运行已勾选的 AI 降噪/超分（低分辨率预览）；关闭则只显示颜色管线" />
 
                         <Border Width="1" Height="18" Background="{DynamicResource Token.BorderSubtleBrush}" Margin="10,0" />
 
@@ -355,9 +350,15 @@
 
                         <!-- AI 增强 / 超分 -->
                         <controls:GradeSection Title="AI 增强 / 超分"
-                                               Description="预览不执行降噪/超分；应用或导出时由工作流按以下参数执行。模型缺失时运行前会自动下载。">
+                                               Description="勾选“AI 预览”后，调色对比会以 512px 低分辨率预览降噪/超分；关闭则只显示颜色管线。应用或导出始终按全分辨率执行。模型缺失时运行前会自动下载。">
                             <controls:GradeSection.SectionContent>
                                 <StackPanel>
+                                    <CheckBox Style="{StaticResource LumaCheckBox}"
+                                              Content="AI 预览（默认开启）"
+                                              IsChecked="{Binding Grade.AiPreviewEnabled, Mode=TwoWay}"
+                                              ToolTip="取消勾选后，AI 降噪/超分不参与调色自动预览；应用/导出不受影响" />
+                                    <Border Height="1" Background="{DynamicResource Token.BorderSubtleBrush}" Margin="0,8" />
+
                                     <CheckBox Style="{StaticResource LumaCheckBox}"
                                               Content="启用降噪（NAFNet）"
                                               IsChecked="{Binding Grade.DenoiseEnabled, Mode=TwoWay}" />
@@ -452,7 +453,7 @@
                                    TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                     <TextBlock Grid.Column="1"
-                               Text="预览最长边 1800 px · AI 阶段仅应用/导出时执行"
+                               Text="预览最长边 1800 px · AI 预览为 512px 近似，应用/导出为全分辨率"
                                Style="{StaticResource GradeStatusText}"
                                Foreground="{DynamicResource Token.TextTertiaryBrush}"
                                Margin="12,0,0,0" />
