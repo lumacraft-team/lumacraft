@@ -533,8 +533,10 @@ public static class NodeTypeSchema
             }
         }
 
-        if (result.Count == 0)
+        if (result.Count == 0 && prefixes.Length == 0)
         {
+            // 未知节点/参数才退回全部模型；已知节点即使目录未加载，
+            // 也只保留默认模型，避免去光晕下拉出现超分模型。
             result.AddRange(_modelOptions);
         }
 
