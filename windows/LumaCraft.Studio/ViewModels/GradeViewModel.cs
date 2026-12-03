@@ -142,13 +142,13 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
             () => SetCurve(SelectedCurveChannel, CurveText.IdentityText),
             () => true);
         ResetLiftCommand = new RelayCommand(
-            () => ResetWheel(0, "Lift", nameof(LiftX), nameof(LiftY), nameof(LiftMaster)));
+            () => ResetWheel(0, "阴影", nameof(LiftX), nameof(LiftY), nameof(LiftMaster)));
         ResetGammaCommand = new RelayCommand(
-            () => ResetWheel(1, "Gamma", nameof(GammaX), nameof(GammaY), nameof(GammaMaster)));
+            () => ResetWheel(1, "中间调", nameof(GammaX), nameof(GammaY), nameof(GammaMaster)));
         ResetGainCommand = new RelayCommand(
-            () => ResetWheel(2, "Gain", nameof(GainX), nameof(GainY), nameof(GainMaster)));
+            () => ResetWheel(2, "高光", nameof(GainX), nameof(GainY), nameof(GainMaster)));
         ResetOffsetCommand = new RelayCommand(
-            () => ResetWheel(3, "Offset", nameof(OffsetX), nameof(OffsetY), nameof(OffsetMaster)));
+            () => ResetWheel(3, "偏移", nameof(OffsetX), nameof(OffsetY), nameof(OffsetMaster)));
     }
 
     /// <summary>预览帧就绪（BGRA、预览尺寸）。订阅方负责在 UI 线程创建 WriteableBitmap。</summary>
@@ -429,74 +429,80 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     public double LiftX
     {
         get => _state.Wheels.Lift.Red;
-        set => SetWheel(0, value, null, null, nameof(LiftX), "Lift 色轮");
+        set => SetWheel(0, value, null, null, nameof(LiftX), "阴影色轮");
     }
 
     public double LiftY
     {
         get => _state.Wheels.Lift.Blue;
-        set => SetWheel(0, null, value, null, nameof(LiftY), "Lift 色轮");
+        set => SetWheel(0, null, value, null, nameof(LiftY), "阴影色轮");
     }
 
     public double LiftMaster
     {
         get => _state.Wheels.Lift.Master;
-        set => SetWheel(0, null, null, value, nameof(LiftMaster), "Lift Master");
+        set => SetWheel(0, null, null, value, nameof(LiftMaster), "阴影主增益");
     }
 
     public double GammaX
     {
         get => _state.Wheels.Gamma.Red;
-        set => SetWheel(1, value, null, null, nameof(GammaX), "Gamma 色轮");
+        set => SetWheel(1, value, null, null, nameof(GammaX), "中间调色轮");
     }
 
     public double GammaY
     {
         get => _state.Wheels.Gamma.Blue;
-        set => SetWheel(1, null, value, null, nameof(GammaY), "Gamma 色轮");
+        set => SetWheel(1, null, value, null, nameof(GammaY), "中间调色轮");
     }
 
     public double GammaMaster
     {
         get => _state.Wheels.Gamma.Master;
-        set => SetWheel(1, null, null, value, nameof(GammaMaster), "Gamma Master");
+        set => SetWheel(1, null, null, value, nameof(GammaMaster), "中间调主增益");
     }
 
     public double GainX
     {
         get => _state.Wheels.Gain.Red;
-        set => SetWheel(2, value, null, null, nameof(GainX), "Gain 色轮");
+        set => SetWheel(2, value, null, null, nameof(GainX), "高光色轮");
     }
 
     public double GainY
     {
         get => _state.Wheels.Gain.Blue;
-        set => SetWheel(2, null, value, null, nameof(GainY), "Gain 色轮");
+        set => SetWheel(2, null, value, null, nameof(GainY), "高光色轮");
     }
 
     public double GainMaster
     {
         get => _state.Wheels.Gain.Master;
-        set => SetWheel(2, null, null, value, nameof(GainMaster), "Gain Master");
+        set => SetWheel(2, null, null, value, nameof(GainMaster), "高光主增益");
     }
 
     public double OffsetX
     {
         get => _state.Wheels.Offset.Red;
-        set => SetWheel(3, value, null, null, nameof(OffsetX), "Offset 色轮");
+        set => SetWheel(3, value, null, null, nameof(OffsetX), "偏移色轮");
     }
 
     public double OffsetY
     {
         get => _state.Wheels.Offset.Blue;
-        set => SetWheel(3, null, value, null, nameof(OffsetY), "Offset 色轮");
+        set => SetWheel(3, null, value, null, nameof(OffsetY), "偏移色轮");
     }
 
     public double OffsetMaster
     {
         get => _state.Wheels.Offset.Master;
-        set => SetWheel(3, null, null, value, nameof(OffsetMaster), "Offset Master");
+        set => SetWheel(3, null, null, value, nameof(OffsetMaster), "偏移主增益");
     }
+
+    /// <summary>色轮下方的 RGB 读数：直接反映实际写入工作流的通道偏移，便于精确调色。</summary>
+    public string LiftWheelReadout => FormatWheel(_state.Wheels.Lift);
+    public string GammaWheelReadout => FormatWheel(_state.Wheels.Gamma);
+    public string GainWheelReadout => FormatWheel(_state.Wheels.Gain);
+    public string OffsetWheelReadout => FormatWheel(_state.Wheels.Offset);
 
     // ============================ 细节 / 全局 ============================
 
@@ -1042,9 +1048,10 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         ColorWheels wheels = WithWheel(_state.Wheels, wheelIndex, new ColorWheelValue(0, 0, 0, 0));
         Mutate(
             _state with { Wheels = wheels },
-            $"{label} 色轮重置",
+            $"{label}色轮重置",
             propertyNames[0],
             propertyNames[1..]);
+        OnPropertyChanged(WheelReadoutProperty(wheelIndex));
     }
 
     private void SetWheel(
@@ -1064,6 +1071,25 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
 
         ColorWheels wheels = WithWheel(_state.Wheels, wheelIndex, updated);
         Mutate(_state with { Wheels = wheels }, label, propertyName);
+        OnPropertyChanged(WheelReadoutProperty(wheelIndex));
+    }
+
+    private static string WheelReadoutProperty(int wheelIndex) => wheelIndex switch
+    {
+        0 => nameof(LiftWheelReadout),
+        1 => nameof(GammaWheelReadout),
+        2 => nameof(GainWheelReadout),
+        _ => nameof(OffsetWheelReadout)
+    };
+
+    private static string FormatWheel(ColorWheelValue wheel)
+    {
+        return $"红 {Signed2(wheel.Red)}  绿 {Signed2(wheel.Green)}  蓝 {Signed2(wheel.Blue)}";
+    }
+
+    private static string Signed2(float value)
+    {
+        return value.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture);
     }
 
     private static ColorWheelValue GetWheel(ColorWheels wheels, int index)

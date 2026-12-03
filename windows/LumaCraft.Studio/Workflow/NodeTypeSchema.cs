@@ -481,7 +481,7 @@ public static class NodeTypeSchema
             "在径向 / 线性 / 颜色 / 亮度掩膜内调整曝光、对比、饱和与色温。");
         AddCoreNode(
             descriptors, "colorWheels", "四向色轮", "", "#A78BFA", "调色",
-            "Lift / Gamma / Gain / Offset 四向色轮与主调色参数。");
+            "阴影 / 中间调 / 高光 / 偏移 四向色轮与主增益。");
         AddCoreNode(
             descriptors, "colorAdjust", "全局调整", "", "#F59E0B", "调色",
             "高光 / 阴影 / 自然饱和度 / 清晰度 / 暗角 / 颗粒；强度与输入混合。");

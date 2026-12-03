@@ -33,11 +33,18 @@
         <DataTemplate x:Key="TextParameterTemplate">
             <StackPanel Margin="0,0,0,9">
                 <Grid>
-                    <TextBlock Text="{Binding Label}" Style="{StaticResource LabelText}" />
-                    <TextBlock Text="{Binding EditorHint}"
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{Binding Label}"
+                               Style="{StaticResource LabelText}"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="1" Text="{Binding EditorHint}"
                                Style="{StaticResource CaptionText}"
                                HorizontalAlignment="Right"
                                MaxWidth="170"
+                               Margin="8,0,0,0"
                                TextTrimming="CharacterEllipsis"
                                ToolTip="{Binding EditorHint}" />
                 </Grid>

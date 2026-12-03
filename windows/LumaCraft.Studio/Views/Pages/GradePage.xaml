@@ -18,6 +18,17 @@
         <Style x:Key="InspectorGroup" TargetType="StackPanel">
             <Setter Property="Margin" Value="0,0,0,2" />
         </Style>
+
+        <!-- 色轮标题右侧的小号重置按钮：GhostButton 的模板会同时应用 Padding 与
+             ContentPresenter 外边距，固定 Width=30 时中文“重置”会被裁成乱码。 -->
+        <Style x:Key="WheelResetButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="Height" Value="18" />
+            <Setter Property="MinWidth" Value="36" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontSize" Value="9.5" />
+            <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+            <Setter Property="Foreground" Value="{DynamicResource Token.TextTertiaryBrush}" />
+        </Style>
     </UserControl.Resources>
 
     <Grid Background="{DynamicResource Token.BgBaseBrush}">
@@ -161,20 +172,20 @@
 
                         <!-- 四向色轮 -->
                         <controls:GradeSection Title="色轮"
-                                               Description="拖动圆点：X → 红，Y → 蓝，绿自动取 -(红+蓝)/2 保持亮度；Master 叠加到三通道。双击色轮或点标题旁的“重置”可重置整行（色轮 + Master）。">
+                                               Description="拖动圆点：横向调红、纵向调蓝，绿色自动取 -(红+蓝)/2 保持亮度；主增益叠加到三通道。双击色轮或点标题旁的“重置”可重置整行（色轮 + 主增益）。">
                             <controls:GradeSection.SectionContent>
-                                <UniformGrid Columns="2">
+                                <!-- 窄窗口/窄检查器下自动换行，避免四个色轮互相挤压或堆叠。 -->
+                                <WrapPanel>
                                     <StackPanel Margin="0,0,6,8">
                                         <Grid Width="128" HorizontalAlignment="Left" Margin="0,0,0,4">
-                                            <TextBlock Text="Lift" Style="{StaticResource LabelText}"
+                                            <TextBlock Text="阴影" Style="{StaticResource LabelText}"
                                                        VerticalAlignment="Center" />
-                                            <Button Style="{StaticResource GhostButton}"
-                                                    Width="30" Height="18" Padding="4,0"
+                                            <Button Style="{StaticResource WheelResetButton}"
                                                     HorizontalAlignment="Right"
-                                                    Foreground="{DynamicResource Token.TextTertiaryBrush}"
-                                                    ToolTip="重置 Lift 色轮和 Master"
+                                                    ToolTip="重置阴影色轮和主增益"
                                                     Command="{Binding Grade.ResetLiftCommand}">
-                                                <TextBlock Text="重置" FontSize="10" />
+                                                <TextBlock Text="重置" FontSize="9.5"
+                                                           FontFamily="{StaticResource UiFont}" />
                                             </Button>
                                         </Grid>
                                         <controls:ColorWheelPad Width="128" Height="128"
@@ -183,21 +194,25 @@
                                                                 ResetCommand="{Binding Grade.ResetLiftCommand}"
                                                                 X="{Binding Grade.LiftX, Mode=TwoWay}"
                                                                 Y="{Binding Grade.LiftY, Mode=TwoWay}" />
-                                        <controls:ValueSlider Label="Master" Minimum="-1" Maximum="1" Step="0.01"
+                                        <TextBlock Text="{Binding Grade.LiftWheelReadout}"
+                                                   Style="{StaticResource MonoText}" FontSize="8.5"
+                                                   Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                                                   Margin="0,3,0,0" MaxWidth="128" TextWrapping="Wrap"
+                                                   HorizontalAlignment="Left" />
+                                        <controls:ValueSlider Label="主增益" Minimum="-1" Maximum="1" Step="0.01"
                                                               DisplayFormat="0.00" Margin="0,6,0,0"
                                                               Value="{Binding Grade.LiftMaster, Mode=TwoWay}" />
                                     </StackPanel>
                                     <StackPanel Margin="6,0,0,8">
                                         <Grid Width="128" HorizontalAlignment="Left" Margin="0,0,0,4">
-                                            <TextBlock Text="Gamma" Style="{StaticResource LabelText}"
+                                            <TextBlock Text="中间调" Style="{StaticResource LabelText}"
                                                        VerticalAlignment="Center" />
-                                            <Button Style="{StaticResource GhostButton}"
-                                                    Width="30" Height="18" Padding="4,0"
+                                            <Button Style="{StaticResource WheelResetButton}"
                                                     HorizontalAlignment="Right"
-                                                    Foreground="{DynamicResource Token.TextTertiaryBrush}"
-                                                    ToolTip="重置 Gamma 色轮和 Master"
+                                                    ToolTip="重置中间调色轮和主增益"
                                                     Command="{Binding Grade.ResetGammaCommand}">
-                                                <TextBlock Text="重置" FontSize="10" />
+                                                <TextBlock Text="重置" FontSize="9.5"
+                                                           FontFamily="{StaticResource UiFont}" />
                                             </Button>
                                         </Grid>
                                         <controls:ColorWheelPad Width="128" Height="128"
@@ -206,21 +221,25 @@
                                                                 ResetCommand="{Binding Grade.ResetGammaCommand}"
                                                                 X="{Binding Grade.GammaX, Mode=TwoWay}"
                                                                 Y="{Binding Grade.GammaY, Mode=TwoWay}" />
-                                        <controls:ValueSlider Label="Master" Minimum="-1" Maximum="1" Step="0.01"
+                                        <TextBlock Text="{Binding Grade.GammaWheelReadout}"
+                                                   Style="{StaticResource MonoText}" FontSize="8.5"
+                                                   Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                                                   Margin="0,3,0,0" MaxWidth="128" TextWrapping="Wrap"
+                                                   HorizontalAlignment="Left" />
+                                        <controls:ValueSlider Label="主增益" Minimum="-1" Maximum="1" Step="0.01"
                                                               DisplayFormat="0.00" Margin="0,6,0,0"
                                                               Value="{Binding Grade.GammaMaster, Mode=TwoWay}" />
                                     </StackPanel>
                                     <StackPanel Margin="0,0,6,8">
                                         <Grid Width="128" HorizontalAlignment="Left" Margin="0,0,0,4">
-                                            <TextBlock Text="Gain" Style="{StaticResource LabelText}"
+                                            <TextBlock Text="高光" Style="{StaticResource LabelText}"
                                                        VerticalAlignment="Center" />
-                                            <Button Style="{StaticResource GhostButton}"
-                                                    Width="30" Height="18" Padding="4,0"
+                                            <Button Style="{StaticResource WheelResetButton}"
                                                     HorizontalAlignment="Right"
-                                                    Foreground="{DynamicResource Token.TextTertiaryBrush}"
-                                                    ToolTip="重置 Gain 色轮和 Master"
+                                                    ToolTip="重置高光色轮和主增益"
                                                     Command="{Binding Grade.ResetGainCommand}">
-                                                <TextBlock Text="重置" FontSize="10" />
+                                                <TextBlock Text="重置" FontSize="9.5"
+                                                           FontFamily="{StaticResource UiFont}" />
                                             </Button>
                                         </Grid>
                                         <controls:ColorWheelPad Width="128" Height="128"
@@ -229,21 +248,25 @@
                                                                 ResetCommand="{Binding Grade.ResetGainCommand}"
                                                                 X="{Binding Grade.GainX, Mode=TwoWay}"
                                                                 Y="{Binding Grade.GainY, Mode=TwoWay}" />
-                                        <controls:ValueSlider Label="Master" Minimum="-1" Maximum="1" Step="0.01"
+                                        <TextBlock Text="{Binding Grade.GainWheelReadout}"
+                                                   Style="{StaticResource MonoText}" FontSize="8.5"
+                                                   Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                                                   Margin="0,3,0,0" MaxWidth="128" TextWrapping="Wrap"
+                                                   HorizontalAlignment="Left" />
+                                        <controls:ValueSlider Label="主增益" Minimum="-1" Maximum="1" Step="0.01"
                                                               DisplayFormat="0.00" Margin="0,6,0,0"
                                                               Value="{Binding Grade.GainMaster, Mode=TwoWay}" />
                                     </StackPanel>
                                     <StackPanel Margin="6,0,0,8">
                                         <Grid Width="128" HorizontalAlignment="Left" Margin="0,0,0,4">
-                                            <TextBlock Text="Offset" Style="{StaticResource LabelText}"
+                                            <TextBlock Text="偏移" Style="{StaticResource LabelText}"
                                                        VerticalAlignment="Center" />
-                                            <Button Style="{StaticResource GhostButton}"
-                                                    Width="30" Height="18" Padding="4,0"
+                                            <Button Style="{StaticResource WheelResetButton}"
                                                     HorizontalAlignment="Right"
-                                                    Foreground="{DynamicResource Token.TextTertiaryBrush}"
-                                                    ToolTip="重置 Offset 色轮和 Master"
+                                                    ToolTip="重置偏移色轮和主增益"
                                                     Command="{Binding Grade.ResetOffsetCommand}">
-                                                <TextBlock Text="重置" FontSize="10" />
+                                                <TextBlock Text="重置" FontSize="9.5"
+                                                           FontFamily="{StaticResource UiFont}" />
                                             </Button>
                                         </Grid>
                                         <controls:ColorWheelPad Width="128" Height="128"
@@ -252,11 +275,16 @@
                                                                 ResetCommand="{Binding Grade.ResetOffsetCommand}"
                                                                 X="{Binding Grade.OffsetX, Mode=TwoWay}"
                                                                 Y="{Binding Grade.OffsetY, Mode=TwoWay}" />
-                                        <controls:ValueSlider Label="Master" Minimum="-1" Maximum="1" Step="0.01"
+                                        <TextBlock Text="{Binding Grade.OffsetWheelReadout}"
+                                                   Style="{StaticResource MonoText}" FontSize="8.5"
+                                                   Foreground="{DynamicResource Token.TextTertiaryBrush}"
+                                                   Margin="0,3,0,0" MaxWidth="128" TextWrapping="Wrap"
+                                                   HorizontalAlignment="Left" />
+                                        <controls:ValueSlider Label="主增益" Minimum="-1" Maximum="1" Step="0.01"
                                                               DisplayFormat="0.00" Margin="0,6,0,0"
                                                               Value="{Binding Grade.OffsetMaster, Mode=TwoWay}" />
                                     </StackPanel>
-                                </UniformGrid>
+                                </WrapPanel>
                             </controls:GradeSection.SectionContent>
                         </controls:GradeSection>
 
