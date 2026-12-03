@@ -252,11 +252,13 @@ IAT 模型（`iat-exposure`）为 ONNX external data 格式，模型管理器现
 - 多路优化需要两端均为 1.3.0；
 - SLAM 数据集的 `<base>/cam0`、`<base>/imu0` 目录依赖两端均为 1.3.0；
   旧电脑会忽略相对路径头，把附件平铺保存；
-- 旧版本保存的 AI 滤镜开关值会被忽略，LUT 选择以 1.3.0 的 `lut_id` 为准。
+- 旧版本保存的 AI 滤镜开关值会被忽略，LUT 选择以 1.3.0 的 `lut_id` 为准；
+- HSL 颜色曲线与 `hslCurves` 节点首版仅在 Windows 端提供；旧版电脑/手机遇到该节点
+  会提示未知节点或忽略该阶段。
 
 ## 构建与验证
 
-- Windows：`dotnet build`（Core / Studio）通过；
+- Windows：`dotnet build`（Core / Studio）通过，`dotnet test` 422 项通过；
 - Android：`app-camera`、`app-gallery` 单元测试通过；
 - HarmonyOS：LumaCamera / LumaGallery 构建通过（未签名 HAP）。
 
