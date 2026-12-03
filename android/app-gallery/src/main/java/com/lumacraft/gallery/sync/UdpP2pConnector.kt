@@ -28,7 +28,7 @@ class UdpP2pConnector(
 ) {
 
     companion object {
-        val MQTT_HOSTS = listOf("broker-cn.emqx.io", "broker.emqx.io", "broker.hivemq.com", "test.mosquitto.org")
+        val MQTT_HOSTS = listOf("broker-cn.emqx.io", "broker.codenow.cn", "broker.emqx.io", "broker.hivemq.com", "test.mosquitto.org")
         const val MQTT_PORT = 1883
         const val CANDIDATE_WAIT_MS = 8_000
         const val PUNCH_TIMEOUT_MS = 12_000

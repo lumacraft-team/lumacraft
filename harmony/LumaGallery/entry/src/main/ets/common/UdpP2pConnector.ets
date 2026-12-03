@@ -247,7 +247,7 @@ export class UdpP2pConnector {
     const mqtt = new Mqtt311Client();
     this.mqtt = mqtt;
     const clientId = `lumacraft-phone-${await randomBytesHex(4)}`;
-    const hosts: string[] = [MQTT_HOST, 'broker.emqx.io', 'broker.hivemq.com', MQTT_ALTERNATE_HOST];
+    const hosts: string[] = [MQTT_HOST, 'broker.codenow.cn', 'broker.emqx.io', 'broker.hivemq.com', MQTT_ALTERNATE_HOST];
     let lastError: Error | null = null;
     for (let i = 0; i < hosts.length; i++) {
       try {
