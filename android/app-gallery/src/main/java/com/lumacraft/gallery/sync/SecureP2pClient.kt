@@ -998,6 +998,8 @@ class SecureP2pClient(
         var chunkSize = SyncProtocol.P2P_CHUNK_SIZE
         var expectedIndex = 0
         var received = 0L
+        var lastProgressBytes = 0L
+        var progressStep = 64 * 1024L
         var resultStarted = false
 
         fun take(): Frame? = prefetched.removeFirstOrNull()
@@ -1044,6 +1046,9 @@ class SecureP2pClient(
                         resultStarted = true
                         expectedIndex = 0
                         received = 0L
+                        lastProgressBytes = 0L
+                        // 大文件按约 1% 或 64 KiB 节流，避免每个分片都往主线程投递 UI 更新。
+                        progressStep = maxOf(64 * 1024L, declaredSize / 100L)
                         safeProgress(onProgress, P2pStage.DOWNLOADING, 0f)
                     }
                     SyncProtocol.P2pType.RESULT_CHUNK -> {
@@ -1069,11 +1074,16 @@ class SecureP2pClient(
                         hash.update(frame.payload, chunk.dataOffset, chunk.dataLength)
                         received += chunk.dataLength
                         expectedIndex++
-                        safeProgress(
-                            onProgress,
-                            P2pStage.DOWNLOADING,
-                            received.toFloat() / declaredSize.toFloat()
-                        )
+                        if (received == declaredSize ||
+                            received - lastProgressBytes >= progressStep
+                        ) {
+                            lastProgressBytes = received
+                            safeProgress(
+                                onProgress,
+                                P2pStage.DOWNLOADING,
+                                received.toFloat() / declaredSize.toFloat()
+                            )
+                        }
                     }
                     SyncProtocol.P2pType.RESULT_END -> {
                         if (!resultStarted) throw P2pProtocolException("未开始结果传输即结束")
@@ -1480,7 +1490,7 @@ class SecureP2pClient(
         const val TAG = "SecureP2pClient"
         const val MAX_RELAY_LINE = 128
         const val MAX_WORKFLOWS = 500
-        const val PROGRESS_CHUNK_INTERVAL = 1
+        const val PROGRESS_CHUNK_INTERVAL = 8
         const val COPY_BUFFER_SIZE = 64 * 1024
         const val RESULT_RELATIVE_PATH = "Pictures/LumaCraft"
         const val COLUMN_LAST_MODIFIED = "last_modified"

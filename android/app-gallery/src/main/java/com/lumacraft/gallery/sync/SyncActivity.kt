@@ -417,7 +417,11 @@ class SyncActivity : AppCompatActivity() {
         binding.connectionProgress.isVisible = connecting
         binding.pairProgress.isVisible = pairing
         binding.p2pRefreshButton.isEnabled = paired && !p2pConnecting && !p2pProcessing
-        binding.p2pAlbumButton.isEnabled = paired && !p2pConnecting && !p2pProcessing
+        // 处理中仍可打开电脑相册：只读缓存（列表 + 缩略图），不向会话插入请求。
+        binding.p2pAlbumButton.isEnabled = paired && !p2pConnecting
+        binding.p2pAlbumButton.text = getString(
+            if (p2pProcessing) R.string.sync_p2p_album_cache else R.string.sync_p2p_album
+        )
         binding.p2pPickButton.isEnabled = paired && !p2pProcessing && !syncing &&
             !p2pConnecting
         binding.p2pBatchButton.isEnabled = paired && !p2pProcessing && !syncing &&
@@ -1286,10 +1290,6 @@ class SyncActivity : AppCompatActivity() {
      */
     private fun showPcAlbum() {
         val cacheOnly = p2pProcessing || p2pConnecting
-        if (cacheOnly && PcMediaCache.loadItems(this, "album").isEmpty()) {
-            snackbar(getString(R.string.pc_media_cache_empty))
-            return
-        }
         val browser = RemoteMediaDialog(
             this,
             lifecycleScope,

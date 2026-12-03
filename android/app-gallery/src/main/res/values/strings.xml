@@ -317,6 +317,7 @@
     <string name="sync_p2p_results_downloading">正在下载 %1$s…</string>
     <string name="sync_p2p_results_saved">已保存 %1$s 到相册</string>
     <string name="sync_p2p_album">电脑相册</string>
+    <string name="sync_p2p_album_cache">电脑相册（缓存预览）</string>
     <string name="pc_media_back">返回</string>
     <string name="pc_media_results_folder">处理结果</string>
     <string name="pc_media_results_hint">电脑保存的处理结果，点开可重新下载</string>

@@ -653,29 +653,47 @@ class MqttTunnelStream(
         }
     }
 
-    fun read(): Int {
-        if (currentRead == null) {
-            val chunk = try {
+    /**
+     * 批量读取。DataInputStream.readFully 会走这个重载；若只实现 read()，
+     * 64 KiB 的 LCP2 结果帧会被拆成 6 万多次单字节调用，CPU 开销明显。
+     */
+    fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (offset < 0 || length < 0 || offset + length > buffer.size) {
+            throw IndexOutOfBoundsException("buffer=$offset+$length/${buffer.size}")
+        }
+        if (length == 0) return 0
+        var chunk = currentRead
+        if (chunk == null) {
+            val next = try {
                 readQueue.take()
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw IOException("MQTT 中继读取被中断", e)
             }
-            if (chunk === eof || chunk.isEmpty()) {
+            if (next === eof || next.isEmpty()) {
                 faultRef.get()?.let { throw it }
                 return -1
             }
-            currentRead = chunk
+            currentRead = next
             currentReadOffset = 0
+            chunk = next
         }
-        val chunk = currentRead!!
-        val value = chunk[currentReadOffset].toInt() and 0xFF
-        currentReadOffset++
-        if (currentReadOffset >= chunk.size) {
+        val data = chunk ?: return -1
+        val available = data.size - currentReadOffset
+        val copied = minOf(length, available)
+        System.arraycopy(data, currentReadOffset, buffer, offset, copied)
+        currentReadOffset += copied
+        if (currentReadOffset >= data.size) {
             currentRead = null
             currentReadOffset = 0
         }
-        return value
+        return copied
+    }
+
+    fun read(): Int {
+        val single = ByteArray(1)
+        val count = read(single, 0, 1)
+        return if (count < 0) -1 else single[0].toInt() and 0xFF
     }
 
     private fun fault(error: Exception) {
@@ -709,6 +727,9 @@ class MqttTunnelStream(
 
     fun inputStream(): InputStream = object : InputStream() {
         override fun read(): Int = this@MqttTunnelStream.read()
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int =
+            this@MqttTunnelStream.read(b, off, len)
 
         // 半关闭不销毁整条隧道：由 SecureP2pClient.closeSocketOnly() 统一关闭。
         override fun close() {}
