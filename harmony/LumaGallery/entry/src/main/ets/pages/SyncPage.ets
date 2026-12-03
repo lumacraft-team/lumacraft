@@ -4,6 +4,7 @@ import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { router } from '@kit.ArkUI';
 import { Format } from '../common/Format';
 import { Logger } from '../common/Logger';
+import { P2pStageTracker } from '../common/P2pClient';
 import {
   DiscoveryOutcome,
   PcPhotoInput,
@@ -120,6 +121,13 @@ struct SyncPage {
     this.context = ctx;
     const manager = PhotoSyncManager.get(ctx);
     this.manager = manager;
+    P2pStageTracker.listener = (text: string): void => {
+      if (!this.alive) {
+        return;
+      }
+      this.connectionKind = CONNECTION_BUSY;
+      this.connectionText = text;
+    };
     manager.setStatusListener((text: string) => {
       if (!this.alive) {
         return;
@@ -154,6 +162,7 @@ struct SyncPage {
 
   aboutToDisappear(): void {
     this.alive = false;
+    P2pStageTracker.listener = null;
     const manager = this.manager;
     if (manager !== undefined) {
       manager.setStatusListener(null);

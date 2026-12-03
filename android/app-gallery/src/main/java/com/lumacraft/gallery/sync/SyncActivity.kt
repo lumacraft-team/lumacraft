@@ -881,6 +881,7 @@ class SyncActivity : AppCompatActivity() {
             // 就近原则：局域网 IPv4 → 公网 IPv6 TCP → UDP 打洞（STUN/MQTT）→ 中继。
             var directError: Exception? = null
             if (candidateHosts.isNotEmpty()) {
+                binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_direct)
                 try {
                     client.connectDirectCandidates(candidateHosts, manager.p2pPort())
                     p2pClient = client
@@ -894,6 +895,7 @@ class SyncActivity : AppCompatActivity() {
 
             // 配对时登记的安装级 deviceId 用于 MQTT 主题；旧配对没有 deviceId 时跳过 UDP。
             if (deviceId.length == 32) {
+                binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_udp)
                 try {
                     client.connectUdp(deviceId, manager.p2pPort(), candidateHosts)
                     p2pClient = client
@@ -906,26 +908,62 @@ class SyncActivity : AppCompatActivity() {
                 }
             }
 
+            var lastError: Exception? = directError
             if (relay != null) {
-                client.connectRelay(relay)
-            } else {
-                // 没有中继：DHCP 变化时重新发现同一台电脑，更新地址后重试一次。
-                val discovered = try {
-                    manager.discoverComputers()
+                binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_relay)
+                try {
+                    client.connectRelay(relay)
+                    p2pClient = client
+                    return client
                 } catch (cancel: CancellationException) {
                     throw cancel
-                } catch (other: Exception) {
-                    emptyList()
+                } catch (e: Exception) {
+                    lastError = e
                 }
-                val savedName = store.computerName
-                val candidate = discovered.firstOrNull {
-                    !savedName.isNullOrBlank() && it.name.equals(savedName, ignoreCase = true)
-                } ?: discovered.firstOrNull()
-                    ?: throw (directError ?: P2pConnectionException(
-                        getString(R.string.sync_p2p_need_pair)))
-                store.updateEndpoint(candidate.ip, candidate.port, candidate.name)
-                client.connectDirect(candidate.ip, manager.p2pPort())
+            } else {
+                // 没有自建中继：DHCP 变化时重新发现同一台电脑，更新地址后重试一次。
+                binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_discover)
+                try {
+                    val discovered = try {
+                        manager.discoverComputers()
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (other: Exception) {
+                        emptyList()
+                    }
+                    val savedName = store.computerName
+                    val candidate = discovered.firstOrNull {
+                        !savedName.isNullOrBlank() && it.name.equals(savedName, ignoreCase = true)
+                    } ?: discovered.firstOrNull()
+                    if (candidate != null) {
+                        store.updateEndpoint(candidate.ip, candidate.port, candidate.name)
+                        client.connectDirect(candidate.ip, manager.p2pPort())
+                        p2pClient = client
+                        return client
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (e: Exception) {
+                    lastError = e
+                }
             }
+
+            // 最后兜底：公共 MQTT 小文件中继。不依赖公网 IP，但只适合小图。
+            if (deviceId.length == 32) {
+                binding.p2pStatusText.text = getString(R.string.sync_p2p_stage_mqtt)
+                try {
+                    client.connectMqttTunnel(deviceId)
+                    p2pClient = client
+                    return client
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (e: Exception) {
+                    lastError = e
+                }
+            }
+
+            throw (lastError ?: P2pConnectionException(
+                getString(R.string.sync_p2p_need_pair)))
         } catch (e: CancellationException) {
             client.close()
             throw e

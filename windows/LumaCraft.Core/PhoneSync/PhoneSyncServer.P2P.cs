@@ -34,6 +34,7 @@ public sealed partial class PhoneSyncServer
     private string? _bleError;
     private Task? _relayTask;
     private P2PUdpTransport? _udpTransport;
+    private MqttTunnelServer? _mqttTunnel;
     private CancellationTokenSource? _relayCts;
     private volatile bool _relayActive;
     private string? _relayError;
@@ -230,6 +231,8 @@ public sealed partial class PhoneSyncServer
 
             // UDP 打洞通道与 TCP 共用端口号；失败只影响跨网络直连，不影响 TCP/中继。
             StartUdpTransportLocked(cancellationToken);
+            // 公共 MQTT 小文件中继是最后兜底：不依赖公网 IP，只适合小图。
+            StartMqttTunnelLocked(cancellationToken);
             StartRelayLocked(cancellationToken);
         }
         else
@@ -263,6 +266,13 @@ public sealed partial class PhoneSyncServer
         if (udp is not null)
         {
             tasks.Add(udp.DisposeAsync().AsTask());
+        }
+
+        MqttTunnelServer? mqttTunnel = _mqttTunnel;
+        _mqttTunnel = null;
+        if (mqttTunnel is not null)
+        {
+            tasks.Add(mqttTunnel.DisposeAsync().AsTask());
         }
 
         if (_bleTicketTask is not null)
@@ -740,6 +750,32 @@ public sealed partial class PhoneSyncServer
         _ = Task.Run(() => transport.StartAsync(cancellationToken));
     }
 
+    /// <summary>启动公共 MQTT 小文件中继（调用方持有 _sync）。</summary>
+    private void StartMqttTunnelLocked(CancellationToken cancellationToken)
+    {
+        if (!_options.EnableP2P)
+        {
+            return;
+        }
+
+        var devices = _settings.Devices
+            .Where(static device => !string.IsNullOrEmpty(device.DeviceId) &&
+                                    P2PKeyDerivation.IsValidKey(device.P2PKey))
+            .Select(static device => (device.DeviceId, device.P2PKey))
+            .ToArray();
+        if (devices.Length == 0)
+        {
+            return;
+        }
+
+        var tunnel = new MqttTunnelServer(
+            devices,
+            (stream, remote) => HandleP2PConnectionAsync(stream, remote, cancellationToken),
+            RaiseDiagnostic);
+        _mqttTunnel = tunnel;
+        tunnel.Start(cancellationToken);
+    }
+
     /// <summary>
     /// 新设备配对后重建 UDP 通道：MQTT 主题按 deviceId 订阅，旧快照不会自动包含新设备。
     /// 先异步释放旧 socket，再绑定同一 UDP 端口，避免端口占用。
@@ -748,6 +784,8 @@ public sealed partial class PhoneSyncServer
     {
         P2PUdpTransport? old = _udpTransport;
         _udpTransport = null;
+        MqttTunnelServer? oldTunnel = _mqttTunnel;
+        _mqttTunnel = null;
         CancellationToken token = _cts?.Token ?? CancellationToken.None;
         bool enabled = _options.EnableP2P && _running;
         _ = Task.Run(async () =>
@@ -764,6 +802,18 @@ public sealed partial class PhoneSyncServer
                 }
             }
 
+            if (oldTunnel is not null)
+            {
+                try
+                {
+                    await oldTunnel.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // 旧 MQTT 中继释放失败不阻塞新通道。
+                }
+            }
+
             if (!enabled || token.IsCancellationRequested)
             {
                 return;
@@ -777,6 +827,7 @@ public sealed partial class PhoneSyncServer
                 }
 
                 StartUdpTransportLocked(token);
+                StartMqttTunnelLocked(token);
             }
         });
     }

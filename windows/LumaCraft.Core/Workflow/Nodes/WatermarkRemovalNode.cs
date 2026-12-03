@@ -33,8 +33,8 @@ public sealed class WatermarkRemovalNode : IWorkflowNode
         NodeParameterDefinition.Float("rectHeight", "矩形高度比例", 0.01, 1, 0.12, 0.01, advanced: true),
         NodeParameterDefinition.Int("padding", "掩膜外扩", 0, 128, 8, 1, "px", advanced: true),
         NodeParameterDefinition.Int("feather", "羽化半径", 0, 64, 8, 1, "px", advanced: true),
-        NodeParameterDefinition.Int("maxSide", "推理最长边", 512, 4096, 2048, 128, "px", advanced: true,
-            description: "越大细节越好但显存/内存和耗时越高"),
+        NodeParameterDefinition.Int("maxSide", "推理最长边", 512, 4096, 1280, 128, "px", advanced: true,
+            description: "越大细节越好但显存/内存和耗时越高；CPU 回退时自动限制为 1024"),
         NodeParameterDefinition.Bool("preferCuda", "优先 CUDA", true, advanced: true),
         NodeParameterDefinition.String("language", "OCR 语言", string.Empty, maxLength: 32, advanced: true,
             description: "maskMode=ocr/auto 时使用，例如 zh-Hans")
@@ -64,7 +64,7 @@ public sealed class WatermarkRemovalNode : IWorkflowNode
         double rectHeight = request.Parameters.GetDouble("rectHeight", 0.12, 0.01, 1);
         int padding = request.Parameters.GetInt("padding", 8, 0, 128);
         int feather = request.Parameters.GetInt("feather", 8, 0, 64);
-        int maxSide = request.Parameters.GetInt("maxSide", 2048, 512, 4096);
+        int maxSide = request.Parameters.GetInt("maxSide", 1280, 512, 4096);
         bool preferCuda = request.Parameters.GetBool("preferCuda", true);
         string language = request.Parameters.GetString("language", string.Empty, 32);
 
@@ -82,7 +82,15 @@ public sealed class WatermarkRemovalNode : IWorkflowNode
 
         try
         {
-            using var runner = new LamaInpainter(modelPath, preferCuda, maxSide);
+            using var runner = new LamaInpainter(modelPath, preferCuda, maxSide, request.LogInfo);
+            runner.Prepare();
+            request.LogInfo($"LaMa 设备：{(runner.IsCudaActive ? "CUDA" : "CPU")}，" +
+                            $"最长边 {maxSide}px。");
+            if (!runner.IsCudaActive && !string.IsNullOrWhiteSpace(runner.FallbackReason))
+            {
+                request.LogInfo($"CUDA 不可用，将使用 CPU：{runner.FallbackReason}");
+            }
+
             request.ReportProgress(0.1);
             SKBitmap result = runner.Inpaint(input, mask, feather, cancellationToken);
             request.ReportProgress(1);

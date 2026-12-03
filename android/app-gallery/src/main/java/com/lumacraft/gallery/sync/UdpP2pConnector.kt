@@ -1,5 +1,6 @@
 package com.lumacraft.gallery.sync
 
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -28,8 +29,7 @@ class UdpP2pConnector(
 ) {
 
     companion object {
-        val MQTT_HOSTS = listOf("broker-cn.emqx.io", "broker.codenow.cn", "broker.emqx.io", "broker.hivemq.com", "test.mosquitto.org")
-        const val MQTT_PORT = 1883
+        private const val TAG = "LumaCraftP2P"
         const val CANDIDATE_WAIT_MS = 8_000
         const val PUNCH_TIMEOUT_MS = 12_000
         const val CONNECT_TIMEOUT_MS = 5_000
@@ -83,27 +83,19 @@ class UdpP2pConnector(
                 throw IOException("没有可用的 UDP 候选地址")
             }
 
-            val client = Mqtt311Client()
-            mqtt = client
-            val clientId = "lumacraft-phone-${randomSuffix()}"
-            var brokerConnected = false
-            var lastBrokerError: Exception? = null
-            for (broker in MQTT_HOSTS) {
-                try {
-                    client.connect(broker, MQTT_PORT, clientId, 6000)
-                    brokerConnected = true
-                    break
-                } catch (e: Exception) {
-                    lastBrokerError = e
-                }
-            }
-            if (!brokerConnected) {
+            val (client, endpoint) = try {
+                MqttBrokerRacer.connect(
+                    "lumacraft-phone",
+                    listOf(topic)
+                ) { message -> Log.i(TAG, message) }
+            } catch (e: Exception) {
                 throw IOException(
-                    "公共 MQTT 信令不可用：${lastBrokerError?.message ?: "无法连接 broker"}",
-                    lastBrokerError
+                    "公共 MQTT 信令不可用：${e.message ?: "无法连接 broker"}",
+                    e
                 )
             }
-            client.subscribe(listOf(topic), 6000)
+            mqtt = client
+            Log.i(TAG, "MQTT 信令已连接（$endpoint）")
             client.startReadLoop { incomingTopic, payload -> onSignal(incomingTopic, payload) }
             publishCandidates(force = true)
 
@@ -120,11 +112,6 @@ class UdpP2pConnector(
             cleanup()
             throw if (e is IOException) e else IOException(e.message ?: "UDP 打洞失败", e)
         }
-    }
-
-    private fun randomSuffix(): String {
-        val bytes = ByteArray(4).also { random.nextBytes(it) }
-        return bytes.joinToString("") { "%02x".format(it) }
     }
 
     private fun buildCandidates(

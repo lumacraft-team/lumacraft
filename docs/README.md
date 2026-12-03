@@ -20,6 +20,7 @@
 | [p2p-v2.md](p2p-v2.md) | 加密 P2P v2：配对密钥、LCP2 帧、分片续传、BLE 免码配对、远程中继、电脑处理回传 | 三端开发/测试/答辩 |
 | [p2p-v3.md](p2p-v3.md) | P2P v3：就近直连（LAN IPv4 → IPv6 → UDP 打洞）、无自建服务器、公共 STUN/信令与限制 | 三端开发/测试 |
 | [p2p-v3-phase2.md](p2p-v3-phase2.md) | P2P v3 第二阶段：公共 STUN、MQTT 信令、UDP 打洞、LCU2 可靠字节流、安全与降级 | 三端开发/测试 |
+| [mqtt-tunnel.md](mqtt-tunnel.md) | LCT1 公共 MQTT 小文件中继：主题、帧、ACK/重传、8 MiB 上限与三端实现 | 三端开发/测试 |
 | [manual-grading.md](manual-grading.md) | Windows 手动调色：色轮/曲线/LUT/细节/AI 增强、撤销历史、手动步骤→工作流节点 | 前端/算法/测试 |
 | [cinematic-look.md](cinematic-look.md) | 电影质感调教：色彩管线、拍摄参数、现场配方、与飓风相机差距及 P0/P1 顺序 | 相机/算法/答辩 |
 | [photo-auto-optimize.md](photo-auto-optimize.md) | 手机拍照本地自动优化：内参/EXIF 来源、畸变/噪声/色调/WB/锐化/水平校正链、降级与验证 | 相机/算法/测试 |
@@ -33,6 +34,7 @@
 | [release-notes-1.1.4.md](release-notes-1.1.4.md) | v1.1.4 发行说明：fake-IP 排除、真实 HTTP IP、MQTT 跨网段发现、对比视图与色轮交互修复 | 全员/发布 |
 | [release-notes-1.2.0.md](release-notes-1.2.0.md) | v1.2.0 发行说明：CUDA 运行库自适应、P2P 候选过滤、LaMa 去水印、OCR→文档独立输出 | 全员/发布 |
 | [release-notes-1.2.1.md](release-notes-1.2.1.md) | v1.2.1 发行说明：工作流↔调色双向同步、AI 预览、保存命名与导出、手机 AI 滤镜直接出片 | 全员/发布 |
+| [release-notes-1.2.2.md](release-notes-1.2.2.md) | v1.2.2 发行说明：Android SUBACK 修复、LCT1 公共 MQTT 中继、TLS/并行 broker、默认工作流、去水印 CPU 限制 | 全员/发布 |
 | [known-issues.md](known-issues.md) | 已知限制与后续路线（诚实披露） | 全员 |
 | [testing.md](testing.md) | 测试分层（单元/构建/集成/真实端到端/模拟器/华为云）与当前状态 | 开发/测试 |
 

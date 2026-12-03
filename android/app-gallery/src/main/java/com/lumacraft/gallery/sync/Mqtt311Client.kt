@@ -10,12 +10,14 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * 极简 MQTT 3.1.1 客户端（QoS0、clean session、无用户名），只用于 P2P v3 信令。
  * 不引入第三方依赖；信令载荷本身已由 P2PSignalCrypto 加密。
  */
-class Mqtt311Client {
+class Mqtt311Client : MqttPublisher {
 
     private var socket: Socket? = null
     private var input: InputStream? = null
@@ -29,12 +31,40 @@ class Mqtt311Client {
     @Volatile
     private var readThread: Thread? = null
 
-    fun connect(host: String, port: Int, clientId: String, timeoutMs: Int = 6000) {
+    fun connect(
+        host: String,
+        port: Int,
+        clientId: String,
+        timeoutMs: Int = 6000,
+        useTls: Boolean = false
+    ) {
         close()
-        val newSocket = Socket()
-        newSocket.tcpNoDelay = true
-        newSocket.connect(InetSocketAddress(host, port), timeoutMs)
-        newSocket.soTimeout = timeoutMs
+        val raw = Socket()
+        raw.tcpNoDelay = true
+        val newSocket: Socket
+        try {
+            raw.connect(InetSocketAddress(host, port), timeoutMs)
+            raw.soTimeout = timeoutMs
+            newSocket = if (useTls) {
+                val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                val ssl = factory.createSocket(raw, host, port, true) as SSLSocket
+                ssl.soTimeout = timeoutMs
+                val params = ssl.sslParameters
+                params.endpointIdentificationAlgorithm = "HTTPS"
+                ssl.sslParameters = params
+                ssl.startHandshake()
+                ssl
+            } else {
+                raw
+            }
+        } catch (e: Exception) {
+            try {
+                raw.close()
+            } catch (ignored: Exception) {
+                // 忽略。
+            }
+            throw e
+        }
         socket = newSocket
         input = newSocket.getInputStream()
         output = newSocket.getOutputStream()
@@ -42,7 +72,7 @@ class Mqtt311Client {
         send(buildConnect(clientId))
         val connack = readPacket()
         // readPacket 返回 [固定头][sessionPresent][returnCode]，共 3 字节。
-        if (connack.size < 3 || (connack[0].toInt() ushr 4) != 2 ||
+        if (connack.size < 3 || ((connack[0].toInt() and 0xFF) ushr 4) != 2 ||
             (connack[2].toInt() and 0xFF) != 0
         ) {
             close()
@@ -75,7 +105,7 @@ class Mqtt311Client {
             } catch (e: SocketTimeoutException) {
                 break
             }
-            when (packet[0].toInt() ushr 4) {
+            when ((packet[0].toInt() and 0xFF) ushr 4) {
                 9 -> {
                     suback = packet
                     break
@@ -105,7 +135,7 @@ class Mqtt311Client {
         }
     }
 
-    fun publish(topic: String, payload: ByteArray) {
+    override fun publish(topic: String, payload: ByteArray) {
         val body = ByteArrayOutputStream()
         DataOutputStream(body).use { data ->
             writeUtf8(data, topic)
@@ -122,7 +152,7 @@ class Mqtt311Client {
             try {
                 while (!closed) {
                     val packet = readPacket()
-                    if ((packet[0].toInt() ushr 4) != 3) continue
+                    if (((packet[0].toInt() and 0xFF) ushr 4) != 3) continue
                     val qos = (packet[0].toInt() ushr 1) and 0x03
                     var offset = 1
                     if (packet.size < offset + 2) continue
@@ -226,7 +256,7 @@ class Mqtt311Client {
         target.write(bytes)
     }
 
-    fun close() {
+    override fun close() {
         closed = true
         try {
             socket?.close()

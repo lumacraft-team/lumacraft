@@ -1,0 +1,1105 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Channels;
+
+namespace LumaCraft.Core.PhoneSync;
+
+/// <summary>
+/// LCT1：公共 MQTT broker 上的“小文件中继”隧道。
+///
+/// 设计目标：当局域网、IPv6、UDP 打洞、自建中继全部不可用时，仍能通过
+/// 公共 MQTT broker 转发少量字节，让现有 LCP2 会话照常跑完。
+///
+/// - 每个方向一个主题，避免自己收到自己的消息：
+///   phone → pc: lumacraft/p2p/v3/{deviceId}/lct1/up
+///   pc → phone: lumacraft/p2p/v3/{deviceId}/lct1/down
+/// - 整帧 AES-256-GCM（密钥由 p2pKey 派生），AAD 绑定主题；
+///   公共 broker 只能看到密文与长度。
+/// - 4 KiB 分片、8 帧窗口、累计 ACK、超时重传；只适合小图，单会话上限 8 MiB。
+/// - MQTT QoS0 不保证送达，可靠性由本层的 ACK/重传提供。
+/// </summary>
+public static class MqttTunnelProtocol
+{
+    public const int MaxFramePayload = 4096;
+    public const int WindowFrames = 8;
+    public const int MaxSessionBytes = 8 * 1024 * 1024;
+    public const int MaxFrameBytes = 4 + 1 + 12 + 15 + MaxFramePayload + 16;
+    public const int MaxRetries = 8;
+    public const int OpenRetryMs = 1200;
+    public const int OpenTimeoutMs = 9000;
+
+    public static readonly TimeSpan RetransmitTimeout = TimeSpan.FromMilliseconds(1200);
+
+    // 帧类型。
+    public const byte TypeOpen = 1;
+    public const byte TypeOpenAck = 2;
+    public const byte TypeData = 3;
+    public const byte TypeAck = 4;
+    public const byte TypeFin = 5;
+    public const byte TypeReset = 6;
+
+    public static string UpTopic(string deviceId) =>
+        $"lumacraft/p2p/v3/{deviceId.ToLowerInvariant()}/lct1/up";
+
+    public static string DownTopic(string deviceId) =>
+        $"lumacraft/p2p/v3/{deviceId.ToLowerInvariant()}/lct1/down";
+
+    public static byte[] DeriveKey(string p2pKeyHex)
+    {
+        byte[] p2pKey = P2PKeyDerivation.HexToBytes(p2pKeyHex);
+        return HMACSHA256.HashData(
+            p2pKey,
+            Encoding.UTF8.GetBytes("LumaCraft-P2P-Mqtt-Tunnel-Key-v1"));
+    }
+
+    public static byte[] EncodeFrame(
+        byte[] key,
+        string topic,
+        byte type,
+        uint session,
+        uint seq,
+        uint ack,
+        ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length > MaxFramePayload)
+        {
+            throw new ArgumentOutOfRangeException(nameof(payload));
+        }
+
+        byte[] nonce = RandomNumberGenerator.GetBytes(12);
+        byte[] body = new byte[1 + 4 + 4 + 4 + 2 + payload.Length];
+        body[0] = type;
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(1, 4), session);
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(5, 4), seq);
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(9, 4), ack);
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(13, 2), (ushort)payload.Length);
+        payload.CopyTo(body.AsSpan(15));
+
+        byte[] ciphertext = new byte[body.Length];
+        byte[] tag = new byte[16];
+        byte[] aad = Encoding.UTF8.GetBytes($"{topic}|1");
+        using (var aes = new AesGcm(key, 16))
+        {
+            aes.Encrypt(nonce, body, ciphertext, tag, aad);
+        }
+
+        byte[] frame = new byte[4 + 1 + 12 + ciphertext.Length + tag.Length];
+        frame[0] = (byte)'L';
+        frame[1] = (byte)'C';
+        frame[2] = (byte)'T';
+        frame[3] = (byte)'1';
+        frame[4] = 1;
+        nonce.CopyTo(frame.AsSpan(5, 12));
+        ciphertext.CopyTo(frame.AsSpan(17));
+        tag.CopyTo(frame.AsSpan(17 + ciphertext.Length));
+        return frame;
+    }
+
+    public static bool TryDecodeFrame(
+        byte[] key,
+        string topic,
+        byte[] frame,
+        out MqttTunnelFrame result)
+    {
+        result = default;
+        if (frame.Length < 4 + 1 + 12 + 15 + 16 ||
+            frame.Length > MaxFrameBytes ||
+            frame[0] != (byte)'L' ||
+            frame[1] != (byte)'C' ||
+            frame[2] != (byte)'T' ||
+            frame[3] != (byte)'1' ||
+            frame[4] != 1)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> nonce = frame.AsSpan(5, 12);
+        int cipherLength = frame.Length - 17 - 16;
+        if (cipherLength < 15)
+        {
+            return false;
+        }
+
+        byte[] plaintext = new byte[cipherLength];
+        byte[] aad = Encoding.UTF8.GetBytes($"{topic}|1");
+        try
+        {
+            using var aes = new AesGcm(key, 16);
+            aes.Decrypt(
+                nonce,
+                frame.AsSpan(17, cipherLength),
+                frame.AsSpan(frame.Length - 16, 16),
+                plaintext,
+                aad);
+        }
+        catch (CryptographicException)
+        {
+            return false;
+        }
+
+        byte type = plaintext[0];
+        uint session = BinaryPrimitives.ReadUInt32BigEndian(plaintext.AsSpan(1, 4));
+        uint seq = BinaryPrimitives.ReadUInt32BigEndian(plaintext.AsSpan(5, 4));
+        uint ack = BinaryPrimitives.ReadUInt32BigEndian(plaintext.AsSpan(9, 4));
+        int length = BinaryPrimitives.ReadUInt16BigEndian(plaintext.AsSpan(13, 2));
+        if (type is < TypeOpen or > TypeReset ||
+            length > MaxFramePayload ||
+            plaintext.Length != 15 + length)
+        {
+            return false;
+        }
+
+        result = new MqttTunnelFrame(
+            type,
+            session,
+            seq,
+            ack,
+            plaintext.AsSpan(15, length).ToArray());
+        return true;
+    }
+}
+
+public readonly record struct MqttTunnelFrame(
+    byte Type,
+    uint Session,
+    uint Seq,
+    uint Ack,
+    byte[] Payload);
+
+/// <summary>MQTT 发布能力；测试可注入内存实现，生产使用 Mqtt311Client。</summary>
+public interface IMqttTunnelPublisher
+{
+    Task PublishAsync(string topic, byte[] payload, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// 把 MQTT 的离散报文伪装成一个可靠的双向字节流，供现有 LCP2 帧编解码直接使用。
+/// </summary>
+public sealed class MqttTunnelStream : Stream
+{
+    private sealed class Segment
+    {
+        public required byte[] Data;
+        public long LastSentMs;
+        public int Retries;
+    }
+
+    private readonly IMqttTunnelPublisher _mqtt;
+    private readonly string _sendTopic;
+    private readonly string _recvTopic;
+    private readonly byte[] _key;
+    private readonly uint _session;
+    private readonly Action<string>? _diagnostic;
+    private readonly Func<ValueTask>? _onDispose;
+    private readonly Channel<byte[]> _readQueue = Channel.CreateBounded<byte[]>(
+        new BoundedChannelOptions(64)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.Wait,
+        });
+    private readonly SortedDictionary<uint, Segment> _unacked = [];
+    private readonly SortedDictionary<uint, byte[]> _outOfOrder = [];
+    private readonly SemaphoreSlim _window = new(MqttTunnelProtocol.WindowFrames);
+    private readonly object _stateLock = new();
+    private readonly CancellationTokenSource _cts = new();
+    private readonly Task _timerTask;
+    private byte[]? _currentRead;
+    private int _currentReadOffset;
+    private uint _sendNext;
+    private uint _recvNext;
+    private uint? _finOffset;
+    private bool _remoteFin;
+    private bool _sentFin;
+    private long _lastFinSentMs;
+    private int _finRetries;
+    private Exception? _fault;
+    private int _disposed;
+
+    public MqttTunnelStream(
+        IMqttTunnelPublisher mqtt,
+        string sendTopic,
+        string recvTopic,
+        byte[] key,
+        uint session,
+        Action<string>? diagnostic = null,
+        Func<ValueTask>? onDispose = null)
+    {
+        _mqtt = mqtt;
+        _sendTopic = sendTopic;
+        _recvTopic = recvTopic;
+        _key = key;
+        _session = session;
+        _diagnostic = diagnostic;
+        _onDispose = onDispose;
+        _timerTask = Task.Run(TimerLoopAsync);
+    }
+
+    public uint Session => _session;
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => throw new NotSupportedException();
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
+    /// <summary>由底层 MQTT 读取循环调用；测试可直接注入帧。</summary>
+    public void HandleFrame(MqttTunnelFrame frame)
+    {
+        if (frame.Session != _session)
+        {
+            return;
+        }
+
+        switch (frame.Type)
+        {
+            case MqttTunnelProtocol.TypeData:
+                HandleData(frame.Seq, frame.Payload);
+                break;
+            case MqttTunnelProtocol.TypeAck:
+                HandleAck(frame.Ack);
+                break;
+            case MqttTunnelProtocol.TypeFin:
+                HandleFin(frame.Seq);
+                break;
+            case MqttTunnelProtocol.TypeReset:
+                Fault(new P2PProtocolException("mqtt_tunnel_reset", "MQTT 中继被对方重置。"));
+                break;
+        }
+    }
+
+    private void HandleData(uint seq, byte[] payload)
+    {
+        bool ackNeeded = false;
+        lock (_stateLock)
+        {
+            if (_fault is not null || _remoteFin)
+            {
+                return;
+            }
+
+            if (seq == _recvNext)
+            {
+                Deliver(payload);
+                _recvNext += (uint)payload.Length;
+                while (_outOfOrder.TryGetValue(_recvNext, out byte[]? next))
+                {
+                    _outOfOrder.Remove(_recvNext);
+                    Deliver(next);
+                    _recvNext += (uint)next.Length;
+                }
+            }
+            else if (seq > _recvNext)
+            {
+                if (_outOfOrder.Count < 64 && !_outOfOrder.ContainsKey(seq))
+                {
+                    _outOfOrder[seq] = payload;
+                }
+            }
+            // seq < _recvNext：重复包，只回 ACK。
+
+            if (_recvNext > MqttTunnelProtocol.MaxSessionBytes)
+            {
+                Fault(new P2PProtocolException(
+                    "mqtt_tunnel_too_large",
+                    "MQTT 中继单次会话超过 8 MiB，已中止。"));
+                return;
+            }
+
+            if (_finOffset is uint fin && _recvNext >= fin && _outOfOrder.Count == 0)
+            {
+                _remoteFin = true;
+                _readQueue.Writer.TryComplete();
+            }
+
+            ackNeeded = true;
+        }
+
+        if (ackNeeded)
+        {
+            _ = SendControlAsync(MqttTunnelProtocol.TypeAck, 0, _recvNext);
+        }
+    }
+
+    private void Deliver(byte[] payload)
+    {
+        if (!_readQueue.Writer.TryWrite(payload))
+        {
+            Fault(new P2PProtocolException(
+                "mqtt_tunnel_overflow",
+                "MQTT 中继接收缓冲已满。"));
+        }
+    }
+
+    private void HandleAck(uint ack)
+    {
+        List<Segment> released = [];
+        lock (_stateLock)
+        {
+            while (_unacked.Count > 0)
+            {
+                KeyValuePair<uint, Segment> first = _unacked.First();
+                if ((ulong)first.Key + (ulong)first.Value.Data.Length > ack)
+                {
+                    break;
+                }
+
+                _unacked.Remove(first.Key);
+                released.Add(first.Value);
+            }
+        }
+
+        for (int index = 0; index < released.Count; index++)
+        {
+            _window.Release();
+        }
+    }
+
+    private void HandleFin(uint finSeq)
+    {
+        lock (_stateLock)
+        {
+            _finOffset = finSeq;
+            if (_recvNext >= finSeq && _outOfOrder.Count == 0)
+            {
+                _remoteFin = true;
+                _readQueue.Writer.TryComplete();
+            }
+        }
+    }
+
+    public override async ValueTask<int> ReadAsync(
+        Memory<byte> buffer,
+        CancellationToken cancellationToken = default)
+    {
+        if (buffer.Length == 0)
+        {
+            return 0;
+        }
+
+        if (_currentRead is null)
+        {
+            try
+            {
+                _currentRead = await _readQueue.Reader.ReadAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (ChannelClosedException)
+            {
+                throw _fault ?? new EndOfStreamException();
+            }
+
+            _currentReadOffset = 0;
+        }
+
+        int take = Math.Min(buffer.Length, _currentRead.Length - _currentReadOffset);
+        _currentRead.AsSpan(_currentReadOffset, take).CopyTo(buffer.Span);
+        _currentReadOffset += take;
+        if (_currentReadOffset >= _currentRead.Length)
+        {
+            _currentRead = null;
+            _currentReadOffset = 0;
+        }
+
+        return take;
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) =>
+        ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+
+    public override async ValueTask WriteAsync(
+        ReadOnlyMemory<byte> buffer,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (_fault is not null)
+        {
+            throw _fault;
+        }
+
+        int offset = 0;
+        while (offset < buffer.Length)
+        {
+            int length = Math.Min(MqttTunnelProtocol.MaxFramePayload, buffer.Length - offset);
+            byte[] chunk = buffer.Slice(offset, length).ToArray();
+            await _window.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (_fault is not null)
+            {
+                _window.Release();
+                throw _fault;
+            }
+
+            uint seq;
+            lock (_stateLock)
+            {
+                seq = _sendNext;
+                _sendNext += (uint)chunk.Length;
+                _unacked[seq] = new Segment
+                {
+                    Data = chunk,
+                    LastSentMs = Environment.TickCount64,
+                };
+            }
+
+            try
+            {
+                await SendDataAsync(seq, chunk, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Fault(ex);
+                throw;
+            }
+
+            offset += length;
+        }
+    }
+
+    public override void Write(byte[] buffer, int offset, int count) =>
+        WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+
+    private async Task SendDataAsync(uint seq, byte[] payload, CancellationToken cancellationToken)
+    {
+        byte[] frame = MqttTunnelProtocol.EncodeFrame(
+            _key,
+            _sendTopic,
+            MqttTunnelProtocol.TypeData,
+            _session,
+            seq,
+            0,
+            payload);
+        await _mqtt.PublishAsync(_sendTopic, frame, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task SendControlAsync(byte type, uint seq, uint ack)
+    {
+        try
+        {
+            byte[] frame = MqttTunnelProtocol.EncodeFrame(
+                _key,
+                _sendTopic,
+                type,
+                _session,
+                seq,
+                ack,
+                ReadOnlySpan<byte>.Empty);
+            await _mqtt.PublishAsync(_sendTopic, frame, _cts.Token).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // 连接已断：由定时器/读取方感知。
+        }
+    }
+
+    private async Task TimerLoopAsync()
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(200, _cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+
+            long now = Environment.TickCount64;
+            List<(uint Seq, byte[] Data)> resend = [];
+            lock (_stateLock)
+            {
+                foreach (KeyValuePair<uint, Segment> entry in _unacked)
+                {
+                    if (now - entry.Value.LastSentMs <
+                        (long)MqttTunnelProtocol.RetransmitTimeout.TotalMilliseconds)
+                    {
+                        continue;
+                    }
+
+                    if (entry.Value.Retries >= MqttTunnelProtocol.MaxRetries)
+                    {
+                        Fault(new P2PProtocolException(
+                            "mqtt_tunnel_timeout",
+                            "MQTT 中继重传失败，对端可能已离线。"));
+                        break;
+                    }
+
+                    entry.Value.Retries++;
+                    entry.Value.LastSentMs = now;
+                    resend.Add((entry.Key, entry.Value.Data));
+                }
+            }
+
+            foreach ((uint seq, byte[] data) in resend)
+            {
+                try
+                {
+                    await SendDataAsync(seq, data, _cts.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Fault(ex);
+                    break;
+                }
+            }
+
+            if (_sentFin &&
+                now - _lastFinSentMs >
+                (long)MqttTunnelProtocol.RetransmitTimeout.TotalMilliseconds)
+            {
+                if (_finRetries++ >= MqttTunnelProtocol.MaxRetries)
+                {
+                    break;
+                }
+
+                _lastFinSentMs = now;
+                await SendControlAsync(MqttTunnelProtocol.TypeFin, _sendNext, 0)
+                    .ConfigureAwait(false);
+            }
+        }
+    }
+
+    private void Fault(Exception error)
+    {
+        lock (_stateLock)
+        {
+            if (_fault is not null)
+            {
+                return;
+            }
+
+            _fault = error;
+        }
+
+        _readQueue.Writer.TryComplete(error);
+        // 唤醒卡在窗口等待的写线程；它们会在 WaitAsync 返回后读到 _fault。
+        try
+        {
+            _window.Release(MqttTunnelProtocol.WindowFrames);
+        }
+        catch (Exception)
+        {
+            // 忽略：流已失效。
+        }
+
+        try
+        {
+            _cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 已释放。
+        }
+
+        _diagnostic?.Invoke($"MQTT 中继会话结束：{error.Message}");
+    }
+
+    public override void Flush()
+    {
+    }
+
+    public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        // 先告诉对端没有更多数据；给 FIN 一次发送机会，不等待 ACK。
+        if (!_remoteFin)
+        {
+            _sentFin = true;
+            _lastFinSentMs = Environment.TickCount64;
+            await SendControlAsync(MqttTunnelProtocol.TypeFin, _sendNext, 0)
+                .ConfigureAwait(false);
+        }
+
+        try
+        {
+            _cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 已取消。
+        }
+
+        _readQueue.Writer.TryComplete();
+        try
+        {
+            await _timerTask.ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // 停止。
+        }
+
+        _cts.Dispose();
+
+        if (_onDispose is not null)
+        {
+            try
+            {
+                await _onDispose().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // 连接已释放。
+            }
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+
+        base.Dispose(disposing);
+    }
+}
+
+/// <summary>
+/// 电脑侧 MQTT 小文件中继服务：订阅每个已配对设备的 up 主题，
+/// 收到 OPEN 后建立隧道并把流交给现有 LCP2 处理函数。
+/// </summary>
+public sealed class MqttTunnelServer : IAsyncDisposable
+{
+    private readonly IReadOnlyList<(string DeviceId, string P2PKey)> _devices;
+    private readonly Func<Stream, string, Task> _onConnection;
+    private readonly Action<string> _diagnostic;
+    private readonly ConcurrentDictionary<string, MqttTunnelStream> _sessions =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly CancellationTokenSource _cts = new();
+    private readonly object _sessionLock = new();
+    private MqttBrokerPool? _mqtt;
+    private int _disposed;
+
+    public MqttTunnelServer(
+        IReadOnlyList<(string DeviceId, string P2PKey)> devices,
+        Func<Stream, string, Task> onConnection,
+        Action<string> diagnostic)
+    {
+        _devices = devices;
+        _onConnection = onConnection;
+        _diagnostic = diagnostic;
+    }
+
+    public bool Ready => _mqtt?.Ready == true;
+
+    public void Start(CancellationToken cancellationToken)
+    {
+        if (_disposed != 0)
+        {
+            return;
+        }
+
+        string[] topics = _devices
+            .Where(static device => P2PKeyDerivation.IsValidKey(device.P2PKey))
+            .Select(static device => MqttTunnelProtocol.UpTopic(device.DeviceId))
+            .ToArray();
+        if (topics.Length == 0)
+        {
+            return;
+        }
+
+        var pool = new MqttBrokerPool(
+            "lumacraft-mt-pc",
+            topics,
+            OnPayload,
+            _diagnostic);
+        _mqtt = pool;
+        pool.Start(cancellationToken);
+        _diagnostic("MQTT 小文件中继正在并行连接全部公共 broker。");
+    }
+
+    private void OnPayload(string topic, byte[] payload)
+    {
+        string deviceId = DeviceIdFromTopic(topic);
+        if (deviceId.Length == 0)
+        {
+            return;
+        }
+
+        (string DeviceId, string P2PKey)? device = _devices.FirstOrDefault(
+            item => string.Equals(item.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+        if (device is null || !P2PKeyDerivation.IsValidKey(device.Value.P2PKey))
+        {
+            return;
+        }
+
+        byte[] key = MqttTunnelProtocol.DeriveKey(device.Value.P2PKey);
+        if (!MqttTunnelProtocol.TryDecodeFrame(key, topic, payload, out MqttTunnelFrame frame))
+        {
+            _diagnostic($"MQTT 中继解码失败 topic={topic} len={payload.Length}");
+            return;
+        }
+
+
+        if (frame.Type == MqttTunnelProtocol.TypeOpen)
+        {
+            HandleOpen(deviceId, key, frame);
+            return;
+        }
+
+        if (_sessions.TryGetValue(deviceId, out MqttTunnelStream? stream))
+        {
+            stream.HandleFrame(frame);
+        }
+    }
+
+    private void HandleOpen(string deviceId, byte[] key, MqttTunnelFrame frame)
+    {
+        // OPEN 会同时从多个 broker 到达：必须原子地“检查 + 创建”，
+        // 否则两个线程都会看到 existing=none，失败的一方在 Dispose 时
+        // 会向手机发 FIN(seq=0)，把刚建立的有效会话直接关掉。
+        MqttTunnelStream? created = null;
+        byte replyType;
+        string? replyReason = null;
+        lock (_sessionLock)
+        {
+            MqttTunnelStream? existing = _sessions.GetValueOrDefault(deviceId);
+            if (existing is not null)
+            {
+                bool busy = existing.Session != frame.Session;
+                replyType = busy
+                    ? MqttTunnelProtocol.TypeReset
+                    : MqttTunnelProtocol.TypeOpenAck;
+                replyReason = busy ? "已有活动的 MQTT 中继会话。" : null;
+            }
+            else
+            {
+                MqttBrokerPool? mqtt = _mqtt;
+                if (mqtt is null || !mqtt.Connected)
+                {
+                    return;
+                }
+
+                var stream = new MqttTunnelStream(
+                    mqtt,
+                    MqttTunnelProtocol.DownTopic(deviceId),
+                    MqttTunnelProtocol.UpTopic(deviceId),
+                    key,
+                    frame.Session,
+                    _diagnostic);
+                if (!_sessions.TryAdd(deviceId, stream))
+                {
+                    _ = stream.DisposeAsync();
+                    return;
+                }
+
+                created = stream;
+                replyType = MqttTunnelProtocol.TypeOpenAck;
+                _diagnostic($"MQTT 小文件中继：手机 {deviceId[..Math.Min(8, deviceId.Length)]} 已建立隧道。");
+            }
+        }
+
+        _ = SendControlAsync(key, deviceId, replyType, frame.Session, replyReason);
+        if (created is null)
+        {
+            return;
+        }
+
+        MqttTunnelStream active = created;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _onConnection(active, $"mqtt:{deviceId}").ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _diagnostic($"MQTT 中继会话异常：{ex.Message}");
+            }
+            finally
+            {
+                _sessions.TryRemove(deviceId, out _);
+                await active.DisposeAsync().ConfigureAwait(false);
+            }
+        });
+    }
+
+    private async Task SendControlAsync(
+        byte[] key,
+        string deviceId,
+        byte type,
+        uint session,
+        string? reason)
+    {
+        MqttBrokerPool? mqtt = _mqtt;
+        if (mqtt is null || !mqtt.Connected)
+        {
+            return;
+        }
+
+        try
+        {
+            byte[] frame = MqttTunnelProtocol.EncodeFrame(
+                key,
+                MqttTunnelProtocol.DownTopic(deviceId),
+                type,
+                session,
+                0,
+                0,
+                ReadOnlySpan<byte>.Empty);
+            await mqtt.PublishAsync(
+                MqttTunnelProtocol.DownTopic(deviceId),
+                frame,
+                _cts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _diagnostic($"MQTT 中继发送控制帧失败：{reason ?? ex.Message}");
+        }
+    }
+
+    private void FaultAll(Exception error)
+    {
+        foreach (MqttTunnelStream stream in _sessions.Values)
+        {
+            stream.HandleFrame(new MqttTunnelFrame(
+                MqttTunnelProtocol.TypeReset,
+                stream.Session,
+                0,
+                0,
+                []));
+        }
+    }
+
+    private static string DeviceIdFromTopic(string topic)
+    {
+        const string prefix = "lumacraft/p2p/v3/";
+        const string suffix = "/lct1/up";
+        if (!topic.StartsWith(prefix, StringComparison.Ordinal) ||
+            !topic.EndsWith(suffix, StringComparison.Ordinal))
+        {
+            return string.Empty;
+        }
+
+        int length = topic.Length - prefix.Length - suffix.Length;
+        if (length <= 0)
+        {
+            return string.Empty;
+        }
+
+        string deviceId = topic.Substring(prefix.Length, length);
+        return deviceId.Length is > 0 and <= 64 ? deviceId : string.Empty;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _cts.Cancel();
+        FaultAll(new P2PProtocolException(
+            "mqtt_tunnel_stopped",
+            "MQTT 小文件中继已停止。"));
+        MqttBrokerPool? mqtt = Interlocked.Exchange(ref _mqtt, null);
+        if (mqtt is not null)
+        {
+            await mqtt.DisposeAsync().ConfigureAwait(false);
+        }
+
+        _cts.Dispose();
+    }
+}
+
+/// <summary>手机/电脑作为发起方，通过公共 broker 建立 LCT1 隧道。</summary>
+public static class MqttTunnelConnector
+{
+    public static async Task<MqttTunnelStream> ConnectAsync(
+        string deviceId,
+        string p2pKeyHex,
+        Action<string>? diagnostic,
+        CancellationToken cancellationToken)
+    {
+        if (deviceId.Length != 32 || !P2PKeyDerivation.IsValidKey(p2pKeyHex))
+        {
+            throw new P2PProtocolException(
+                "mqtt_tunnel_bad_device",
+                "MQTT 中继需要有效的设备 ID 与配对密钥。");
+        }
+
+        byte[] key = MqttTunnelProtocol.DeriveKey(p2pKeyHex);
+        string upTopic = MqttTunnelProtocol.UpTopic(deviceId);
+        string downTopic = MqttTunnelProtocol.DownTopic(deviceId);
+
+        Mqtt311Client mqtt;
+        MqttEndpoint endpoint;
+        try
+        {
+            (mqtt, endpoint) = await MqttBrokerRacer.ConnectAsync(
+                "lumacraft-mt-ph",
+                [downTopic],
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new P2PProtocolException(
+                "mqtt_tunnel_unavailable",
+                $"公共 MQTT 中继不可用：{ex.Message}",
+                ex);
+        }
+
+        MqttTunnelStream? stream = null;
+        try
+        {
+            uint session = BinaryPrimitives.ReadUInt32BigEndian(
+                RandomNumberGenerator.GetBytes(4));
+            if (session == 0)
+            {
+                session = 1;
+            }
+
+            var accepted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = new List<MqttTunnelFrame>();
+            var pendingLock = new object();
+
+            mqtt.StartReadLoop((topic, payload) =>
+            {
+                if (!string.Equals(topic, downTopic, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                if (!MqttTunnelProtocol.TryDecodeFrame(key, topic, payload, out MqttTunnelFrame frame) ||
+                    frame.Session != session)
+                {
+                    return;
+                }
+
+                if (frame.Type == MqttTunnelProtocol.TypeOpenAck)
+                {
+                    accepted.TrySetResult(true);
+                    return;
+                }
+
+                if (frame.Type == MqttTunnelProtocol.TypeReset)
+                {
+                    accepted.TrySetException(new P2PProtocolException(
+                        "mqtt_tunnel_rejected",
+                        "电脑拒绝建立 MQTT 中继会话。"));
+                    return;
+                }
+
+                lock (pendingLock)
+                {
+                    if (stream is null)
+                    {
+                        if (pending.Count < 32)
+                        {
+                            pending.Add(frame);
+                        }
+
+                        return;
+                    }
+                }
+
+                stream.HandleFrame(frame);
+            });
+
+            stream = new MqttTunnelStream(
+                mqtt,
+                upTopic,
+                downTopic,
+                key,
+                session,
+                diagnostic,
+                () => mqtt.DisposeAsync());
+            lock (pendingLock)
+            {
+                foreach (MqttTunnelFrame frame in pending)
+                {
+                    stream.HandleFrame(frame);
+                }
+
+                pending.Clear();
+            }
+
+            await OpenAsync(mqtt, key, upTopic, session, accepted.Task, cancellationToken)
+                .ConfigureAwait(false);
+            diagnostic?.Invoke($"MQTT 小文件中继已连接（{endpoint}）。");
+            return stream;
+        }
+        catch (OperationCanceledException)
+        {
+            if (stream is not null)
+            {
+                await stream.DisposeAsync().ConfigureAwait(false);
+            }
+
+            await mqtt.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            if (stream is not null)
+            {
+                await stream.DisposeAsync().ConfigureAwait(false);
+            }
+
+            await mqtt.DisposeAsync().ConfigureAwait(false);
+            throw new P2PProtocolException(
+                "mqtt_tunnel_open_failed",
+                $"MQTT 中继建立失败（{endpoint}）：{ex.Message}",
+                ex);
+        }
+    }
+
+    private static async Task OpenAsync(
+        Mqtt311Client mqtt,
+        byte[] key,
+        string topic,
+        uint session,
+        Task accepted,
+        CancellationToken cancellationToken)
+    {
+        long deadline = Environment.TickCount64 + MqttTunnelProtocol.OpenTimeoutMs;
+        while (Environment.TickCount64 < deadline)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            byte[] frame = MqttTunnelProtocol.EncodeFrame(
+                key,
+                topic,
+                MqttTunnelProtocol.TypeOpen,
+                session,
+                0,
+                0,
+                ReadOnlySpan<byte>.Empty);
+            await mqtt.PublishAsync(topic, frame, cancellationToken).ConfigureAwait(false);
+
+            Task completed = await Task.WhenAny(
+                accepted,
+                Task.Delay(MqttTunnelProtocol.OpenRetryMs, cancellationToken))
+                .ConfigureAwait(false);
+            if (ReferenceEquals(completed, accepted))
+            {
+                await accepted.ConfigureAwait(false);
+                return;
+            }
+        }
+
+        throw new P2PProtocolException(
+            "mqtt_tunnel_open_timeout",
+            "MQTT 中继等待电脑响应超时。");
+    }
+}

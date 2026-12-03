@@ -10,6 +10,10 @@ public sealed class PresetWorkflowTests
     [InlineData("quick-enhance.json")]
     [InlineData("film-look.json")]
     [InlineData("print-4k.json")]
+    [InlineData("portrait-enhance.json")]
+    [InlineData("landscape-hdr.json")]
+    [InlineData("document-ocr.json")]
+    [InlineData("watermark-clean-2x.json")]
     public void Preset_LoadsAndValidatesAgainstDefaultRegistry(string fileName)
     {
         string path = Path.Combine(TestData.WorkflowsDirectory, fileName);

@@ -1,0 +1,34 @@
+{
+  "name": "文档 OCR 提取",
+  "description": "识别图片文字并输出独立 docx 文档，同时保留一份原图副本；文档输出与图片输出互不依赖。",
+  "nodes": [
+    {
+      "id": "load",
+      "type": "load",
+      "params": {}
+    },
+    {
+      "id": "ocr",
+      "type": "ocrDocument",
+      "params": {
+        "language": "zh-Hans",
+        "format": "docx",
+        "suffix": "_ocr",
+        "includeCoordinates": false
+      }
+    },
+    {
+      "id": "save",
+      "type": "save",
+      "params": {
+        "format": "jpeg",
+        "quality": 92,
+        "suffix": "_ocr"
+      }
+    }
+  ],
+  "edges": [
+    ["load", "ocr"],
+    ["ocr", "save"]
+  ]
+}

@@ -1,5 +1,6 @@
 import { BusinessError } from '@kit.BasicServicesKit';
 import { socket } from '@kit.NetworkKit';
+import { withTimeout } from './Async';
 import { utf8Decode, utf8Encode } from './P2pProtocol';
 
 /**
@@ -9,6 +10,7 @@ import { utf8Decode, utf8Encode } from './P2pProtocol';
  */
 export class Mqtt311Client {
   private tcp: socket.TCPSocket | null = null;
+  private tls: socket.TLSSocket | null = null;
   private buffer: Uint8Array = new Uint8Array(16 * 1024);
   private readOffset: number = 0;
   private writeOffset: number = 0;
@@ -24,19 +26,18 @@ export class Mqtt311Client {
   private packetId: number = 0;
 
   isOpen(): boolean {
-    return !this.closed && this.tcp !== null;
+    return !this.closed && (this.tcp !== null || this.tls !== null);
   }
 
   async connect(host: string, port: number, clientId: string,
-    timeoutMs: number): Promise<void> {
+    timeoutMs: number, useTls: boolean = false,
+    skipTlsValidation: boolean = false): Promise<void> {
     // 同一个客户端对象可重试另一个 broker：重置上一次失败留下的状态。
     this.closed = false;
     this.errorText = '';
     this.readOffset = 0;
     this.writeOffset = 0;
     this.sendChain = Promise.resolve();
-    const tcp: socket.TCPSocket = socket.constructTCPSocketInstance();
-    this.tcp = tcp;
     const messageHandler = (info: socket.SocketMessageInfo): void => {
       this.handleMessage(info);
     };
@@ -55,24 +56,58 @@ export class Mqtt311Client {
     this.messageHandler = messageHandler;
     this.closeHandler = closeHandler;
     this.errorHandler = errorHandler;
-    tcp.on('message', messageHandler);
-    tcp.on('close', closeHandler);
-    tcp.on('error', errorHandler);
     const isIpv6 = host.indexOf(':') >= 0;
-    try {
-      await tcp.bind({ address: isIpv6 ? '::' : '0.0.0.0', family: isIpv6 ? 2 : 1, port: 0 });
-    } catch (err) {
-      // connect 会隐式绑定。
-    }
-    try {
-      await tcp.connect({
-        address: { address: host, family: isIpv6 ? 2 : 1, port: port },
-        timeout: timeoutMs
-      });
-    } catch (err) {
-      this.closed = true;
-      await this.close();
-      throw new Error(`无法连接 MQTT 信令服务器：${messageOf(err as Error)}`);
+    if (useTls) {
+      const tls: socket.TLSSocket = socket.constructTLSSocketInstance();
+      this.tls = tls;
+      tls.on('message', messageHandler);
+      tls.on('close', closeHandler);
+      tls.on('error', errorHandler);
+      try {
+        await tls.bind({ address: isIpv6 ? '::' : '0.0.0.0', family: isIpv6 ? 2 : 1, port: 0 });
+      } catch (err) {
+        // connect 会隐式绑定。
+      }
+      const secureOptions: socket.TLSSecureOptions = {};
+      // HarmonyOS TLSSocket 没有独立的 SNI 参数；用解析后的 IP 连接时证书主机名
+      // 无法匹配。MQTT 载荷本身已由信令/隧道层 AES-GCM 端到端加密，这里跳过
+      // 传输层证书校验以换取可用性（不用于任何明文业务）。
+      secureOptions.skipRemoteValidation = skipTlsValidation;
+      try {
+        await withTimeout<void>(
+          tls.connect({
+            address: { address: host, family: isIpv6 ? 2 : 1, port: port },
+            secureOptions: secureOptions
+          }),
+          timeoutMs,
+          '无法连接 MQTT TLS 服务器'
+        );
+      } catch (err) {
+        this.closed = true;
+        await this.close();
+        throw new Error(`无法连接 MQTT TLS 服务器：${messageOf(err as Error)}`);
+      }
+    } else {
+      const tcp: socket.TCPSocket = socket.constructTCPSocketInstance();
+      this.tcp = tcp;
+      tcp.on('message', messageHandler);
+      tcp.on('close', closeHandler);
+      tcp.on('error', errorHandler);
+      try {
+        await tcp.bind({ address: isIpv6 ? '::' : '0.0.0.0', family: isIpv6 ? 2 : 1, port: 0 });
+      } catch (err) {
+        // connect 会隐式绑定。
+      }
+      try {
+        await tcp.connect({
+          address: { address: host, family: isIpv6 ? 2 : 1, port: port },
+          timeout: timeoutMs
+        });
+      } catch (err) {
+        this.closed = true;
+        await this.close();
+        throw new Error(`无法连接 MQTT 信令服务器：${messageOf(err as Error)}`);
+      }
     }
 
     await this.sendPacket(buildConnect(clientId));
@@ -224,14 +259,19 @@ export class Mqtt311Client {
     if (this.closed) {
       throw new Error(this.errorText.length > 0 ? this.errorText : 'MQTT 连接已关闭');
     }
+    const tls: socket.TLSSocket | null = this.tls;
     const tcp: socket.TCPSocket | null = this.tcp;
-    if (tcp === null) {
+    if (tls === null && tcp === null) {
       throw new Error('MQTT 连接未建立');
     }
     const buffer = new ArrayBuffer(bytes.length);
     new Uint8Array(buffer).set(bytes);
     try {
-      await tcp.send({ data: buffer });
+      if (tls !== null) {
+        await tls.send({ data: buffer });
+      } else if (tcp !== null) {
+        await tcp.send({ data: buffer });
+      }
     } catch (err) {
       this.closed = true;
       this.errorText = `MQTT 发送失败：${messageOf(err as Error)}`;
@@ -340,6 +380,35 @@ export class Mqtt311Client {
     if (this.pingTimer >= 0) {
       clearInterval(this.pingTimer);
       this.pingTimer = -1;
+    }
+    const tls: socket.TLSSocket | null = this.tls;
+    this.tls = null;
+    if (tls !== null) {
+      const messageHandler = this.messageHandler;
+      const closeHandler = this.closeHandler;
+      const errorHandler = this.errorHandler;
+      try {
+        if (messageHandler !== null) {
+          tls.off('message', messageHandler);
+        }
+      } catch (err) {
+      }
+      try {
+        if (closeHandler !== null) {
+          tls.off('close', closeHandler);
+        }
+      } catch (err) {
+      }
+      try {
+        if (errorHandler !== null) {
+          tls.off('error', errorHandler);
+        }
+      } catch (err) {
+      }
+      try {
+        await tls.close();
+      } catch (err) {
+      }
     }
     const tcp: socket.TCPSocket | null = this.tcp;
     this.tcp = null;

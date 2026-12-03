@@ -26,6 +26,7 @@ import {
   tryDecryptSignal
 } from './P2PSignalCrypto';
 import { Mqtt311Client } from './Mqtt311Client';
+import { MqttBrokerPair, MqttBrokerRacer } from './MqttBrokerRacer';
 import {
   buildStunBindingRequest,
   isStunMessage,
@@ -58,9 +59,6 @@ function isUsableLanIpv4(ip: string): boolean {
 }
 
 const TAG: string = 'UdpP2pConnector';
-const MQTT_HOST: string = 'broker-cn.emqx.io';
-const MQTT_PORT: number = 1883;
-const MQTT_ALTERNATE_HOST: string = 'test.mosquitto.org';
 const STUN_SERVER_TIMEOUT_MS: number = 800;
 const STUN_TOTAL_TIMEOUT_MS: number = 2600;
 const SIGNAL_WAIT_MS: number = 9000;
@@ -244,34 +242,23 @@ export class UdpP2pConnector {
     if (deviceId.length !== 32) {
       throw new Error('缺少设备标识，无法使用公共信令');
     }
-    const mqtt = new Mqtt311Client();
-    this.mqtt = mqtt;
-    const clientId = `lumacraft-phone-${await randomBytesHex(4)}`;
-    const hosts: string[] = [MQTT_HOST, 'broker.codenow.cn', 'broker.emqx.io', 'broker.hivemq.com', MQTT_ALTERNATE_HOST];
-    let lastError: Error | null = null;
-    for (let i = 0; i < hosts.length; i++) {
-      try {
-        const ip = await resolveHostIpv4(hosts[i]);
-        if (ip.length === 0) {
-          continue;
-        }
-        await mqtt.connect(ip, MQTT_PORT, clientId, 6000);
-        await mqtt.subscribe([signalTopic(deviceId)], 6000);
-        mqtt.startReadLoop((topic: string, payload: Uint8Array): void => {
-          this.handleSignal(topic, payload).catch((err: Error): void => {
-            Logger.warn(`处理信令失败：${err.message}`);
-          });
-        });
-        this.token.throwIfCancelled();
-        await this.publishCandidates();
-        return;
-      } catch (err) {
-        lastError = err as Error;
-        await mqtt.close();
+    const pair: MqttBrokerPair = await MqttBrokerRacer.connect(
+      'lumacraft-phone',
+      [signalTopic(deviceId)],
+      this.token,
+      (message: string): void => {
+        Logger.info(message);
       }
-    }
-    this.mqtt = null;
-    throw new Error(`公共 MQTT 信令不可用${lastError !== null ? `：${lastError.message}` : ''}`);
+    );
+    const mqtt = pair.client;
+    this.mqtt = mqtt;
+    mqtt.startReadLoop((topic: string, payload: Uint8Array): void => {
+      this.handleSignal(topic, payload).catch((err: Error): void => {
+        Logger.warn(`处理信令失败：${err.message}`);
+      });
+    });
+    this.token.throwIfCancelled();
+    await this.publishCandidates();
   }
 
   private async publishCandidates(): Promise<void> {
@@ -585,23 +572,6 @@ export class UdpP2pConnector {
       });
     }
   }
-}
-
-async function resolveHostIpv4(host: string): Promise<string> {
-  if (isValidIpv4(host)) {
-    return host;
-  }
-  try {
-    const addresses = await connection.getAddressesByName(host);
-    for (let i = 0; i < addresses.length; i++) {
-      if (isValidIpv4(addresses[i].address)) {
-        return addresses[i].address;
-      }
-    }
-  } catch (err) {
-    // 解析失败。
-  }
-  return '';
 }
 
 function hexBytes(hex: string): Uint8Array {

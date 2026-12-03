@@ -21,6 +21,7 @@ public sealed class LamaInpainter : IDisposable
     private readonly string _modelPath;
     private readonly bool _preferCuda;
     private readonly int _maxSide;
+    private readonly Action<string>? _log;
     private readonly object _sync = new();
     private InferenceSession? _session;
     private string _inputName = "input";
@@ -29,11 +30,19 @@ public sealed class LamaInpainter : IDisposable
     private string? _fallbackReason;
     private bool _disposed;
 
-    public LamaInpainter(string modelPath, bool preferCuda, int maxSide)
+    public LamaInpainter(string modelPath, bool preferCuda, int maxSide,
+        Action<string>? log = null)
     {
         _modelPath = modelPath;
         _preferCuda = preferCuda;
         _maxSide = Math.Clamp(maxSide, 512, 4096);
+        _log = log;
+    }
+
+    /// <summary>提前初始化会话，让调用方能在推理开始前记录 CUDA/CPU 与回退原因。</summary>
+    public void Prepare()
+    {
+        EnsureSession();
     }
 
     public bool IsCudaActive
@@ -61,7 +70,15 @@ public sealed class LamaInpainter : IDisposable
         int sourceWidth = image.Width;
         int sourceHeight = image.Height;
 
-        double scale = Math.Min(1.0, _maxSide / (double)Math.Max(sourceWidth, sourceHeight));
+        // CPU 回退时把最长边进一步压到 1024：LaMa 在 CPU 上 2048px 可能跑数分钟，
+        // 用户会误以为卡死。CUDA 下保持用户设置。
+        int effectiveMaxSide = _cudaActive ? _maxSide : Math.Min(_maxSide, 1024);
+        if (!_cudaActive && _maxSide > 1024)
+        {
+            _log?.Invoke($"LaMa 使用 CPU，最长边从 {_maxSide}px 限制为 1024px 以控制耗时。");
+        }
+
+        double scale = Math.Min(1.0, effectiveMaxSide / (double)Math.Max(sourceWidth, sourceHeight));
         int workWidth = Math.Max(32, (int)Math.Round(sourceWidth * scale / 32.0) * 32);
         int workHeight = Math.Max(32, (int)Math.Round(sourceHeight * scale / 32.0) * 32);
         using SKBitmap resized = (workWidth == sourceWidth && workHeight == sourceHeight)
@@ -85,8 +102,10 @@ public sealed class LamaInpainter : IDisposable
 
         cancellationToken.ThrowIfCancellationRequested();
         var tensor = new DenseTensor<float>(tensorData, [1, 4, workHeight, workWidth]);
+        _log?.Invoke($"LaMa 开始推理：{(_cudaActive ? "CUDA" : "CPU")}，{workWidth}×{workHeight}。");
         using var results = session.Run(
             [NamedOnnxValue.CreateFromTensor(_inputName, tensor)]);
+        _log?.Invoke("LaMa 推理完成。");
         cancellationToken.ThrowIfCancellationRequested();
 
         float[] output = results[0].AsTensor<float>().ToArray();

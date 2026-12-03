@@ -1,0 +1,55 @@
+{
+  "name": "去水印 · 2x 超分",
+  "description": "自动定位右下角/OCR 文字水印并用 LaMa 修复，再 2x 超分和轻锐化。适合平台导出图清理。",
+  "nodes": [
+    {
+      "id": "load",
+      "type": "load",
+      "params": {}
+    },
+    {
+      "id": "watermark",
+      "type": "watermarkRemoval",
+      "params": {
+        "model": "lama-inpaint-fp16",
+        "maskMode": "auto",
+        "maxSide": 1280,
+        "preferCuda": true,
+        "padding": 8,
+        "feather": 8
+      }
+    },
+    {
+      "id": "upscale",
+      "type": "upscale",
+      "params": {
+        "model": "realesrgan-x4plus-fp16",
+        "scale": 2,
+        "tileSize": 256,
+        "tileOverlap": 16
+      }
+    },
+    {
+      "id": "sharpen",
+      "type": "sharpen",
+      "params": {
+        "amount": 0.5
+      }
+    },
+    {
+      "id": "save",
+      "type": "save",
+      "params": {
+        "format": "jpeg",
+        "quality": 92,
+        "suffix": "_clean2x"
+      }
+    }
+  ],
+  "edges": [
+    ["load", "watermark"],
+    ["watermark", "upscale"],
+    ["upscale", "sharpen"],
+    ["sharpen", "save"]
+  ]
+}

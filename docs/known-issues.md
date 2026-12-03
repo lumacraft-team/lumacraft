@@ -48,10 +48,11 @@
 | 人像美化 | 轻量 | 肤色掩膜 + 模糊混合 + 提亮/暖肤，不做五官重塑；专业人像修图列为后续 |
 | 拍摄信息 | EXIF + 旁车 | Android 写入 EXIF UserComment（LC_META）；鸿蒙受媒体库限制写沙箱旁车并支持分享导出；GPS 需用户授权 |
 | 蓝牙 / 局域网互传 | 已实现（三端 P2P v2） | Android/Windows 已实测配对、免配对重连、手动/自动上传；新增 AES-256-GCM 分片 P2P、BLE 免码配对、远程中继与电脑处理回传；Harmony 已移植并通过构建。BLE/中继需硬件/真实公网节点验证；无服务器 NAT 穿透不在范围内 |
-| P2P 跨网络直连 | 已实现（v1.1.3 第二阶段） | 顺序：LAN/IPv6 TCP → 公共 STUN + 公共 MQTT 信令 + UDP 打洞 + LCU2 可靠流 → 中继。对称 NAT/CGNAT 打洞可能失败并回退中继；真实双网络验收仍待执行，见 `docs/p2p-v3-phase2.md` |
+| P2P 跨网络直连 | 已实现（v1.1.3 第二阶段） | 顺序：LAN/IPv6 TCP → 公共 STUN + 公共 MQTT 信令 + UDP 打洞 + LCU2 可靠流 → 自建中继 → 公共 MQTT 小文件中继（LCT1）。对称 NAT/CGNAT 打洞可能失败；真实双网络验收仍待执行，见 `docs/p2p-v3-phase2.md`、`docs/mqtt-tunnel.md` |
+| MQTT 小文件中继 | 已实现（三端） | 公共 broker、TLS 8883 优先、4 KiB 分片、8 帧窗口、累计 ACK、1.2 秒重传；电脑同时连接全部可达 broker，手机并行竞速，失败等待约 20 秒；单会话上限 8 MiB，速度通常几十 KB/s，只适合小图；部分网络仍可能同时封 8883/1883 |
 | P2P 跨网段发现 | 已实现（v1.1.4） | 排除 `198.18.0.0/15` fake-IP，信令返回全部真实 IPv4/HTTP/P2P 端口；广播不可达时用加密 MQTT `discover`/`endpoints` 自动发现；需电脑 Studio 在线且设备已配对 |
 | CUDA 推理 | 已实现（v1.2.0） | 自动查找 `LUMACRAFT_CUDA_DIR`、用户运行库、便携 `cuda`、`CUDA_PATH`、系统 cuDNN 9；内嵌 ORT 1.32 按 CUDA 13 + cuDNN 9 构建，其他环境回退 CPU。`windows/scripts/install-cuda-runtime.ps1` 可安装匹配 cuDNN |
-| AI 去水印 | 已实现（v1.2.0） | LaMa ONNX，掩膜模式 corner/bottom/rect/ocr/auto；模型可选下载（Apache-2.0，训练数据商用授权需自行评估）；自动掩膜是启发式，复杂全屏水印需手动矩形 |
+| AI 去水印 | 已实现（v1.2.2 强化） | LaMa ONNX，掩膜模式 corner/bottom/rect/ocr/auto；运行前日志显示 CUDA/CPU 与工作尺寸；CPU 回退时最长边自动限制为 1024px，避免长时间无响应；默认最长边 1280。模型可选下载（Apache-2.0，训练数据商用授权需自行评估）；自动掩膜是启发式，复杂全屏水印需手动矩形 |
 | OCR 文字提取 | 已实现（v1.2.0，Windows） | Windows.Media.Ocr，输出独立 txt/md/docx；依赖系统 OCR 语言包，复杂版式/竖排/手写准确率取决于系统引擎；移动端未接入 |
 | 端侧人脸/场景识别 | 已实现（实验性） | Android 系统 FaceDetector + dHash/16×16 embedding，严格过滤截图/卡通/贴纸；新增 game/游戏/录屏路径与“屏幕比例+无相机 EXIF”过滤，避免游戏角色/CG 入人物小类；阈值 16/0.34/0.21、自动合并 0.18、每人 12 个代表特征，Harmony 已对齐。仍是轻量特征而非专用人脸 embedding 模型，姿态/遮挡差异大时同一人仍可能拆组；非身份识别 |
 | 手机相机 AI 自动滤镜 | 已实现（v1.1.2 升级） | Android/Harmony 均在拍摄后按全部可用相机参数/EXIF 执行降噪、高光保护、白平衡、锐化、清晰度、输出曲线与场景 LUT，另存 `_AI` 增强副本；Android 预览端负责实时场景采样。场景分类是端侧统计规则，非大模型；Harmony 无公开内参/畸变系数，镜头畸变阶段跳过 |
@@ -71,7 +72,7 @@
 | FFmpeg | 需本机可用 | 自动定位/可选下载；未找到时 UI 给出安装指引；仅以外部进程调用 |
 | 剪映集成 | 文件级 | 无官方 API，仅导出目录 + 唤起 + 剪贴板，不注入进程 |
 | 局域网接收 | 已实现 | HTTP v1 上传 + P2P v2 加密分片接收；手机可指定电脑工作流处理并回传结果 |
-| P2P 远程中继 | 需自建 | 仓库提供 LumaCraft.Relay 控制台与协议；公网部署、限流、TLS 外层需自行配置；不承诺公共节点 SLA |
+| P2P 远程中继 | 需自建 | 仓库提供 LumaCraft.Relay 控制台与协议；公网部署、限流、TLS 外层需自行配置；不承诺公共节点 SLA。无自建中继时可回退公共 MQTT 小文件中继（LCT1，8 MiB 上限） |
 | Windows 调色全局强度 | 近似 | 全局强度会缩放色轮/主调色、曲线、LUT、锐化、降噪、超分，并用 colorAdjust 节点 strength 混合；不是逐像素后处理混合 |
 
 ## 后端

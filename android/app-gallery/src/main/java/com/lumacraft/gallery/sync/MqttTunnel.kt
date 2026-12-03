@@ -1,0 +1,631 @@
+package com.lumacraft.gallery.sync
+
+import android.util.Log
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.GeneralSecurityException
+import java.security.SecureRandom
+import java.util.TreeMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * LCT1：公共 MQTT broker 上的“小文件中继”隧道（Android 侧）。
+ *
+ * 当局域网、IPv6、UDP 打洞、自建中继都不可用时，通过公共 MQTT 转发字节，
+ * 让现有 LCP2 握手与文件帧照常运行。
+ *
+ * - 方向主题：.../lct1/up（手机→电脑）、.../lct1/down（电脑→手机）；
+ * - 整帧 AES-256-GCM，密钥由 p2pKey 派生，broker 只能看到密文；
+ * - 4 KiB 分片、8 帧窗口、累计 ACK、1.2 秒超时重传；
+ * - 只适合小图：单会话上限 8 MiB，速度受公共 broker 限制。
+ */
+object MqttTunnelProtocol {
+    const val MAX_FRAME_PAYLOAD = 4096
+    const val WINDOW_FRAMES = 8
+    const val MAX_SESSION_BYTES = 8 * 1024 * 1024
+    const val MAX_FRAME_BYTES = 4 + 1 + 12 + 15 + MAX_FRAME_PAYLOAD + 16
+    const val MAX_RETRIES = 8
+    const val OPEN_RETRY_MS = 1200L
+    const val OPEN_TIMEOUT_MS = 9000L
+    const val RETRANSMIT_TIMEOUT_MS = 1200L
+
+    const val TYPE_OPEN: Int = 1
+    const val TYPE_OPEN_ACK: Int = 2
+    const val TYPE_DATA: Int = 3
+    const val TYPE_ACK: Int = 4
+    const val TYPE_FIN: Int = 5
+    const val TYPE_RESET: Int = 6
+
+    fun upTopic(deviceId: String): String =
+        "lumacraft/p2p/v3/${deviceId.lowercase()}/lct1/up"
+
+    fun downTopic(deviceId: String): String =
+        "lumacraft/p2p/v3/${deviceId.lowercase()}/lct1/down"
+
+    fun deriveKey(p2pKeyHex: String): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(SyncProtocol.hexToBytesStrict(p2pKeyHex), "HmacSHA256"))
+        return mac.doFinal("LumaCraft-P2P-Mqtt-Tunnel-Key-v1".toByteArray(Charsets.UTF_8))
+    }
+
+    fun encodeFrame(
+        key: ByteArray,
+        topic: String,
+        type: Int,
+        session: Int,
+        seq: Int,
+        ack: Int,
+        payload: ByteArray
+    ): ByteArray {
+        require(payload.size <= MAX_FRAME_PAYLOAD) { "payload too large" }
+        val body = ByteBuffer.allocate(15 + payload.size).order(ByteOrder.BIG_ENDIAN)
+        body.put(type.toByte())
+        body.putInt(session)
+        body.putInt(seq)
+        body.putInt(ack)
+        body.putShort(payload.size.toShort())
+        body.put(payload)
+        val nonce = ByteArray(12)
+        SecureRandom().nextBytes(nonce)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.ENCRYPT_MODE,
+            SecretKeySpec(key, "AES"),
+            GCMParameterSpec(128, nonce)
+        )
+        cipher.updateAAD("$topic|1".toByteArray(Charsets.UTF_8))
+        val ciphertext = cipher.doFinal(body.array())
+        val frame = ByteArray(4 + 1 + 12 + ciphertext.size)
+        frame[0] = 'L'.code.toByte()
+        frame[1] = 'C'.code.toByte()
+        frame[2] = 'T'.code.toByte()
+        frame[3] = '1'.code.toByte()
+        frame[4] = 1
+        System.arraycopy(nonce, 0, frame, 5, 12)
+        System.arraycopy(ciphertext, 0, frame, 17, ciphertext.size)
+        return frame
+    }
+
+    fun decodeFrame(
+        key: ByteArray,
+        topic: String,
+        frame: ByteArray
+    ): MqttTunnelFrame? {
+        if (frame.size < 4 + 1 + 12 + 15 + 16 ||
+            frame.size > MAX_FRAME_BYTES ||
+            frame[0] != 'L'.code.toByte() ||
+            frame[1] != 'C'.code.toByte() ||
+            frame[2] != 'T'.code.toByte() ||
+            frame[3] != '1'.code.toByte() ||
+            frame[4] != 1.toByte()
+        ) {
+            return null
+        }
+        val nonce = frame.copyOfRange(5, 17)
+        val ciphertext = frame.copyOfRange(17, frame.size)
+        val plaintext = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec(key, "AES"),
+                GCMParameterSpec(128, nonce)
+            )
+            cipher.updateAAD("$topic|1".toByteArray(Charsets.UTF_8))
+            cipher.doFinal(ciphertext)
+        } catch (e: GeneralSecurityException) {
+            return null
+        }
+        if (plaintext.size < 15) return null
+        val buffer = ByteBuffer.wrap(plaintext).order(ByteOrder.BIG_ENDIAN)
+        val type = buffer.get().toInt() and 0xFF
+        val session = buffer.int
+        val seq = buffer.int
+        val ack = buffer.int
+        val length = buffer.short.toInt() and 0xFFFF
+        if (type < TYPE_OPEN || type > TYPE_RESET ||
+            length > MAX_FRAME_PAYLOAD || plaintext.size != 15 + length
+        ) {
+            return null
+        }
+        val payload = ByteArray(length)
+        buffer.get(payload)
+        return MqttTunnelFrame(type, session, seq, ack, payload)
+    }
+}
+
+data class MqttEndpoint(val host: String, val port: Int, val useTls: Boolean) {
+    override fun toString(): String =
+        "${if (useTls) "mqtts" else "mqtt"}://$host:$port"
+}
+
+object MqttEndpoints {
+    /** TLS 组先并行尝试；全部失败后再并行尝试明文 1883。 */
+    val default: List<MqttEndpoint> = listOf(
+        MqttEndpoint("broker-cn.emqx.io", 8883, true),
+        MqttEndpoint("broker.emqx.io", 8883, true),
+        MqttEndpoint("broker-cn.emqx.io", 1883, false),
+        MqttEndpoint("broker.codenow.cn", 1883, false)
+    )
+}
+
+/**
+ * 公共 broker 竞速：同一组内全部并行连接+订阅，第一个 SUBACK 胜出。
+ * 避免 5 个 broker 串行等待，把跨网络失败时间从几分钟压到约 20 秒。
+ */
+object MqttBrokerRacer {
+    private sealed class RaceResult {
+        class Win(val client: Mqtt311Client, val endpoint: MqttEndpoint) : RaceResult()
+        object Fail : RaceResult()
+    }
+
+    fun connect(
+        clientPrefix: String,
+        topics: List<String>,
+        log: (String) -> Unit = {}
+    ): Pair<Mqtt311Client, MqttEndpoint> {
+        val tls = MqttEndpoints.default.filter { it.useTls }
+        val plain = MqttEndpoints.default.filter { !it.useTls }
+        val winner = race(clientPrefix, topics, tls)
+            ?: race(clientPrefix, topics, plain)
+            ?: throw IOException("公共 MQTT 信令不可用：TLS 8883 与明文 1883 均失败")
+        log("MQTT 已连接（${winner.second}）")
+        return winner
+    }
+
+    private fun race(
+        clientPrefix: String,
+        topics: List<String>,
+        endpoints: List<MqttEndpoint>
+    ): Pair<Mqtt311Client, MqttEndpoint>? {
+        if (endpoints.isEmpty()) return null
+        // LinkedBlockingQueue 不允许 null：失败也必须投递一个非空哨兵，
+        // 否则 worker 线程会抛 NullPointerException 并直接杀掉进程。
+        val results = LinkedBlockingQueue<RaceResult>()
+        val stop = AtomicBoolean(false)
+
+        for (endpoint in endpoints) {
+            thread(name = "LumaCraft-MQTT-race", isDaemon = true) {
+                if (stop.get()) {
+                    results.put(RaceResult.Fail)
+                    return@thread
+                }
+                val client = Mqtt311Client()
+                try {
+                    client.connect(
+                        endpoint.host,
+                        endpoint.port,
+                        "$clientPrefix-${SyncProtocol.randomHex(4)}",
+                        8000,
+                        endpoint.useTls
+                    )
+                    client.subscribe(topics, 8000)
+                    if (stop.compareAndSet(false, true)) {
+                        results.put(RaceResult.Win(client, endpoint))
+                    } else {
+                        client.close()
+                        results.put(RaceResult.Fail)
+                    }
+                } catch (e: Exception) {
+                    Log.i("MqttBrokerRacer", "$endpoint 连接失败：${e.message}")
+                    client.close()
+                    results.put(RaceResult.Fail)
+                }
+            }
+        }
+
+        var remaining = endpoints.size
+        val deadline = System.currentTimeMillis() + 12_000
+        while (remaining > 0) {
+            val waitMs = (deadline - System.currentTimeMillis()).coerceAtLeast(1)
+            val result = try {
+                results.poll(waitMs, TimeUnit.MILLISECONDS)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            } ?: break
+            remaining--
+            if (result is RaceResult.Win) {
+                stop.set(true)
+                return result.client to result.endpoint
+            }
+        }
+        stop.set(true)
+        return null
+    }
+}
+
+data class MqttTunnelFrame(
+    val type: Int,
+    val session: Int,
+    val seq: Int,
+    val ack: Int,
+    val payload: ByteArray
+)
+
+/** 发布能力；测试可注入内存实现，生产使用 Mqtt311Client。 */
+interface MqttPublisher {
+    fun publish(topic: String, payload: ByteArray)
+
+    fun close()
+}
+
+/** 把 MQTT 报文伪装成可靠字节流，供 [SecureP2pClient] 的 LCP2 帧层使用。 */
+class MqttTunnelStream(
+    private val mqtt: MqttPublisher,
+    private val sendTopic: String,
+    private val recvTopic: String,
+    private val key: ByteArray,
+    val session: Int,
+    private val onFault: (String) -> Unit = {}
+) : java.io.Closeable {
+
+    private class Segment(val data: ByteArray, var lastSentMs: Long, var retries: Int = 0)
+
+    private val readQueue = LinkedBlockingQueue<ByteArray>(64)
+    private val eof = ByteArray(0)
+    private val unacked = TreeMap<Int, Segment>()
+    private val outOfOrder = TreeMap<Int, ByteArray>()
+    private val window = Semaphore(MqttTunnelProtocol.WINDOW_FRAMES)
+    private val stateLock = Any()
+    private val closed = AtomicBoolean(false)
+    private val faultRef = AtomicReference<IOException?>(null)
+    private val timer: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "LumaCraft-MqttTunnel").apply { isDaemon = true }
+        }
+    private var currentRead: ByteArray? = null
+    private var currentReadOffset = 0
+    private var sendNext = 0
+    private var recvNext = 0
+    private var finOffset: Int? = null
+    private var remoteFin = false
+    private var sentFin = false
+    private var lastFinSentMs = 0L
+    private var finRetries = 0
+
+    init {
+        timer.scheduleAtFixedRate({ tick() }, 200, 200, TimeUnit.MILLISECONDS)
+    }
+
+    fun handleFrame(frame: MqttTunnelFrame) {
+        if (frame.session != session) return
+        when (frame.type) {
+            MqttTunnelProtocol.TYPE_DATA -> handleData(frame.seq, frame.payload)
+            MqttTunnelProtocol.TYPE_ACK -> handleAck(frame.ack)
+            MqttTunnelProtocol.TYPE_FIN -> handleFin(frame.seq)
+            MqttTunnelProtocol.TYPE_RESET -> fault(
+                IOException("MQTT 中继被对方重置")
+            )
+        }
+    }
+
+    private fun handleData(seq: Int, payload: ByteArray) {
+        synchronized(stateLock) {
+            if (faultRef.get() != null || remoteFin) return
+            if (seq == recvNext) {
+                deliver(payload)
+                recvNext += payload.size
+                while (true) {
+                    val next = outOfOrder.remove(recvNext) ?: break
+                    deliver(next)
+                    recvNext += next.size
+                }
+            } else if (seq > recvNext) {
+                if (outOfOrder.size < 64 && !outOfOrder.containsKey(seq)) {
+                    outOfOrder[seq] = payload
+                }
+            }
+            if (recvNext > MqttTunnelProtocol.MAX_SESSION_BYTES) {
+                fault(IOException("MQTT 中继单次会话超过 8 MiB，已中止"))
+                return
+            }
+            val fin = finOffset
+            if (fin != null && recvNext >= fin && outOfOrder.isEmpty()) {
+                remoteFin = true
+                readQueue.offer(eof)
+            }
+        }
+        sendControl(MqttTunnelProtocol.TYPE_ACK, 0, recvNext)
+    }
+
+    private fun deliver(payload: ByteArray) {
+        if (!readQueue.offer(payload)) {
+            fault(IOException("MQTT 中继接收缓冲已满"))
+        }
+    }
+
+    private fun handleAck(ack: Int) {
+        var released = 0
+        synchronized(stateLock) {
+            while (true) {
+                val first = unacked.firstEntry() ?: break
+                if (first.key + first.value.data.size > ack) break
+                unacked.remove(first.key)
+                released++
+            }
+        }
+        repeat(released) { window.release() }
+    }
+
+    private fun handleFin(fin: Int) {
+        synchronized(stateLock) {
+            finOffset = fin
+            if (recvNext >= fin && outOfOrder.isEmpty()) {
+                remoteFin = true
+                readQueue.offer(eof)
+            }
+        }
+    }
+
+    private fun tick() {
+        if (closed.get()) return
+        val now = System.currentTimeMillis()
+        val resend = ArrayList<Pair<Int, ByteArray>>()
+        synchronized(stateLock) {
+            val iterator = unacked.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (now - entry.value.lastSentMs < MqttTunnelProtocol.RETRANSMIT_TIMEOUT_MS) {
+                    continue
+                }
+                if (entry.value.retries >= MqttTunnelProtocol.MAX_RETRIES) {
+                    fault(IOException("MQTT 中继重传失败，对端可能已离线"))
+                    return
+                }
+                entry.value.retries++
+                entry.value.lastSentMs = now
+                resend.add(entry.key to entry.value.data)
+            }
+        }
+        for ((seq, data) in resend) {
+            try {
+                sendData(seq, data)
+            } catch (e: IOException) {
+                fault(e)
+                return
+            }
+        }
+        if (sentFin && now - lastFinSentMs >= MqttTunnelProtocol.RETRANSMIT_TIMEOUT_MS) {
+            if (finRetries++ >= MqttTunnelProtocol.MAX_RETRIES) return
+            lastFinSentMs = now
+            sendControl(MqttTunnelProtocol.TYPE_FIN, sendNext, 0)
+        }
+    }
+
+    private fun sendData(seq: Int, payload: ByteArray) {
+        val frame = MqttTunnelProtocol.encodeFrame(
+            key, sendTopic, MqttTunnelProtocol.TYPE_DATA, session, seq, 0, payload
+        )
+        mqtt.publish(sendTopic, frame)
+    }
+
+    private fun sendControl(type: Int, seq: Int, ack: Int) {
+        try {
+            val frame = MqttTunnelProtocol.encodeFrame(
+                key, sendTopic, type, session, seq, ack, ByteArray(0)
+            )
+            mqtt.publish(sendTopic, frame)
+        } catch (e: Exception) {
+            // 连接已断：由读取方/tick 感知。
+        }
+    }
+
+    fun write(data: ByteArray, offset: Int, length: Int) {
+        if (closed.get()) throw IOException("MQTT 中继已关闭")
+        faultRef.get()?.let { throw it }
+        var cursor = offset
+        val end = offset + length
+        while (cursor < end) {
+            val size = minOf(MqttTunnelProtocol.MAX_FRAME_PAYLOAD, end - cursor)
+            val chunk = data.copyOfRange(cursor, cursor + size)
+            window.acquire()
+            faultRef.get()?.let {
+                window.release()
+                throw it
+            }
+            val seq: Int
+            synchronized(stateLock) {
+                seq = sendNext
+                sendNext += chunk.size
+                unacked[seq] = Segment(chunk, System.currentTimeMillis())
+            }
+            try {
+                sendData(seq, chunk)
+            } catch (e: IOException) {
+                fault(e)
+                throw e
+            }
+            cursor += size
+        }
+    }
+
+    fun read(): Int {
+        if (currentRead == null) {
+            val chunk = try {
+                readQueue.take()
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("MQTT 中继读取被中断", e)
+            }
+            if (chunk === eof || chunk.isEmpty()) {
+                faultRef.get()?.let { throw it }
+                return -1
+            }
+            currentRead = chunk
+            currentReadOffset = 0
+        }
+        val chunk = currentRead!!
+        val value = chunk[currentReadOffset].toInt() and 0xFF
+        currentReadOffset++
+        if (currentReadOffset >= chunk.size) {
+            currentRead = null
+            currentReadOffset = 0
+        }
+        return value
+    }
+
+    private fun fault(error: Exception) {
+        if (faultRef.compareAndSet(null, error as? IOException ?: IOException(error))) {
+            readQueue.offer(eof)
+            // 唤醒卡在窗口等待的写线程；流已失效，它们会读到 faultRef 后抛错。
+            try {
+                window.release(MqttTunnelProtocol.WINDOW_FRAMES)
+            } catch (ignored: Exception) {
+                // 忽略。
+            }
+            onFault(error.message ?: "MQTT 中继异常")
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        if (!remoteFin) {
+            sentFin = true
+            lastFinSentMs = System.currentTimeMillis()
+            sendControl(MqttTunnelProtocol.TYPE_FIN, sendNext, 0)
+        }
+        timer.shutdownNow()
+        try {
+            mqtt.close()
+        } catch (e: Exception) {
+            // 忽略。
+        }
+        readQueue.offer(eof)
+    }
+
+    fun inputStream(): InputStream = object : InputStream() {
+        override fun read(): Int = this@MqttTunnelStream.read()
+
+        // 半关闭不销毁整条隧道：由 SecureP2pClient.closeSocketOnly() 统一关闭。
+        override fun close() {}
+    }
+
+    fun outputStream(): OutputStream = object : OutputStream() {
+        override fun write(b: Int) {
+            write(byteArrayOf(b.toByte()), 0, 1)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            this@MqttTunnelStream.write(b, off, len)
+        }
+
+        override fun flush() {}
+
+        override fun close() {}
+    }
+}
+
+/**
+ * 手机侧发起 LCT1：由 [MqttBrokerRacer] 并行选出可用 broker，
+ * 再在该 broker 上重发 OPEN，直到电脑回 OPEN_ACK 或超时。
+ */
+object MqttTunnelConnector {
+    fun connect(
+        deviceId: String,
+        p2pKeyHex: String,
+        log: (String) -> Unit = {}
+    ): MqttTunnelStream {
+        if (deviceId.length != 32 || !SyncProtocol.isValidHex64(p2pKeyHex)) {
+            throw P2pConnectionException("MQTT 中继需要有效的设备 ID 与配对密钥")
+        }
+        val key = MqttTunnelProtocol.deriveKey(p2pKeyHex)
+        val upTopic = MqttTunnelProtocol.upTopic(deviceId)
+        val downTopic = MqttTunnelProtocol.downTopic(deviceId)
+
+        val (mqtt, endpoint) = try {
+            MqttBrokerRacer.connect("lumacraft-mt-ph", listOf(downTopic), log)
+        } catch (e: Exception) {
+            throw P2pConnectionException(
+                "公共 MQTT 中继不可用：${e.message ?: "所有 broker 均未响应"}",
+                e
+            )
+        }
+
+        var stream: MqttTunnelStream? = null
+        try {
+            val session = SecureRandom().nextInt().let { if (it == 0) 1 else it }
+            val accepted = CountDownLatch(1)
+            val rejected = AtomicReference<String?>(null)
+            val pending = ArrayList<MqttTunnelFrame>()
+
+            stream = MqttTunnelStream(
+                mqtt, upTopic, downTopic, key, session,
+                onFault = { message -> log(message) }
+            )
+            val tunnel = stream
+            mqtt.startReadLoop { topic, payload ->
+                if (topic != downTopic) return@startReadLoop
+                val frame = MqttTunnelProtocol.decodeFrame(key, topic, payload)
+                    ?: return@startReadLoop
+                if (frame.session != session) return@startReadLoop
+                when (frame.type) {
+                    MqttTunnelProtocol.TYPE_OPEN_ACK -> accepted.countDown()
+                    MqttTunnelProtocol.TYPE_RESET -> {
+                        rejected.set("电脑拒绝建立 MQTT 中继会话")
+                        accepted.countDown()
+                    }
+                    else -> synchronized(pending) {
+                        if (accepted.count > 0L) {
+                            if (pending.size < 32) pending.add(frame)
+                        } else {
+                            tunnel.handleFrame(frame)
+                        }
+                    }
+                }
+            }
+
+            val deadline = System.currentTimeMillis() + MqttTunnelProtocol.OPEN_TIMEOUT_MS
+            while (System.currentTimeMillis() < deadline) {
+                if (accepted.count == 0L) break
+                val open = MqttTunnelProtocol.encodeFrame(
+                    key, upTopic, MqttTunnelProtocol.TYPE_OPEN, session, 0, 0, ByteArray(0)
+                )
+                mqtt.publish(upTopic, open)
+                if (accepted.await(MqttTunnelProtocol.OPEN_RETRY_MS, TimeUnit.MILLISECONDS)) {
+                    break
+                }
+            }
+            if (accepted.count != 0L) {
+                throw P2pConnectionException("MQTT 中继等待电脑响应超时")
+            }
+            rejected.get()?.let { throw P2pConnectionException(it) }
+
+            synchronized(pending) {
+                for (frame in pending) tunnel.handleFrame(frame)
+                pending.clear()
+            }
+            log("MQTT 小文件中继已连接（$endpoint）")
+            return tunnel
+        } catch (e: Exception) {
+            try {
+                stream?.close()
+            } catch (ignored: Exception) {
+                // 忽略。
+            }
+            try {
+                mqtt.close()
+            } catch (ignored: Exception) {
+                // 忽略。
+            }
+            throw if (e is P2pConnectionException) e else P2pConnectionException(
+                "MQTT 中继建立失败（$endpoint）：${e.message ?: "未知错误"}",
+                e
+            )
+        }
+    }
+}

@@ -1,0 +1,94 @@
+{
+  "name": "人像自动增强",
+  "description": "去水印 → 降噪 → 2x 超分 → 肤色/色轮 → 高光阴影 → 轻锐化。适合人像照片一键出片；模型缺失时对应节点自动回退原图。",
+  "nodes": [
+    {
+      "id": "load",
+      "type": "load",
+      "params": {}
+    },
+    {
+      "id": "watermark",
+      "type": "watermarkRemoval",
+      "params": {
+        "model": "lama-inpaint-fp16",
+        "maskMode": "auto",
+        "maxSide": 1280,
+        "preferCuda": true,
+        "padding": 8,
+        "feather": 8
+      }
+    },
+    {
+      "id": "denoise",
+      "type": "denoise",
+      "params": {
+        "model": "nafnet-denoise-sidd-w64",
+        "strength": 0.35,
+        "tileSize": 256,
+        "tileOverlap": 16,
+        "preferCuda": true
+      }
+    },
+    {
+      "id": "upscale",
+      "type": "upscale",
+      "params": {
+        "model": "realesrgan-x4plus-fp16",
+        "scale": 2,
+        "tileSize": 256,
+        "tileOverlap": 16
+      }
+    },
+    {
+      "id": "wheels",
+      "type": "colorWheels",
+      "params": {
+        "temperature": 0.06,
+        "tint": 0.02,
+        "exposure": 0.05,
+        "contrast": 0.08,
+        "saturation": 0.06,
+        "liftMaster": 0.02,
+        "gammaMaster": 0.03,
+        "gainMaster": 0.02
+      }
+    },
+    {
+      "id": "detail",
+      "type": "colorAdjust",
+      "params": {
+        "highlights": -0.12,
+        "shadows": 0.15,
+        "vibrance": 0.12,
+        "clarity": 0.1,
+        "vignette": -0.05
+      }
+    },
+    {
+      "id": "sharpen",
+      "type": "sharpen",
+      "params": {
+        "amount": 0.6
+      }
+    },
+    {
+      "id": "save",
+      "type": "save",
+      "params": {
+        "format": "jpeg",
+        "quality": 92,
+        "suffix": "_portrait"
+      }
+    }
+  ],
+  "edges": [
+    ["load", "watermark"],
+    ["watermark", "denoise"],
+    ["denoise", "upscale"],
+    ["upscale", "wheels"],
+    ["wheels", "detail"],
+    ["detail", "sharpen"],
+    ["sharpen", "save"]
+  ]
+}

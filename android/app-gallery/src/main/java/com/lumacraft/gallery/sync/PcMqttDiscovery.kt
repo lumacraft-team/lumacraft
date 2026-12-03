@@ -4,7 +4,6 @@ import android.util.Log
 import org.json.JSONObject
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -29,10 +28,7 @@ data class DiscoveredPc(
 object PcMqttDiscovery {
 
     private const val TAG = "PcMqttDiscovery"
-    private const val MQTT_PORT = 1883
     private const val TIMEOUT_MS = 7000L
-    private val brokers = listOf("broker-cn.emqx.io", "broker.codenow.cn", "broker.emqx.io", "broker.hivemq.com", "test.mosquitto.org")
-    private val random = SecureRandom()
 
     fun discover(deviceId: String, p2pKeyHex: String, timeoutMs: Long = TIMEOUT_MS): DiscoveredPc? {
         val normalizedDevice = deviceId.trim().lowercase(Locale.US)
@@ -50,28 +46,16 @@ object PcMqttDiscovery {
         var mqtt: Mqtt311Client? = null
 
         try {
-            val client = Mqtt311Client()
-            mqtt = client
-            var connected = false
-            for (broker in brokers) {
-                try {
-                    client.connect(
-                        broker,
-                        MQTT_PORT,
-                        "lumacraft-find-${randomSuffix()}",
-                        6000
-                    )
-                    connected = true
-                    break
-                } catch (e: Exception) {
-                    Log.i(TAG, "发现通道连接 $broker 失败：${e.message}")
+            val (client, endpoint) = try {
+                MqttBrokerRacer.connect("lumacraft-find", listOf(topic)) { message ->
+                    Log.i(TAG, message)
                 }
-            }
-            if (!connected) {
+            } catch (e: Exception) {
+                Log.i(TAG, "发现通道连接失败：${e.message}")
                 return null
             }
-
-            client.subscribe(listOf(topic), 6000)
+            mqtt = client
+            Log.i(TAG, "发现通道已连接（$endpoint）")
             client.startReadLoop { incomingTopic, payload ->
                 if (incomingTopic != topic || discovered.get() != null) {
                     return@startReadLoop
@@ -149,8 +133,4 @@ object PcMqttDiscovery {
         }
     }
 
-    private fun randomSuffix(): String {
-        val bytes = ByteArray(4).also { random.nextBytes(it) }
-        return bytes.joinToString("") { "%02x".format(it) }
-    }
 }

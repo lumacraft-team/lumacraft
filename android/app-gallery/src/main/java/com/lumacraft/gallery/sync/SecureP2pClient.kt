@@ -75,6 +75,9 @@ class SecureP2pClient(
     @Volatile
     private var udpStream: ReliableUdpStream? = null
 
+    @Volatile
+    private var mqttTunnel: MqttTunnelStream? = null
+
     private var input: DataInputStream? = null
     private var output: DataOutputStream? = null
 
@@ -104,7 +107,7 @@ class SecureP2pClient(
 
     val connected: Boolean
         get() = authenticated &&
-            (socket?.isClosed == false || udpStream?.isOpen() == true)
+            (socket?.isClosed == false || udpStream?.isOpen() == true || mqttTunnel != null)
 
     val peerName: String
         get() = serverDisplayName
@@ -204,6 +207,38 @@ class SecureP2pClient(
             startReader()
             setReadTimeout(idleTimeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt())
             Log.i(TAG, "P2P UDP 已连接：${serverDisplayName.ifBlank { "PC" }}")
+        } catch (e: Exception) {
+            closeSocketOnly()
+            throw e
+        }
+    }
+
+    /**
+     * LCT1：公共 MQTT 小文件中继。真正适合“双方都是对称 NAT、又没有自建中继”的
+     * 最后兜底；速度受公共 broker 限制，只用于小图。
+     */
+    suspend fun connectMqttTunnel(deviceId: String) = withContext(Dispatchers.IO) {
+        resetConnection()
+        val tunnel: MqttTunnelStream = try {
+            MqttTunnelConnector.connect(deviceId, p2pKeyHex) { message ->
+                Log.i(TAG, message)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw P2pConnectionException(
+                "MQTT 跨网络中继失败：${e.message ?: "网络错误"}",
+                e
+            )
+        }
+
+        mqttTunnel = tunnel
+        input = DataInputStream(tunnel.inputStream())
+        output = DataOutputStream(tunnel.outputStream())
+        try {
+            performHandshake()
+            startReader()
+            Log.i(TAG, "P2P MQTT 中继已连接：${serverDisplayName.ifBlank { "PC" }}")
         } catch (e: Exception) {
             closeSocketOnly()
             throw e
@@ -327,6 +362,12 @@ class SecureP2pClient(
             Log.w(TAG, "关闭 P2P UDP 流失败", e)
         }
         udpStream = null
+        try {
+            mqttTunnel?.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "关闭 MQTT 中继流失败", e)
+        }
+        mqttTunnel = null
         input = null
         output = null
         authenticated = false
@@ -526,6 +567,9 @@ class SecureP2pClient(
                 throw e
             } catch (e: Exception) {
                 channel.close(e)
+                // 读循环结束即会话不可再用：必须清掉 authenticated/socket，
+                // 否则 UI 会继续复用“看起来还连着”的死连接，下一张照片才报读取失败。
+                closeSocketOnly()
             }
         }
     }
@@ -542,6 +586,7 @@ class SecureP2pClient(
             throw P2pConnectionException("等待电脑响应超时，请检查网络或重新连接")
         }
         if (result.isClosed) {
+            closeSocketOnly()
             val cause = result.exceptionOrNull()
             if (cause is SyncException) throw cause
             throw P2pConnectionException(cause?.message ?: "电脑已断开连接", cause)

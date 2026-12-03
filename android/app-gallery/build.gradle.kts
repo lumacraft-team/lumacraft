@@ -14,8 +14,8 @@ android {
         applicationId = "com.lumacraft.gallery"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.2.1"
+        versionCode = 9
+        versionName = "1.2.2"
     }
 
     buildFeatures {

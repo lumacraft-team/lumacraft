@@ -1,0 +1,73 @@
+{
+  "name": "风景 HDR 增强",
+  "description": "轻降噪 + 高光压缩/阴影提亮 + 清晰度 + S 曲线，适合逆光风景和建筑。",
+  "nodes": [
+    {
+      "id": "load",
+      "type": "load",
+      "params": {}
+    },
+    {
+      "id": "denoise",
+      "type": "denoise",
+      "params": {
+        "model": "nafnet-denoise-sidd-w64",
+        "strength": 0.25,
+        "tileSize": 256,
+        "tileOverlap": 16,
+        "preferCuda": true
+      }
+    },
+    {
+      "id": "wheels",
+      "type": "colorWheels",
+      "params": {
+        "temperature": -0.02,
+        "exposure": 0.03,
+        "contrast": 0.12,
+        "saturation": 0.08
+      }
+    },
+    {
+      "id": "detail",
+      "type": "colorAdjust",
+      "params": {
+        "highlights": -0.18,
+        "shadows": 0.18,
+        "vibrance": 0.15,
+        "clarity": 0.15
+      }
+    },
+    {
+      "id": "curve",
+      "type": "curves",
+      "params": {
+        "luma": "0,0;0.25,0.22;0.5,0.5;0.75,0.78;1,1"
+      }
+    },
+    {
+      "id": "sharpen",
+      "type": "sharpen",
+      "params": {
+        "amount": 0.5
+      }
+    },
+    {
+      "id": "save",
+      "type": "save",
+      "params": {
+        "format": "jpeg",
+        "quality": 92,
+        "suffix": "_hdr"
+      }
+    }
+  ],
+  "edges": [
+    ["load", "denoise"],
+    ["denoise", "wheels"],
+    ["wheels", "detail"],
+    ["detail", "curve"],
+    ["curve", "sharpen"],
+    ["sharpen", "save"]
+  ]
+}

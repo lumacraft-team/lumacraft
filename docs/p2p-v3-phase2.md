@@ -9,7 +9,7 @@ UDP 字节流，最后在字节流上复用现有 LCP2 加密协议。
 | 组件 | 服务 | 说明 |
 | --- | --- | --- |
 | STUN | `stun.miwifi.com:3478`、`stun.qq.com:3478`、`stun.chat.bilibili.com:3478` | 依次尝试，取第一个有效 XOR-MAPPED-ADDRESS |
-| MQTT | `broker-cn.emqx.io:1883`（备用 `test.mosquitto.org:1883`） | QoS0、clean session；只传密文候选 |
+| MQTT | `broker-cn.emqx.io:8883` TLS（备用 `broker.emqx.io:8883`、`broker-cn.emqx.io:1883`、`broker.codenow.cn:1883`） | QoS0、clean session；电脑同时连接全部可达 broker，手机并行竞速；只传密文 |
 | 传输 | UDP，默认端口与 TCP P2P 相同（47823） | 打洞失败回退现有 LAN TCP / 中继 |
 | 加密 | AES-256-GCM（信令）+ 现有 LCP2 AES-GCM（数据） | 信令密钥由配对 p2pKey 派生 |
 
@@ -156,7 +156,8 @@ phone                         pc
 
 - `P2pUdpSocket` 实现与现有 `P2pSocket` 相同的 `sendBytes` / `readFrame` / `close` 语义，
   内部使用 `ReliableUdpStream`；`P2pSession.open` 在直连 TCP 失败后尝试 UDP，再回退中继。
-- MQTT 使用 `@kit.NetworkKit` 的 TCP socket（1883 明文，载荷已加密）；STUN 使用 UDP socket。
+- MQTT 优先使用 `@kit.NetworkKit` 的 TLSSocket（8883），失败再退回 TCP 1883；
+  载荷本身已由信令层加密。STUN 使用 UDP socket。
 
 ## 7. 安全边界
 

@@ -3,6 +3,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { connection, socket } from '@kit.NetworkKit';
 import { CancelToken, delay, OperationCancelledError } from './Async';
 import { P2pUdpConfig, UdpP2pConnector } from './UdpP2pConnector';
+import { MqttTunnelConnector, MqttTunnelTransport } from './MqttTunnel';
 import {
   encodeP2PUdpPacket,
   parseP2PUdpPacket,
@@ -120,6 +121,22 @@ export class P2pConnectConfig {
   relayPort: number = P2P_RELAY_DEFAULT_PORT;
   relayRoom: string = '';
   tempDir: string = '';
+}
+
+/** 连接阶段广播：页面订阅后显示“正在尝试直连/打洞/中继”等状态。 */
+export class P2pStageTracker {
+  static listener: ((text: string) => void) | null = null;
+
+  static report(text: string): void {
+    const listener = P2pStageTracker.listener;
+    if (listener !== null) {
+      try {
+        listener(text);
+      } catch (err) {
+        // 页面已销毁：忽略。
+      }
+    }
+  }
 }
 
 /** 单次上传任务。 */
@@ -885,6 +902,104 @@ class P2pUdpSocket extends P2pSocket {
   }
 }
 
+/**
+ * LCT1：公共 MQTT 小文件中继。
+ *
+ * 复用 P2pSocket 的字节缓冲与 LCF2 帧读取，只把底层收发换成 MQTT 隧道；
+ * 用于双方都是对称 NAT、又没有自建中继时的最后兜底。
+ */
+class P2pMqttSocket extends P2pSocket {
+  private transport: MqttTunnelTransport | null = null;
+  private closing: boolean = false;
+
+  isOpen(): boolean {
+    return !this.closed && this.transport !== null;
+  }
+
+  async connectMqtt(config: P2pConnectConfig, token: CancelToken): Promise<void> {
+    const tunnel = await MqttTunnelConnector.connect(
+      config.deviceId,
+      config.p2pKeyHex,
+      token,
+      (message: string): void => {
+        Logger.info(message);
+      },
+      (message: string): void => {
+        this.fail(message);
+      }
+    );
+    this.transport = tunnel;
+    tunnel.bind(
+      (data: Uint8Array): void => {
+        if (this.closed) {
+          return;
+        }
+        if (!this.appendBytes(data)) {
+          this.fail('MQTT 中继接收缓冲溢出');
+          return;
+        }
+        this.wake();
+      },
+      (): void => {
+        if (!this.closed) {
+          this.closed = true;
+          if (this.errorText.length === 0) {
+            this.errorText = '电脑已关闭 MQTT 中继连接';
+          }
+          this.wake();
+        }
+      }
+    );
+  }
+
+  protected async doSend(bytes: Uint8Array): Promise<void> {
+    if (this.closed || this.transport === null) {
+      throw new P2pNetworkError(this.errorText.length > 0
+        ? this.errorText : 'MQTT 中继未连接');
+    }
+    try {
+      await this.transport.write(bytes, new CancelToken());
+    } catch (err) {
+      const message = (err as Error).message;
+      this.fail(message);
+      throw new P2pNetworkError(message);
+    }
+  }
+
+  private fail(message: string): void {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+    this.errorText = message;
+    this.wake();
+    const tunnel = this.transport;
+    this.transport = null;
+    if (tunnel !== null) {
+      tunnel.close().catch((err: Error): void => {
+        // 忽略。
+      });
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.closing) {
+      return;
+    }
+    this.closing = true;
+    const tunnel = this.transport;
+    this.transport = null;
+    if (tunnel !== null) {
+      try {
+        await tunnel.close();
+      } catch (err) {
+        // 忽略。
+      }
+    }
+    await super.close();
+  }
+}
+
 // ---------------------------------------------------------------------
 // 加密帧通道
 // ---------------------------------------------------------------------
@@ -1013,6 +1128,7 @@ export class P2pSession {
     }
 
     let lastError: Error | null = null;
+    P2pStageTracker.report('正在尝试局域网/直连…');
     for (let i = 0; i < hosts.length; i++) {
       token.throwIfCancelled();
       const p2pSocket = new P2pSocket();
@@ -1031,6 +1147,7 @@ export class P2pSession {
     const deviceId = config.deviceId.trim().toLowerCase();
     if (deviceId.length === 32) {
       token.throwIfCancelled();
+      P2pStageTracker.report('正在尝试 UDP 打洞…');
       const udpSocket = new P2pUdpSocket();
       try {
         const udpConfig = new P2pUdpConfig();
@@ -1050,12 +1167,13 @@ export class P2pSession {
     }
 
     if (config.useRelay) {
-      if (!isValidRelayHost(config.relayHost) || !isValidPort(config.relayPort) ||
-        !isValidRelayRoom(config.relayRoom)) {
-        throw new P2pProtocolError('中继地址、端口或房间号无效');
-      }
+      P2pStageTracker.report('正在尝试自建中继…');
       const relaySocket = new P2pSocket();
       try {
+        if (!isValidRelayHost(config.relayHost) || !isValidPort(config.relayPort) ||
+          !isValidRelayRoom(config.relayRoom)) {
+          throw new P2pProtocolError('中继地址、端口或房间号无效');
+        }
         const relayAddress = await resolveRelayHost(config.relayHost.trim());
         await relaySocket.connect(relayAddress, config.relayPort,
           P2P_CONNECT_TIMEOUT_MS);
@@ -1063,8 +1181,24 @@ export class P2pSession {
         const channel = await performHandshake(relaySocket, key, config.deviceName, token);
         return new P2pSession(relaySocket, channel, config.tempDir);
       } catch (err) {
+        lastError = err as Error;
         await relaySocket.close();
-        throw err as Error;
+      }
+    }
+
+    // 最后兜底：公共 MQTT 小文件中继。不依赖公网 IP，但只适合小图。
+    if (deviceId.length === 32) {
+      token.throwIfCancelled();
+      P2pStageTracker.report('正在尝试公共 MQTT 中继…');
+      const mqttSocket = new P2pMqttSocket();
+      try {
+        await mqttSocket.connectMqtt(config, token);
+        const channel = await performHandshake(mqttSocket, key, config.deviceName, token);
+        return new P2pSession(mqttSocket, channel, config.tempDir);
+      } catch (err) {
+        lastError = err as Error;
+        Logger.warn(`MQTT 小文件中继失败：${(err as Error).message}`);
+        await mqttSocket.close();
       }
     }
 

@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -125,32 +126,74 @@ public sealed class P2PSignalMessage
 /// 极简 MQTT 3.1.1 客户端（QoS0、clean session、无用户名）。
 /// 只实现信令所需：CONNECT、SUBSCRIBE、PUBLISH、PINGREQ，避免引入第三方依赖。
 /// </summary>
-public sealed class Mqtt311Client : IAsyncDisposable
+public sealed class Mqtt311Client : IAsyncDisposable, IMqttTunnelPublisher
 {
-    private readonly object _sendLock = new();
+    private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly CancellationTokenSource _cts = new();
     private TcpClient? _client;
-    private NetworkStream? _stream;
+    private Stream? _stream;
     private Task? _readTask;
     private Task? _pingTask;
     private int _packetId;
     private int _disposed;
+    private long _lastReceivedMs = Environment.TickCount64;
+    private volatile bool _readLoopStarted;
+    private volatile bool _readLoopRunning;
 
-    public bool Connected => _stream is not null && _client?.Connected == true;
+    public bool Connected => _stream is not null && _client?.Connected == true &&
+        (!_readLoopStarted || _readLoopRunning);
 
-    public async Task ConnectAsync(
+    /// <summary>最近一次收到任意 MQTT 报文的时间（用于判断连接是否假活）。</summary>
+    public long LastReceivedMs => Interlocked.Read(ref _lastReceivedMs);
+
+    public Task ConnectAsync(
         string host,
         int port,
         string clientId,
         CancellationToken cancellationToken)
     {
+        return ConnectAsync(host, port, clientId, false, TimeSpan.FromSeconds(6), cancellationToken);
+    }
+
+    public Task ConnectAsync(
+        string host,
+        int port,
+        string clientId,
+        bool useTls,
+        CancellationToken cancellationToken)
+    {
+        return ConnectAsync(host, port, clientId, useTls, TimeSpan.FromSeconds(6), cancellationToken);
+    }
+
+    public async Task ConnectAsync(
+        string host,
+        int port,
+        string clientId,
+        bool useTls,
+        TimeSpan connectTimeout,
+        CancellationToken cancellationToken)
+    {
         var client = new TcpClient();
         _client = client;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(6));
+        timeout.CancelAfter(connectTimeout);
         await client.ConnectAsync(host, port, timeout.Token).ConfigureAwait(false);
         client.NoDelay = true;
-        _stream = client.GetStream();
+        client.Client.SendTimeout = 5000;
+        Stream stream = client.GetStream();
+        if (useTls)
+        {
+            var ssl = new SslStream(stream, leaveInnerStreamOpen: false);
+            await ssl.AuthenticateAsClientAsync(
+                new SslClientAuthenticationOptions
+                {
+                    TargetHost = host,
+                },
+                timeout.Token).ConfigureAwait(false);
+            stream = ssl;
+        }
+
+        _stream = stream;
         await SendPacketAsync(BuildConnect(clientId), timeout.Token).ConfigureAwait(false);
         byte[] connack = await ReadPacketAsync(timeout.Token).ConfigureAwait(false);
         if (connack.Length < 3 || (connack[0] >> 4) != 2 || connack[2] != 0)
@@ -159,8 +202,16 @@ public sealed class Mqtt311Client : IAsyncDisposable
         }
     }
 
+    public Task SubscribeAsync(
+        IReadOnlyList<string> topics,
+        CancellationToken cancellationToken)
+    {
+        return SubscribeAsync(topics, TimeSpan.FromSeconds(10), cancellationToken);
+    }
+
     public async Task SubscribeAsync(
         IReadOnlyList<string> topics,
+        TimeSpan subscribeTimeout,
         CancellationToken cancellationToken)
     {
         if (topics.Count == 0)
@@ -183,7 +234,7 @@ public sealed class Mqtt311Client : IAsyncDisposable
         // broker 可能在 SUBACK 前发 PUBLISH/PINGRESP；循环读到 SUBACK，
         // 而不是把下一个报文直接当订阅确认。
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        timeout.CancelAfter(subscribeTimeout);
         byte[]? suback = null;
         try
         {
@@ -205,7 +256,8 @@ public sealed class Mqtt311Client : IAsyncDisposable
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new IOException("MQTT SUBACK 超时：10 秒内未收到订阅确认。");
+            throw new IOException(
+                $"MQTT SUBACK 超时：{subscribeTimeout.TotalSeconds:0} 秒内未收到订阅确认。");
         }
 
         // [固定头][packetId 2 字节][每个主题 1 字节 returnCode]
@@ -246,6 +298,8 @@ public sealed class Mqtt311Client : IAsyncDisposable
             return;
         }
 
+        _readLoopStarted = true;
+        _readLoopRunning = true;
         _readTask = Task.Run(async () =>
         {
             try
@@ -258,6 +312,7 @@ public sealed class Mqtt311Client : IAsyncDisposable
                         break;
                     }
 
+                    Interlocked.Exchange(ref _lastReceivedMs, Environment.TickCount64);
                     if ((packet[0] >> 4) == 3)
                     {
                         int qos = (packet[0] >> 1) & 0x03;
@@ -298,6 +353,10 @@ public sealed class Mqtt311Client : IAsyncDisposable
             {
                 // 连接断开：由上层打洞超时/回退处理。
             }
+            finally
+            {
+                _readLoopRunning = false;
+            }
         });
 
         _pingTask = Task.Run(async () =>
@@ -319,19 +378,22 @@ public sealed class Mqtt311Client : IAsyncDisposable
 
     private async Task SendPacketAsync(byte[] packet, CancellationToken cancellationToken)
     {
-        NetworkStream stream = _stream ?? throw new IOException("MQTT 未连接。");
-        lock (_sendLock)
+        Stream stream = _stream ?? throw new IOException("MQTT 未连接。");
+        await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            stream.Write(packet, 0, packet.Length);
-            stream.Flush();
+            await stream.WriteAsync(packet, cancellationToken).ConfigureAwait(false);
+            await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
-
-        await Task.CompletedTask.ConfigureAwait(false);
+        finally
+        {
+            _sendLock.Release();
+        }
     }
 
     private async Task<byte[]> ReadPacketAsync(CancellationToken cancellationToken)
     {
-        NetworkStream stream = _stream ?? throw new IOException("MQTT 未连接。");
+        Stream stream = _stream ?? throw new IOException("MQTT 未连接。");
         var header = new byte[1];
         await stream.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
         int multiplier = 1;
@@ -492,7 +554,7 @@ public sealed class P2PUdpTransport : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private Socket? _socket;
     private UdpConnectionDispatcher? _dispatcher;
-    private Mqtt311Client? _mqtt;
+    private MqttBrokerPool? _mqtt;
     private Task? _publishLoop;
     private Task? _stunKeepAliveTask;
     private Task? _punchTask;
@@ -519,6 +581,7 @@ public sealed class P2PUdpTransport : IAsyncDisposable
     }
 
     public bool MqttConnected => _mqtt?.Connected == true;
+    public bool MqttReady => _mqtt?.Ready == true;
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -556,41 +619,32 @@ public sealed class P2PUdpTransport : IAsyncDisposable
         }
     }
 
-    private async Task StartSignalingAsync(CancellationToken cancellationToken)
+    private Task StartSignalingAsync(CancellationToken cancellationToken)
     {
         if (_devices.Count == 0)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        string[] brokers = ["broker-cn.emqx.io", "broker.codenow.cn", "broker.emqx.io", "broker.hivemq.com", "test.mosquitto.org"];
-        string clientId = $"lumacraft-pc-{Convert.ToHexString(
-            RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}";
-        Exception? lastError = null;
-        foreach (string broker in brokers)
+        string[] topics = _devices
+            .Where(static device => P2PKeyDerivation.IsValidKey(device.P2PKey))
+            .Select(static device => TopicFor(device.DeviceId))
+            .ToArray();
+        if (topics.Length == 0)
         {
-            var mqtt = new Mqtt311Client();
-            try
-            {
-                await mqtt.ConnectAsync(broker, 1883, clientId, cancellationToken)
-                    .ConfigureAwait(false);
-                await mqtt.SubscribeAsync(
-                    _devices.Select(static device => TopicFor(device.DeviceId)).ToArray(),
-                    cancellationToken).ConfigureAwait(false);
-                mqtt.StartReadLoop(OnSignalPayload);
-                _mqtt = mqtt;
-                await PublishCandidatesAsync(cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            catch (Exception ex)
-            {
-                lastError = ex;
-                await mqtt.DisposeAsync().ConfigureAwait(false);
-            }
+            return Task.CompletedTask;
         }
 
-        _diagnostic($"P2P v3：MQTT 信令不可用（{SafeText(lastError?.Message ?? "未知错误")}），" +
-                    "回退 TCP/中继。");
+        var pool = new MqttBrokerPool(
+            "lumacraft-sig-pc",
+            topics,
+            OnSignalPayload,
+            _diagnostic,
+            () => _ = PublishCandidatesAsync(_cts.Token));
+        _mqtt = pool;
+        pool.Start(cancellationToken);
+        _diagnostic("P2P v3：MQTT 信令正在并行连接全部公共 broker。");
+        return Task.CompletedTask;
     }
 
     private async Task StunKeepAliveLoopAsync(CancellationToken cancellationToken)
@@ -639,7 +693,7 @@ public sealed class P2PUdpTransport : IAsyncDisposable
 
     private async Task PublishCandidatesAsync(CancellationToken cancellationToken)
     {
-        Mqtt311Client? mqtt = _mqtt;
+        MqttBrokerPool? mqtt = _mqtt;
         if (mqtt is null || !mqtt.Connected || _localCandidates.Count == 0)
         {
             return;
@@ -687,7 +741,7 @@ public sealed class P2PUdpTransport : IAsyncDisposable
         string topic,
         CancellationToken cancellationToken)
     {
-        Mqtt311Client? mqtt = _mqtt;
+        MqttBrokerPool? mqtt = _mqtt;
         if (mqtt is null || !mqtt.Connected)
         {
             return;
