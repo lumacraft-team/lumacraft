@@ -1656,6 +1656,19 @@ public sealed class MainViewModel : ObservableObject
         else if (e.PropertyName == nameof(WorkflowCanvasViewModel.IsDirty))
         {
             (SaveWorkflowCommand as RelayCommand)?.RefreshIfChanged();
+            // 画布节点参数变化 → 反向同步到调色页（双向同步）。
+            // 只同步包含调色/AI 节点的工作流，避免单纯添加 load/save 节点把调色清零。
+            if (Canvas.IsDirty && !_gradeSyncInProgress && HasGradeNodes())
+            {
+                try
+                {
+                    Grade.LoadFromWorkflow(Canvas.CreateGraphSnapshot());
+                }
+                catch (Exception ex) when (ex is StudioWorkflowException or WorkflowFormatException)
+                {
+                    AppLog.Warn($"画布调色参数同步失败：{ex.Message}");
+                }
+            }
         }
         else if (e.PropertyName == nameof(WorkflowCanvasViewModel.Name))
         {
@@ -1693,6 +1706,20 @@ public sealed class MainViewModel : ObservableObject
         {
             _gradeSyncTimer.Start();
         }
+    }
+
+    private bool HasGradeNodes()
+    {
+        foreach (WorkflowNodeViewModel node in Canvas.Nodes)
+        {
+            if (node.Type is "colorWheels" or "curves" or "colorAdjust" or "lut"
+                or "denoise" or "sharpen" or "upscale")
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void TrySyncGradeWorkflow()

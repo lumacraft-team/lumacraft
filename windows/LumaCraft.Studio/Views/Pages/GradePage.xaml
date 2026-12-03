@@ -70,6 +70,11 @@
                                       IsChecked="{Binding Grade.IsHistogramVisible, Mode=TwoWay}"
                                       Margin="10,0,0,0"
                                       ToolTip="显示/隐藏直方图" />
+                        <ToggleButton Style="{StaticResource SegmentToggle}"
+                                      Content="AI 预览"
+                                      IsChecked="{Binding Grade.AiPreviewEnabled, Mode=TwoWay}"
+                                      Margin="6,0,0,0"
+                                      ToolTip="在调色预览中运行已勾选的 AI 降噪/超分（低分辨率预览）；关闭则只显示颜色管线" />
 
                         <Border Width="1" Height="18" Background="{DynamicResource Token.BorderSubtleBrush}" Margin="10,0" />
 

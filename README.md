@@ -2,7 +2,7 @@
 
 > **拍得专业 · 理得智能 · 修得强大**
 > Android + HarmonyOS 双端「相机 + 相册」互通双应用，Windows 本地 CUDA 模型链工作台，华为云后端。
-> 华为 ICT 大赛创新赛参赛作品 · 1.2.0 Release
+> 华为 ICT 大赛创新赛参赛作品 · 1.2.1 Release
 
 <p>
   <img alt="platform" src="https://img.shields.io/badge/platform-Android%20%C2%B7%20HarmonyOS%20%C2%B7%20Windows-4B5563">

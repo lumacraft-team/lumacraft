@@ -4,12 +4,15 @@ using System.IO;
 using System.Text.Json;
 using System.Windows.Threading;
 using LumaCraft.Core.Grading;
+using LumaCraft.Core.Imaging;
+using LumaCraft.Core.Inference;
 using LumaCraft.Core.Lut;
 using LumaCraft.Core.Models;
 using LumaCraft.Core.Workflow;
 using LumaCraft.Studio.MVVM;
 using LumaCraft.Studio.Services;
 using LumaCraft.Studio.Workflow;
+using SkiaSharp;
 
 namespace LumaCraft.Studio.ViewModels;
 
@@ -57,6 +60,8 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     private static readonly GradeState DefaultState = new();
 
     private readonly Func<PreviewFrame?> _previewProvider;
+    private readonly Func<string, string?>? _modelPathResolver;
+    private readonly bool _preferCuda;
     private readonly Action<string>? _warning;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _commitTimer;
@@ -79,6 +84,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     private HistogramData? _scopeHistogram;
     private string _imageName = string.Empty;
     private bool _autoSyncWorkflow = true;
+    private bool _aiPreviewEnabled = true;
     private bool _isHistogramVisible = true;
 
     public GradeViewModel(
@@ -88,6 +94,8 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     {
         ArgumentNullException.ThrowIfNull(context);
         _previewProvider = previewProvider ?? throw new ArgumentNullException(nameof(previewProvider));
+        _modelPathResolver = context.ResolveModelPath;
+        _preferCuda = context.Settings.PreferCuda;
         _warning = warning;
         _dispatcher = Dispatcher.CurrentDispatcher;
 
@@ -240,6 +248,19 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     {
         get => _autoSyncWorkflow;
         set => SetProperty(ref _autoSyncWorkflow, value);
+    }
+
+    /// <summary>调色预览是否运行 AI 降噪/超分；关闭后只显示颜色管线。</summary>
+    public bool AiPreviewEnabled
+    {
+        get => _aiPreviewEnabled;
+        set
+        {
+            if (SetProperty(ref _aiPreviewEnabled, value))
+            {
+                ScheduleRender();
+            }
+        }
     }
 
     public bool IsHistogramVisible
@@ -1292,6 +1313,13 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
                 byte[] graded = GradePreviewRenderer.Render(rgba, width, height, snapshot, lut, token);
                 token.ThrowIfCancellationRequested();
 
+                bool aiApplied = false;
+                if (AiPreviewEnabled && (snapshot.DenoiseEnabled || snapshot.UpscaleEnabled))
+                {
+                    graded = ApplyAiPreview(graded, width, height, snapshot, token, out aiApplied);
+                    token.ThrowIfCancellationRequested();
+                }
+
                 HistogramData histogram = Scopes.Histogram(graded, width, height, cancellationToken: token);
                 token.ThrowIfCancellationRequested();
 
@@ -1307,7 +1335,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
                 var frameResult = new PreviewFrame(output, width, height);
                 string info = $"调色预览 · {width}×{height}";
                 _dispatcher.BeginInvoke(new Action(() =>
-                    CompleteRender(version, frameResult, histogram, lutWarning)));
+                    CompleteRender(version, frameResult, histogram, lutWarning, aiApplied)));
             }
             catch (OperationCanceledException)
             {
@@ -1328,11 +1356,68 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
         }, cts.Token);
     }
 
+    /// <summary>在颜色管线结果上运行 AI 降噪/超分的小图预览；失败时保留纯调色结果。</summary>
+    private byte[] ApplyAiPreview(
+        byte[] rgba,
+        int width,
+        int height,
+        GradeState snapshot,
+        CancellationToken cancellationToken,
+        out bool applied)
+    {
+        applied = false;
+        byte[] current = rgba;
+        try
+        {
+            if (snapshot.DenoiseEnabled && snapshot.DenoiseStrength > 0.001 &&
+                !string.IsNullOrWhiteSpace(snapshot.DenoiseModel))
+            {
+                string? path = _modelPathResolver?.Invoke(snapshot.DenoiseModel);
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    using SKBitmap input = SkiaImageCodec.FromRgbaBytes(current, width, height);
+                    using SKBitmap output = AiPreviewRunner.Run(
+                        input, path, denoise: true, snapshot.DenoiseStrength, 1,
+                        _preferCuda, 512, cancellationToken);
+                    current = SkiaImageCodec.ToRgbaBytes(output);
+                    applied = true;
+                }
+            }
+
+            if (snapshot.UpscaleEnabled && snapshot.UpscaleStrength > 0.001 &&
+                !string.IsNullOrWhiteSpace(snapshot.UpscaleModel))
+            {
+                string? path = _modelPathResolver?.Invoke(snapshot.UpscaleModel);
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    using SKBitmap input = SkiaImageCodec.FromRgbaBytes(current, width, height);
+                    using SKBitmap output = AiPreviewRunner.Run(
+                        input, path, denoise: false, snapshot.UpscaleStrength, snapshot.UpscaleScale,
+                        _preferCuda, 512, cancellationToken);
+                    current = SkiaImageCodec.ToRgbaBytes(output);
+                    applied = true;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // AI 仅预览：模型缺失/显存不足时保留调色结果，不打断拖动。
+            AppLog.Warn($"AI 预览失败：{ex.Message}");
+        }
+
+        return current;
+    }
+
     private void CompleteRender(
         int version,
         PreviewFrame frame,
         HistogramData histogram,
-        string? lutWarning)
+        string? lutWarning,
+        bool aiApplied)
     {
         if (_isDisposed || version != _renderVersion)
         {
@@ -1341,7 +1426,7 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
 
         IsRendering = false;
         ScopeHistogram = histogram;
-        PreviewReady?.Invoke(frame, $"调色预览 · {frame.Width}×{frame.Height}");
+        PreviewReady?.Invoke(frame, $"{(aiApplied ? "调色 + AI 预览" : "调色预览")} · {frame.Width}×{frame.Height}");
         if (!string.IsNullOrWhiteSpace(lutWarning))
         {
             RaiseWarning($"LUT 未应用：{lutWarning}");
