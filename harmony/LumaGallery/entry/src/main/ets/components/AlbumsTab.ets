@@ -402,7 +402,7 @@ export struct AlbumsTab {
           .fontColor(this.smartAlbums.length > 0 ? Theme.ACCENT_CYAN : Theme.TEXT_MUTED)
       }
       Column({ space: 3 }) {
-        Text('轮盘选相册')
+        Text('选择相册')
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor(Theme.TEXT)
@@ -722,7 +722,7 @@ export struct AlbumsTab {
       Column({ space: 12 }) {
         Row() {
           Column({ space: 2 }) {
-            Text('轮盘选相册')
+            Text('选择相册')
               .fontSize(18)
               .fontWeight(FontWeight.Bold)
               .fontColor(Theme.TEXT)

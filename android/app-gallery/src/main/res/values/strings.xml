@@ -58,8 +58,8 @@
     <string name="album_videos">视频</string>
     <string name="album_trash">回收站</string>
     <string name="smart_empty">暂无智能相册，前往「整理」扫描后会出现在这里</string>
-    <string name="album_wheel_open">打开轮盘选择相册</string>
-    <string name="album_wheel_title">轮盘选相册</string>
+    <string name="album_wheel_open">打开相册选择器</string>
+    <string name="album_wheel_title">选择相册</string>
     <string name="album_wheel_hint">左右滑动 · 点按封面打开</string>
     <string name="album_wheel_count">%1$d 张</string>
     <string name="system_albums_empty">还没有系统相册</string>
