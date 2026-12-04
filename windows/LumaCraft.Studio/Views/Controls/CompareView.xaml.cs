@@ -114,7 +114,7 @@ public partial class CompareView : UserControl
         VideoGradeButton.Visibility = Visibility.Visible;
         VideoWorkflowButton.Visibility = Visibility.Visible;
         VideoPreviewButton.Visibility = Visibility.Visible;
-        VideoTransport.Visibility = Visibility.Visible;
+        VideoTransport.Visibility = Viewport.IsMouseOver ? Visibility.Visible : Visibility.Collapsed;
         VideoPositionSlider.Maximum = 1;
         VideoPositionSlider.Value = 0;
         VideoTimeText.Text = "00:00 / 00:00";
@@ -215,6 +215,23 @@ public partial class CompareView : UserControl
         }
 
         PlayVideos();
+    }
+
+    private void Viewport_MouseEnter(object sender, MouseEventArgs e)
+    {
+        if (_videoMode)
+        {
+            VideoTransport.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void Viewport_MouseLeave(object sender, MouseEventArgs e)
+    {
+        // 像普通播放器：鼠标移开自动隐藏进度条，移回来自动出现。
+        if (_videoMode && !_isScrubbing)
+        {
+            VideoTransport.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void VideoBack5_Click(object sender, RoutedEventArgs e) => NudgeVideo(-5);
