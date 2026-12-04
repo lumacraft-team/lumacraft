@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Threading.Channels;
 using LumaCraft.Core.Config;
 using LumaCraft.Core.Ffmpeg;
 using LumaCraft.Core.Imaging;
@@ -184,14 +185,11 @@ public sealed class VideoWorkflowProcessor
             int frameCount = frames.Length;
             log?.Invoke($"抽帧完成：{frameCount} 帧。");
 
-            var processable = chain
-                .Where(node => IsProcessable(node, options))
-                .ToArray();
-            int nodeIndex = 0;
-
+            // 连续的纯 CPU 调色节点合并成一级：每帧只解码/编码一次，
+            // 中间结果留在内存里，避免逐节点落盘 PNG 造成大量磁盘 I/O。
+            var stages = new List<List<WorkflowNodeDefinition>>();
             foreach (WorkflowNodeDefinition node in chain)
             {
-                cancellationToken.ThrowIfCancellationRequested();
                 if (!IsProcessable(node, options))
                 {
                     if (!IsEndpoint(node.Type) && !IsSkipped(node, options) &&
@@ -203,32 +201,57 @@ public sealed class VideoWorkflowProcessor
                     continue;
                 }
 
-                nodeIndex++;
-                string outputDir = Path.Combine(tempRoot, $"frames-{nodeIndex:000}");
+                bool fuseable = IsFuseable(node.Type);
+                if (fuseable && stages.Count > 0 && stages[^1].TrueForAll(static n => IsFuseable(n.Type)))
+                {
+                    stages[^1].Add(node);
+                }
+                else
+                {
+                    stages.Add([node]);
+                }
+            }
+
+            int processableCount = stages.Sum(static stage => stage.Count);
+            int stageIndex = 0;
+            bool hasUpscale = chain.Any(static node =>
+                node.Type.Equals("upscale", StringComparison.OrdinalIgnoreCase));
+
+            foreach (List<WorkflowNodeDefinition> stage in stages)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                stageIndex++;
+                string outputDir = Path.Combine(tempRoot, $"frames-{stageIndex:000}");
                 Directory.CreateDirectory(outputDir);
-                double stageBase = 0.1 + (nodeIndex - 1.0) / Math.Max(1, processable.Length) * 0.75;
-                double stageSpan = 0.75 / Math.Max(1, processable.Length);
+                double stageBase = 0.1 + (stageIndex - 1.0) / Math.Max(1, stages.Count) * 0.75;
+                double stageSpan = 0.75 / Math.Max(1, stages.Count);
+                string label = string.Join("+", stage.Select(static node => node.Type));
+                bool colorOnly = stage.TrueForAll(static node => IsColorNode(node.Type));
+                int lanes = colorOnly
+                    ? ResolveColorLanes(source, options, hasUpscale)
+                    : Math.Clamp(options.MaxParallelFrames, 1, 16);
                 log?.Invoke(
-                    $"节点 {nodeIndex}/{processable.Length}：{node.Type}（{node.Id}），" +
-                    $"{frames.Length} 帧并行 {Math.Clamp(options.MaxParallelFrames, 1, 16)} 路。");
+                    $"节点 {stageIndex}/{stages.Count}：{label}（{stage.Count} 个节点），" +
+                    $"{frames.Length} 帧 {lanes} 路并行，边解码边处理。");
                 Report(
                     progress,
                     VideoProcessingPhase.ProcessingNodes,
-                    node.Type,
+                    label,
                     stageBase,
                     0,
                     frameCount);
 
                 await ProcessStageAsync(
-                    node,
+                    stage,
                     frames,
                     outputDir,
                     services,
-                    options,
+                    lanes,
+                    ResolvePrefetchCapacity(source, options, hasUpscale, lanes, colorOnly),
                     (completed, total) => Report(
                         progress,
                         VideoProcessingPhase.ProcessingNodes,
-                        node.Type,
+                        label,
                         stageBase + (double)completed / Math.Max(1, total) * stageSpan,
                         completed,
                         total),
@@ -241,7 +264,7 @@ public sealed class VideoWorkflowProcessor
                     .ToArray();
                 if (frames.Length == 0)
                 {
-                    throw new VideoProcessingException($"节点“{node.Id}”没有输出帧。");
+                    throw new VideoProcessingException($"节点“{stage[0].Id}”没有输出帧。");
                 }
 
                 TryDeleteDirectory(currentDir);
@@ -280,7 +303,7 @@ public sealed class VideoWorkflowProcessor
             stopwatch.Stop();
             Report(progress, VideoProcessingPhase.Completed, "done", 1, frameCount, frameCount);
             return new VideoProcessingResult(
-                outputFull, frameCount, fps, processable.Length, stopwatch.Elapsed);
+                outputFull, frameCount, fps, processableCount, stopwatch.Elapsed);
         }
         finally
         {
@@ -289,116 +312,279 @@ public sealed class VideoWorkflowProcessor
     }
 
     private async Task ProcessStageAsync(
-        WorkflowNodeDefinition node,
+        IReadOnlyList<WorkflowNodeDefinition> stage,
         IReadOnlyList<string> frames,
         string outputDir,
         WorkflowServices services,
-        VideoProcessingOptions options,
+        int lanes,
+        int prefetchCapacity,
         Action<int, int> reportFrame,
         Action<string>? log,
         CancellationToken cancellationToken)
     {
-        int lanes = Math.Clamp(options.MaxParallelFrames, 1, 16);
-        var pool = new ConcurrentBag<IWorkflowNode>();
-        for (int i = 0; i < lanes; i++)
+        if (stage.Count == 0)
         {
-            pool.Add(_registry.Create(node.Type));
+            return;
         }
 
         int completed = 0;
         int reportedPercent = -1;
         int loggedLines = 0;
+        Exception? failure = null;
+
+        // 预加载缓存：容量由像素预算控制，任何阶段都不会把大量高分辨率帧同时读进内存。
+        var channel = Channel.CreateBounded<DecodedFrame>(
+            new BoundedChannelOptions(Math.Max(2, prefetchCapacity))
+            {
+                SingleWriter = true,
+                SingleReader = false,
+                FullMode = BoundedChannelFullMode.Wait
+            });
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        CancellationToken token = linked.Token;
+
+        // 预加载：解码线程跑在处理线程前面，处理节点时不必等待读盘/解码。
+        Task producer = Task.Run(async () =>
+        {
+            try
+            {
+                foreach (string file in frames)
+                {
+                    token.ThrowIfCancellationRequested();
+                    SKBitmap bitmap = SkiaImageCodec.DecodeFile(file);
+                    try
+                    {
+                        await channel.Writer
+                            .WriteAsync(new DecodedFrame(file, bitmap), token)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                        bitmap.Dispose();
+                        throw;
+                    }
+                }
+
+                channel.Writer.TryComplete();
+            }
+            catch (Exception ex)
+            {
+                channel.Writer.TryComplete(ex);
+            }
+        }, token);
+
+        var consumers = new List<Task>(lanes);
+        for (int laneIndex = 0; laneIndex < lanes; laneIndex++)
+        {
+            consumers.Add(Task.Run(async () =>
+            {
+                // 每条 lane 持有一组节点实例，跨帧复用（模型会话也因此只加载一次）。
+                var runners = new IWorkflowNode[stage.Count];
+                for (int i = 0; i < stage.Count; i++)
+                {
+                    runners[i] = _registry.Create(stage[i].Type);
+                }
+
+                try
+                {
+                    await foreach (DecodedFrame item in channel.Reader.ReadAllAsync(token))
+                    {
+                        SKBitmap input = item.Bitmap;
+                        SKBitmap current = input;
+                        try
+                        {
+                            for (int i = 0; i < stage.Count; i++)
+                            {
+                                WorkflowNodeDefinition node = stage[i];
+                                var parameters = new NodeParameters(node.Id, node.Parameters);
+                                var state = new Dictionary<string, object?>(StringComparer.Ordinal);
+                                var request = new NodeExecutionRequest(
+                                    node.Id,
+                                    parameters,
+                                    current,
+                                    services,
+                                    state,
+                                    null,
+                                    message =>
+                                    {
+                                        if (log is not null &&
+                                            Interlocked.Increment(ref loggedLines) <= 12)
+                                        {
+                                            log($"[{node.Type}] {message}");
+                                        }
+                                    });
+
+                                SKBitmap next = await runners[i]
+                                    .ExecuteAsync(request, token)
+                                    .ConfigureAwait(false);
+                                if (!ReferenceEquals(next, current))
+                                {
+                                    current.Dispose();
+                                }
+
+                                current = next;
+                            }
+
+                            string target = Path.Combine(outputDir, Path.GetFileName(item.File));
+                            SkiaImageCodec.Save(
+                                current, target, ImageFileFormat.Png, cancellationToken: token);
+                        }
+                        finally
+                        {
+                            if (!ReferenceEquals(current, input))
+                            {
+                                current.Dispose();
+                            }
+
+                            input.Dispose();
+                        }
+
+                        int done = Interlocked.Increment(ref completed);
+                        int percent = (int)(done * 100L / Math.Max(1, frames.Count));
+                        if (done == frames.Count ||
+                            Interlocked.Exchange(ref reportedPercent, percent) != percent)
+                        {
+                            reportFrame(done, frames.Count);
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    Interlocked.CompareExchange(ref failure, ex, null);
+                    linked.Cancel();
+                    throw;
+                }
+            }, token));
+        }
 
         try
         {
-            await Parallel.ForEachAsync(
-                frames,
-                new ParallelOptions
-                {
-                    MaxDegreeOfParallelism = lanes,
-                    CancellationToken = cancellationToken
-                },
-                async (file, token) =>
-                {
-                    IWorkflowNode runner = pool.TryTake(out IWorkflowNode? pooled)
-                        ? pooled
-                        : _registry.Create(node.Type);
-                    SKBitmap? input = null;
-                    SKBitmap? output = null;
-                    try
-                    {
-                        input = SkiaImageCodec.DecodeFile(file);
-                        var parameters = new NodeParameters(node.Id, node.Parameters);
-                        var state = new Dictionary<string, object?>(StringComparer.Ordinal);
-                        var request = new NodeExecutionRequest(
-                            node.Id,
-                            parameters,
-                            input,
-                            services,
-                            state,
-                            null,
-                            message =>
-                            {
-                                if (log is not null && Interlocked.Increment(ref loggedLines) <= 12)
-                                {
-                                    log($"[{node.Type}] {message}");
-                                }
-                            });
-
-                        output = await runner.ExecuteAsync(request, token).ConfigureAwait(false);
-                        string target = Path.Combine(outputDir, Path.GetFileName(file));
-                        SkiaImageCodec.Save(output, target, ImageFileFormat.Png, cancellationToken: token);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (WorkflowNodeException)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        throw new WorkflowNodeException(node.Id, node.Type, ex.Message, ex);
-                    }
-                    finally
-                    {
-                        if (output is not null && !ReferenceEquals(output, input))
-                        {
-                            output.Dispose();
-                        }
-
-                        input?.Dispose();
-                        pool.Add(runner);
-                    }
-
-                    int done = Interlocked.Increment(ref completed);
-                    int percent = (int)(done * 100L / Math.Max(1, frames.Count));
-                    if (done == frames.Count ||
-                        Interlocked.Exchange(ref reportedPercent, percent) != percent)
-                    {
-                        reportFrame(done, frames.Count);
-                    }
-                }).ConfigureAwait(false);
+            await Task.WhenAll(consumers).ConfigureAwait(false);
+            await producer.ConfigureAwait(false);
         }
-        catch (WorkflowNodeException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (OperationCanceledException)
+        catch (Exception)
         {
+            Exception? root = Volatile.Read(ref failure);
+            if (root is WorkflowNodeException nodeFailure)
+            {
+                throw nodeFailure;
+            }
+
+            if (root is not null)
+            {
+                throw new WorkflowNodeException(stage[0].Id, stage[0].Type, root.Message, root);
+            }
+
             throw;
         }
-        catch (Exception ex)
+        finally
         {
-            throw new WorkflowNodeException(node.Id, node.Type, ex.Message, ex);
+            linked.Cancel();
+            try
+            {
+                await producer.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // 已在上面处理
+            }
+
+            while (channel.Reader.TryRead(out DecodedFrame leftover))
+            {
+                leftover.Bitmap.Dispose();
+            }
         }
     }
+
+    /// <summary>已解码的待处理帧（用于流水线预加载）。</summary>
+    private readonly record struct DecodedFrame(string File, SKBitmap Bitmap);
+
+    /// <summary>
+    /// 纯 CPU 节点：连续出现时合并成一级，在内存里依次处理，
+    /// 避免每个节点都落盘一遍 PNG。
+    /// </summary>
+    private static readonly HashSet<string> FuseableNodeTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "colorWheels", "colorAdjust", "curves", "hslCurves", "lut",
+        "sharpen", "resize", "crop", "localAdjust", "qualifier", "autoGrade"
+    };
+
+    /// <summary>纯调色/尺寸节点（无 AI 推理），可以按 CPU 核数提高并发。</summary>
+    private static readonly HashSet<string> ColorNodeTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "colorWheels", "colorAdjust", "curves", "hslCurves", "lut", "sharpen"
+    };
 
     private static bool IsProcessable(WorkflowNodeDefinition node, VideoProcessingOptions options)
     {
         return !IsEndpoint(node.Type) && node.Enabled && node.Strength > 0 && !IsSkipped(node, options);
     }
+
+    /// <summary>
+    /// 纯调色阶段的并行路数：按帧像素量限内存，避免多张大图同时驻留；
+    /// 工作流包含超分时不加路数（超分后帧会按倍率变大）。
+    /// </summary>
+    private static int ResolveColorLanes(
+        VideoSourceInfo source,
+        VideoProcessingOptions options,
+        bool hasUpscale)
+    {
+        long width = options.Width ?? source.Width;
+        long height = options.Height ?? source.Height;
+        long pixels = width > 0 && height > 0 ? width * height : 2_000_000;
+        int memoryCap = pixels switch
+        {
+            > 12_000_000 => 1, // 6K/8K
+            > 6_000_000 => 2,  // 4K
+            > 3_000_000 => 3,  // 1440p
+            _ => 4
+        };
+        if (hasUpscale)
+        {
+            memoryCap = Math.Min(memoryCap, 2);
+        }
+
+        return Math.Clamp(Math.Min(Environment.ProcessorCount - 1, memoryCap), 1, 8);
+    }
+
+    /// <summary>
+    /// 解码预载容量：所有节点阶段共用同一套流水线，按帧字节数限制总缓存，
+    /// 避免“预载更多帧”变成内存爆增；含超分时压到 2~3 帧。
+    /// </summary>
+    private static int ResolvePrefetchCapacity(
+        VideoSourceInfo source,
+        VideoProcessingOptions options,
+        bool hasUpscale,
+        int lanes,
+        bool colorOnly)
+    {
+        const long MemoryBudgetBytes = 192L * 1024 * 1024;
+        long width = options.Width ?? source.Width;
+        long height = options.Height ?? source.Height;
+        long pixels = width > 0 && height > 0 ? width * height : 2_000_000;
+        long frameBytes = Math.Max(4, pixels * 4);
+        int byMemory = (int)Math.Clamp(MemoryBudgetBytes / frameBytes, 1, 8);
+        int desired = colorOnly ? lanes + 2 : lanes + 4;
+        int capacity = Math.Clamp(Math.Min(desired, byMemory), 2, 8);
+        if (hasUpscale)
+        {
+            capacity = Math.Min(capacity, 3);
+        }
+
+        return capacity;
+    }
+
+    private static bool IsFuseable(string type) => FuseableNodeTypes.Contains(type);
+
+    private static bool IsColorNode(string type) => ColorNodeTypes.Contains(type);
 
     private static bool IsSkipped(WorkflowNodeDefinition node, VideoProcessingOptions options)
     {

@@ -9,8 +9,10 @@ using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Threading;
 using LumaCraft.Core.Models;
+using LumaCraft.Core.Ffmpeg;
 using LumaCraft.Core.Grading;
 using LumaCraft.Core.Video;
+using CoreAppPaths = LumaCraft.Core.Config.AppPaths;
 using LumaCraft.Core.Workflow;
 using LumaCraft.Studio.MVVM;
 using LumaCraft.Studio.Services;
@@ -143,6 +145,7 @@ public sealed class MainViewModel : ObservableObject
         Grade.StateChanged += OnGradeStateChanged;
         Grade.ImmediateSyncRequested += OnGradeImmediateSyncRequested;
         Video = new VideoViewModel(this);
+        Video.PropertyChanged += OnVideoPropertyChanged;
 
         _gradeSyncTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
@@ -992,8 +995,23 @@ public sealed class MainViewModel : ObservableObject
 
     private bool CanRun()
     {
-        return !IsRunning && SelectedImage is not null && Canvas.Nodes.Count > 0;
+        return !IsRunning &&
+               Canvas.Nodes.Count > 0 &&
+               (SelectedImage is not null || Video.HasVideo);
     }
+
+    /// <summary>视频打开/关闭时刷新运行命令：工作流页可直接以视频为输入运行。</summary>
+    private void OnVideoPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(VideoViewModel.HasVideo) or nameof(VideoViewModel.InputPath))
+        {
+            RefreshCommands();
+            OnPropertyChanged(nameof(HasVideoInput));
+        }
+    }
+
+    /// <summary>当前是否以视频作为工作流输入（供界面提示运行目标）。</summary>
+    public bool HasVideoInput => Video.HasVideo;
 
     private void RefreshCommands()
     {
@@ -1202,6 +1220,13 @@ public sealed class MainViewModel : ObservableObject
 
     private async Task RunWorkflowAsync()
     {
+        // 视频作为当前输入时（调色页打开视频后），工作流页直接运行视频逐帧处理。
+        if (SelectedImage is null && Video.HasVideo)
+        {
+            await RunVideoWorkflowAsync().ConfigureAwait(true);
+            return;
+        }
+
         ImageItemViewModel? image = SelectedImage;
         if (image is null)
         {
@@ -1350,6 +1375,125 @@ public sealed class MainViewModel : ObservableObject
             {
                 ScheduleGradeWorkflowSync(immediate: false);
             }
+        }
+    }
+
+    /// <summary>
+    /// 视频输入的工作流运行：在工作流页直接按当前画布逐帧处理视频，
+    /// 输出到设置里的导出目录（文件名带时间戳，避免覆盖）。
+    /// </summary>
+    private async Task RunVideoWorkflowAsync()
+    {
+        string inputPath = Video.InputPath;
+        if (string.IsNullOrWhiteSpace(inputPath) || !File.Exists(inputPath))
+        {
+            ShowBanner("视频不可用", "视频文件已移动或删除，请重新打开。", null, true);
+            return;
+        }
+
+        // 画布为空或本来就是调色页自动生成的：先同步当前调色参数，
+        // 保证工作流页运行的视频与调色页看到的效果一致。
+        if (Canvas.Nodes.Count == 0 || Canvas.IsGradeGenerated)
+        {
+            GenerateGradeWorkflowForFileName(
+                Path.GetFileName(inputPath), force: false, quiet: true);
+        }
+
+        if (Canvas.Nodes.Count == 0)
+        {
+            ShowBanner("工作流为空", "请先添加节点，或在调色页调整参数生成工作流。", null, false);
+            return;
+        }
+
+        _runCts?.Dispose();
+        _runCts = new CancellationTokenSource();
+        CancellationToken token = _runCts.Token;
+
+        IsRunning = true;
+        IsProgressVisible = true;
+        ProgressPercent = 0;
+        StatusText = "正在准备视频处理…";
+        RefreshCommands();
+        Canvas.BeginRun();
+
+        void OnVideoProgress(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(VideoViewModel.Progress))
+            {
+                ProgressPercent = Video.Progress * 100;
+            }
+            else if (e.PropertyName == nameof(VideoViewModel.StatusText))
+            {
+                StatusText = Video.StatusText;
+            }
+        }
+
+        Video.PropertyChanged += OnVideoProgress;
+        string outcome = "完成";
+        try
+        {
+            await EnsureRequiredModelsAsync(token).ConfigureAwait(true);
+            token.ThrowIfCancellationRequested();
+
+            string directory = (_context.Settings.ExportDirectory ?? string.Empty).Trim();
+            if (directory.Length == 0)
+            {
+                // 未设置导出目录时与图片工作流的默认输出位置保持一致。
+                directory = CoreAppPaths.DefaultExportDirectory;
+            }
+
+            Directory.CreateDirectory(directory);
+            string stem = Path.GetFileNameWithoutExtension(inputPath);
+            string outputName = $"{stem}_workflow_{DateTime.Now:HHmmss}.mp4";
+            string outputPath = Path.Combine(directory, outputName);
+            int suffix = 1;
+            while (File.Exists(outputPath))
+            {
+                outputPath = Path.Combine(directory, $"{stem}_workflow_{DateTime.Now:HHmmss}_{suffix++}.mp4");
+            }
+
+            StatusText = "正在处理视频…";
+            await Video.ProcessWorkflowAsync(outputPath, VideoContainer.Mp4, token).ConfigureAwait(true);
+            token.ThrowIfCancellationRequested();
+
+            LastSavedFile = outputPath;
+            ProgressPercent = 100;
+            StatusText = "视频处理完成";
+            ShowBanner("视频处理完成", $"已保存：{outputPath}", outputPath, false);
+            UiLog.Info($"视频工作流执行完成：{outputPath}", "工作流");
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = "已取消";
+            StatusText = "已取消";
+            ShowBanner("已取消执行", "视频处理已停止。", null, false);
+            UiLog.Warn("视频工作流已取消。", "工作流");
+        }
+        catch (VideoProcessingException ex)
+        {
+            outcome = "失败";
+            Canvas.AppendRunLog(LogLevel.Error, "视频", ex.Message);
+            StatusText = "视频处理失败";
+            ShowBanner("视频处理失败", ex.Message, ex.ToString(), true);
+            UiLog.Error(ex.Message, "视频");
+        }
+        catch (Exception ex)
+        {
+            outcome = "失败";
+            Canvas.AppendRunLog(LogLevel.Error, "视频", $"运行异常：{ex.Message}");
+            StatusText = "执行失败";
+            ShowBanner("运行异常", ex.Message, ex.ToString(), true);
+            UiLog.Error($"视频运行异常：{ex.Message}", "视频");
+        }
+        finally
+        {
+            Video.PropertyChanged -= OnVideoProgress;
+            IsRunning = false;
+            IsProgressVisible = false;
+            Canvas.FinishRun(outcome);
+            RefreshCommands();
+            _runCts?.Dispose();
+            _runCts = null;
         }
     }
 
@@ -1993,13 +2137,21 @@ public sealed class MainViewModel : ObservableObject
 
     private void TrySyncGradeWorkflow()
     {
-        if (SelectedImage is null || IsRunning || _gradeApplyInProgress)
+        // 图片与视频共用调色参数：视频打开时也把当前参数同步到画布，
+        // 这样工作流页直接运行视频时用的就是调色页看到的效果。
+        string? targetName = SelectedImage?.FileName;
+        if (string.IsNullOrWhiteSpace(targetName) && Video.HasVideo)
+        {
+            targetName = Path.GetFileName(Video.InputPath);
+        }
+
+        if (string.IsNullOrWhiteSpace(targetName) || IsRunning || _gradeApplyInProgress)
         {
             return;
         }
 
         // 自动同步始终开启：加载过的工作流/用户工作流直接更新，不再要求点击按钮。
-        GenerateGradeWorkflow(force: true, quiet: true);
+        GenerateGradeWorkflowForFileName(targetName, force: true, quiet: true);
     }
 
     /// <summary>
@@ -2020,6 +2172,17 @@ public sealed class MainViewModel : ObservableObject
             return false;
         }
 
+        return GenerateGradeWorkflowForFileName(image.FileName, force, quiet);
+    }
+
+    /// <summary>按给定文件名（图片或视频）生成调色工作流。</summary>
+    private bool GenerateGradeWorkflowForFileName(string fileName, bool force, bool quiet)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return false;
+        }
+
         if (!force && Canvas.Nodes.Count > 0 && !Canvas.IsGradeGenerated)
         {
             Grade.WorkflowStatusText = "当前工作流非自动生成，点击“生成工作流”覆盖";
@@ -2029,7 +2192,7 @@ public sealed class MainViewModel : ObservableObject
         GradeWorkflowPlan plan;
         try
         {
-            plan = Grade.BuildWorkflowPlan(image.FileName);
+            plan = Grade.BuildWorkflowPlan(fileName);
         }
         catch (Exception ex)
         {

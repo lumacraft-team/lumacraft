@@ -89,14 +89,15 @@ public partial class GradePage : UserControl
             return;
         }
 
-        CompareViewElement.SetVideo(path);
         if (DataContext is not MainViewModel viewModel)
         {
             return;
         }
 
-        // 视频默认原图播放（原始清晰度）；预览改为纯调色、调参后自动刷新或手动点「生成预览」。
+        // 视频成为当前输入：清掉图片选中，工作流页的运行目标才会切到视频。
+        viewModel.SelectedImage = null;
         viewModel.Video.SetSource(path, 0);
+        CompareViewElement.SetVideo(path);
         await Task.CompletedTask;
     }
 

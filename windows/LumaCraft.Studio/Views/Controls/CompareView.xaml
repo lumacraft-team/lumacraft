@@ -151,6 +151,18 @@
                                   MediaOpened="Video_MediaOpened"
                                   MediaEnded="Video_MediaEnded" />
 
+                    <!-- 实时调色播放：ffmpeg 解码 + 逐帧渲染，播放中拖动参数即时生效 -->
+                    <Image x:Name="LiveBeforeImageControl"
+                           Stretch="Uniform"
+                           Visibility="Collapsed"
+                           IsHitTestVisible="False"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <Image x:Name="LiveAfterImageControl"
+                           Stretch="Uniform"
+                           Visibility="Collapsed"
+                           IsHitTestVisible="False"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+
                     <!-- 分割线（在 Stage 内，随缩放/平移一起变换） -->
                     <Canvas x:Name="DividerCanvas"
                             HorizontalAlignment="Left"

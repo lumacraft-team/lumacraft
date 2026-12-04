@@ -304,6 +304,25 @@ public sealed class VideoViewModel : ObservableObject
         };
     }
 
+    /// <summary>实时调色播放器需要的 ffmpeg 可执行文件路径；不可用时返回 null（播放回退到原视频）。</summary>
+    public async Task<string?> ResolveFfmpegPathAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            FfmpegService ffmpeg = await EnsureFfmpegAsync(cancellationToken).ConfigureAwait(true);
+            return ffmpeg.ExecutablePath;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"实时视频调色不可用：{ex.Message}");
+            return null;
+        }
+    }
+
     private async Task<FfmpegService> EnsureFfmpegAsync(CancellationToken cancellationToken)
     {
         if (_ffmpeg is not null)

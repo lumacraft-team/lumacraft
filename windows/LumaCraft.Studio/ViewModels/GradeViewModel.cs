@@ -254,6 +254,29 @@ public sealed class GradeViewModel : ObservableObject, IDisposable
     /// <summary>是否已偏离中性默认值（图片切换时决定是否需要同步工作流名称）。</summary>
     public bool HasEdits => _state != DefaultState;
 
+    /// <summary>实时视频预览用：解析当前 LUT；不可用/文件丢失时返回 null，不打断播放。</summary>
+    public Lut3D? ResolveCurrentLut(CancellationToken cancellationToken = default)
+    {
+        GradeState state = _state;
+        if (!state.HasLut)
+        {
+            return null;
+        }
+
+        try
+        {
+            return ResolveLut(state.Lut, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     public string SelectedCurveChannel
     {
         get => _selectedCurveChannel;
