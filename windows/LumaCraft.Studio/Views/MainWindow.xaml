@@ -318,17 +318,6 @@
                     </TabItem.Header>
                 </TabItem>
 
-                <TabItem x:Name="TabVideo" Style="{StaticResource LumaTabItem}" Tag="video" AutomationProperties.Name="视频">
-                    <TabItem.Header>
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="11" VerticalAlignment="Center"
-                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}" />
-                            <TextBlock Text="视频" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center"
-                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}" />
-                        </StackPanel>
-                    </TabItem.Header>
-                </TabItem>
-
                 <TabItem x:Name="TabCompare" Style="{StaticResource LumaTabItem}" Tag="compare" AutomationProperties.Name="对比">
                     <TabItem.Header>
                         <StackPanel Orientation="Horizontal">

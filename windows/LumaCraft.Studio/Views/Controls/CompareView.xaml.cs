@@ -35,10 +35,18 @@ public partial class CompareView : UserControl
     private double _panStartY;
     private double _stageScale = 1.0;
     private MainViewModel? _viewModel;
+    private bool _videoMode;
+    private bool _videoPlaying;
+    private readonly DispatcherTimer _videoTimer;
 
     public CompareView()
     {
         InitializeComponent();
+        _videoTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _videoTimer.Tick += (_, _) => SyncVideoPlayback();
         Loaded += (_, _) =>
         {
             HookViewModel();
@@ -71,6 +79,157 @@ public partial class CompareView : UserControl
         });
     }
 
+    /// <summary>进入视频模式：原图视频与效果预览复用现有三种模式。</summary>
+    public void SetVideo(string path, string? previewPath = null)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        _videoMode = true;
+        BeforeVideoControl.Source = new Uri(path);
+        AfterVideoControl.Source = string.IsNullOrWhiteSpace(previewPath)
+            ? null
+            : new Uri(previewPath);
+        VideoPlayButton.Visibility = Visibility.Visible;
+        BeforeVideoControl.Visibility = Visibility.Visible;
+        AfterVideoControl.Visibility = string.IsNullOrWhiteSpace(previewPath)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        EmptyState.Visibility = Visibility.Collapsed;
+        SetMode(string.IsNullOrWhiteSpace(previewPath) ? CompareMode.BeforeOnly : CompareMode.Split);
+        PlayVideos();
+    }
+
+    /// <summary>调色预览生成后挂到“效果/对比”上。</summary>
+    public void SetVideoPreview(string previewPath)
+    {
+        if (!_videoMode || string.IsNullOrWhiteSpace(previewPath))
+        {
+            return;
+        }
+
+        AfterVideoControl.Source = new Uri(previewPath);
+        AfterVideoControl.Visibility = Visibility.Visible;
+        if (_mode == CompareMode.BeforeOnly)
+        {
+            _mode = CompareMode.Split;
+        }
+
+        UpdateVisualMode();
+        if (_videoPlaying)
+        {
+            AfterVideoControl.Position = BeforeVideoControl.Position;
+            AfterVideoControl.Play();
+        }
+    }
+
+    public void ClearVideo()
+    {
+        _videoMode = false;
+        _videoPlaying = false;
+        _videoTimer.Stop();
+        BeforeVideoControl.Stop();
+        AfterVideoControl.Stop();
+        BeforeVideoControl.Source = null;
+        AfterVideoControl.Source = null;
+        BeforeVideoControl.Visibility = Visibility.Collapsed;
+        AfterVideoControl.Visibility = Visibility.Collapsed;
+        VideoPlayButton.Visibility = Visibility.Collapsed;
+        BeforeVideoControl.Clip = null;
+        AfterVideoControl.Clip = null;
+        EmptyState.ClearValue(VisibilityProperty);
+        UpdateVisualMode();
+    }
+
+    private void PlayVideos()
+    {
+        bool hasBefore = BeforeVideoControl.Source is not null;
+        if (!hasBefore)
+        {
+            return;
+        }
+
+        BeforeVideoControl.Play();
+        if (AfterVideoControl.Source is not null)
+        {
+            AfterVideoControl.Position = BeforeVideoControl.Position;
+            AfterVideoControl.Play();
+        }
+
+        _videoPlaying = true;
+        VideoPlayButton.Content = "暂停";
+        _videoTimer.Start();
+    }
+
+    private void VideoPlay_Click(object sender, RoutedEventArgs e)
+    {
+        if (_videoPlaying)
+        {
+            _videoPlaying = false;
+            _videoTimer.Stop();
+            BeforeVideoControl.Pause();
+            AfterVideoControl.Pause();
+            VideoPlayButton.Content = "播放";
+            return;
+        }
+
+        PlayVideos();
+    }
+
+    private void Video_MediaOpened(object sender, RoutedEventArgs e)
+    {
+        if (!_videoPlaying)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(sender, BeforeVideoControl) || AfterVideoControl.Source is not null)
+        {
+            PlayVideos();
+        }
+    }
+
+    private void Video_MediaEnded(object sender, RoutedEventArgs e)
+    {
+        if (!_videoMode)
+        {
+            return;
+        }
+
+        try
+        {
+            BeforeVideoControl.Position = TimeSpan.Zero;
+            AfterVideoControl.Position = TimeSpan.Zero;
+            PlayVideos();
+        }
+        catch (Exception)
+        {
+            // 媒体尚未加载完成
+        }
+    }
+
+    private void SyncVideoPlayback()
+    {
+        if (!_videoMode || !_videoPlaying || AfterVideoControl.Source is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (Math.Abs((AfterVideoControl.Position - BeforeVideoControl.Position).TotalMilliseconds) > 300)
+            {
+                AfterVideoControl.Position = BeforeVideoControl.Position;
+            }
+        }
+        catch (Exception)
+        {
+            // 忽略未加载完成
+        }
+    }
+
     private void HookViewModel()
     {
         if (DataContext is MainViewModel viewModel && !ReferenceEquals(viewModel, _viewModel))
@@ -91,6 +250,11 @@ public partial class CompareView : UserControl
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_videoMode)
+        {
+            return;
+        }
+
         if (e.PropertyName is nameof(MainViewModel.AfterImage)
             or nameof(MainViewModel.BeforeImage)
             or nameof(MainViewModel.HasAfterImage)
@@ -130,6 +294,33 @@ public partial class CompareView : UserControl
 
     private void UpdateVisualMode()
     {
+        if (_videoMode)
+        {
+            bool videoBefore = BeforeVideoControl.Source is not null;
+            bool videoAfter = AfterVideoControl.Source is not null;
+            if (!videoAfter && _mode != CompareMode.BeforeOnly)
+            {
+                _mode = CompareMode.BeforeOnly;
+            }
+
+            BeforeImageControl.Visibility = Visibility.Collapsed;
+            AfterImageControl.Visibility = Visibility.Collapsed;
+            BeforeVideoControl.Visibility =
+                videoBefore && _mode != CompareMode.AfterOnly ? Visibility.Visible : Visibility.Collapsed;
+            AfterVideoControl.Visibility =
+                videoAfter && _mode != CompareMode.BeforeOnly ? Visibility.Visible : Visibility.Collapsed;
+            DividerCanvas.Visibility =
+                videoAfter && _mode == CompareMode.Split ? Visibility.Visible : Visibility.Collapsed;
+            SplitModeButton.IsEnabled = videoAfter;
+            AfterModeButton.IsEnabled = videoAfter;
+            BeforeModeButton.IsEnabled = videoBefore || videoAfter;
+            BeforeModeButton.IsChecked = _mode == CompareMode.BeforeOnly;
+            SplitModeButton.IsChecked = _mode == CompareMode.Split;
+            AfterModeButton.IsChecked = _mode == CompareMode.AfterOnly;
+            ApplyDividerClip();
+            return;
+        }
+
         MainViewModel? viewModel = _viewModel;
         bool hasBefore = viewModel?.HasBeforeImage == true;
         bool hasAfter = viewModel?.HasAfterImage == true;
@@ -221,11 +412,22 @@ public partial class CompareView : UserControl
         double stageWidth = Math.Max(1, Stage.ActualWidth > 0 ? Stage.ActualWidth : Viewport.ActualWidth);
         double stageHeight = Math.Max(1, Stage.ActualHeight > 0 ? Stage.ActualHeight : Viewport.ActualHeight);
 
-        // 以当前可见的参考图内容矩形定位；原图优先（对比模式下 After 也按同一屏幕坐标裁剪）。
-        Image reference = BeforeImageControl.Visibility == Visibility.Visible
-            ? BeforeImageControl
-            : AfterImageControl;
-        Rect content = GetImageContentRect(reference);
+        // 视频模式直接按舞台矩形分割；图片仍按实际内容矩形定位。
+        FrameworkElement afterElement = _videoMode ? AfterVideoControl : AfterImageControl;
+        Rect content;
+        if (_videoMode)
+        {
+            content = new Rect(0, 0, stageWidth, stageHeight);
+        }
+        else
+        {
+            // 以当前可见的参考图内容矩形定位；原图优先（对比模式下 After 也按同一屏幕坐标裁剪）。
+            Image reference = BeforeImageControl.Visibility == Visibility.Visible
+                ? BeforeImageControl
+                : AfterImageControl;
+            content = GetImageContentRect(reference);
+        }
+
         if (content.Width <= 0.5 || content.Height <= 0.5)
         {
             content = new Rect(0, 0, stageWidth, stageHeight);
@@ -234,33 +436,41 @@ public partial class CompareView : UserControl
         double splitX = content.Left + Math.Clamp(_splitFraction, 0.02, 0.98) * content.Width;
         // 只有“对比”模式才需要按分割线裁剪效果图；
         // “效果”模式必须显示整张效果图，否则拖动过分割线后会被永久裁掉一块。
-        if (_mode == CompareMode.Split && AfterImageControl.Visibility == Visibility.Visible)
+        if (_mode == CompareMode.Split && afterElement.Visibility == Visibility.Visible)
         {
-            // Clip 使用 Image 本地坐标：把 Stage 的 splitX 减去 AfterImage 原点，
+            // Clip 使用元素本地坐标：把 Stage 的 splitX 减去 After 元素原点，
             // 这样即使两张图元素原点/尺寸不同，像素分界仍与分割线重合。
             double afterOriginX = 0;
             try
             {
-                afterOriginX = AfterImageControl.TranslatePoint(new Point(0, 0), Stage).X;
+                afterOriginX = afterElement.TranslatePoint(new Point(0, 0), Stage).X;
             }
             catch (InvalidOperationException)
             {
                 // 布局尚未完成。
             }
 
-            double afterWidth = AfterImageControl.ActualWidth > 0.5
-                ? AfterImageControl.ActualWidth
+            double afterWidth = afterElement.ActualWidth > 0.5
+                ? afterElement.ActualWidth
                 : stageWidth;
-            double afterHeight = AfterImageControl.ActualHeight > 0.5
-                ? AfterImageControl.ActualHeight
+            double afterHeight = afterElement.ActualHeight > 0.5
+                ? afterElement.ActualHeight
                 : stageHeight;
             double localSplitX = splitX - afterOriginX;
-            AfterImageControl.Clip = new RectangleGeometry(
+            afterElement.Clip = new RectangleGeometry(
                 new Rect(localSplitX, 0, Math.Max(0, afterWidth - localSplitX), afterHeight));
         }
         else
         {
+            afterElement.Clip = null;
+        }
+        if (_videoMode)
+        {
             AfterImageControl.Clip = null;
+        }
+        else
+        {
+            AfterVideoControl.Clip = null;
         }
 
         DividerLine.Height = Math.Max(1, content.Height);
@@ -317,10 +527,12 @@ public partial class CompareView : UserControl
     {
         if (_draggingDivider)
         {
-            Image reference = BeforeImageControl.Visibility == Visibility.Visible
-                ? BeforeImageControl
-                : AfterImageControl;
-            Rect content = GetImageContentRect(reference);
+            Rect content = _videoMode
+                ? new Rect(0, 0, Math.Max(1, Stage.ActualWidth), Math.Max(1, Stage.ActualHeight))
+                : GetImageContentRect(
+                    BeforeImageControl.Visibility == Visibility.Visible
+                        ? BeforeImageControl
+                        : AfterImageControl);
             if (content.Width <= 0.5)
             {
                 return;

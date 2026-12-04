@@ -28,6 +28,39 @@ public partial class GradePage : UserControl
     /// <summary>供主窗口的 C 快捷键调用（原图/对比/效果循环）。</summary>
     public CompareView Viewer => CompareViewElement;
 
+    /// <summary>
+    /// 视频直接进入调色页的“原图/对比/效果”三种模式；
+    /// 效果预览在后台生成，完成后挂到同一分割线对比视图。
+    /// </summary>
+    public async void OpenVideo(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        CompareViewElement.SetVideo(path);
+        if (DataContext is not MainViewModel viewModel)
+        {
+            return;
+        }
+
+        viewModel.Video.SetSource(path, 0);
+        try
+        {
+            string preview = await viewModel.Video.GeneratePreviewAsync(15);
+            CompareViewElement.SetVideoPreview(preview);
+        }
+        catch (OperationCanceledException)
+        {
+            // 切换文件/关闭页面
+        }
+        catch (Exception)
+        {
+            // 状态写入 Video.StatusText，保持原图可播放
+        }
+    }
+
     private void GradePage_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (DataContext is not MainViewModel viewModel)

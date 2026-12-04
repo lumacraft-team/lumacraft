@@ -29,7 +29,7 @@ public partial class MainWindow : Window
 {
     private static readonly string[] PageOrder =
     {
-        "gallery", "grade", "video", "compare", "interpolate", "batch", "cv", "workflow", "gpu", "models",
+        "gallery", "grade", "compare", "interpolate", "batch", "cv", "workflow", "gpu", "models",
     };
 
     private readonly Dictionary<string, TabItem> _tabs = new(StringComparer.Ordinal);
@@ -74,8 +74,6 @@ public partial class MainWindow : Window
 
         _gradePage = new GradePage();
         _pages["grade"] = _gradePage;
-
-        _pages["video"] = new VideoPage();
 
         _comparePage = new ComparePage();
         _pages["compare"] = _comparePage;
@@ -500,8 +498,7 @@ public partial class MainWindow : Window
         (PageContextTitle.Text, PageContextNote.Text) = key switch
         {
             "gallery" => ("图库", "选中图片信息；多选 2–4 张可进入对比。"),
-            "grade" => ("调色", "手动调色参数与曲线；自动同步生成线性工作流，应用时以全分辨率执行。"),
-            "video" => ("视频", "原片/调色预览双播放器；按当前工作流逐节点处理全部帧，模型只加载一次。"),
+            "grade" => ("调色", "手动调色参数与曲线；视频预览直接嵌在本页，按当前工作流逐节点处理全部帧。"),
             "compare" => ("对比", "对比布局骨架：1×2 / 2×2 / 主+辅；同步缩放/差值/混合/截图待接入。"),
             "workflow" => ("工作流", "参数/节点/运行面板复用现有工作流检查器。"),
             "batch" => ("批量", "批量页骨架：完整来源/扫描/冲突策略仍在模态窗口。"),
@@ -1141,12 +1138,11 @@ public partial class MainWindow : Window
                     Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
                 .ToArray();
 
-            // 视频交给视频页播放；图片仍进入图库，支持混选。
-            if (videos.Length > 0 && _pages.TryGetValue("video", out UIElement? videoPage) &&
-                videoPage is VideoPage player)
+            // 视频直接在调色页内嵌播放；图片仍进入图库，支持混选。
+            if (videos.Length > 0)
             {
-                player.OpenVideo(videos[0]);
-                ActivatePage("video", selectTab: true);
+                _gradePage?.OpenVideo(videos[0]);
+                ActivatePage("grade", selectTab: true);
             }
 
             if (images.Length > 0)

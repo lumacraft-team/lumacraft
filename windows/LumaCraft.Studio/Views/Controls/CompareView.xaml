@@ -71,6 +71,13 @@
                                VerticalAlignment="Center"
                                Margin="8,0,0,0"
                                MinWidth="44" />
+                    <Button x:Name="VideoPlayButton"
+                            Content="暂停"
+                            Style="{StaticResource GhostButton}"
+                            Click="VideoPlay_Click"
+                            Margin="8,0,0,0"
+                            Visibility="Collapsed"
+                            ToolTip="播放/暂停视频预览" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -107,6 +114,26 @@
                            Stretch="Uniform"
                            Visibility="Collapsed"
                            RenderOptions.BitmapScalingMode="HighQuality" />
+
+                    <!-- 视频模式复用同一套“原图/对比/效果”与分割线 -->
+                    <MediaElement x:Name="BeforeVideoControl"
+                                  LoadedBehavior="Manual"
+                                  UnloadedBehavior="Manual"
+                                  ScrubbingEnabled="True"
+                                  IsMuted="True"
+                                  Stretch="Uniform"
+                                  Visibility="Collapsed"
+                                  MediaOpened="Video_MediaOpened"
+                                  MediaEnded="Video_MediaEnded" />
+                    <MediaElement x:Name="AfterVideoControl"
+                                  LoadedBehavior="Manual"
+                                  UnloadedBehavior="Manual"
+                                  ScrubbingEnabled="True"
+                                  IsMuted="True"
+                                  Stretch="Uniform"
+                                  Visibility="Collapsed"
+                                  MediaOpened="Video_MediaOpened"
+                                  MediaEnded="Video_MediaEnded" />
 
                     <!-- 分割线（在 Stage 内，随缩放/平移一起变换） -->
                     <Canvas x:Name="DividerCanvas"
