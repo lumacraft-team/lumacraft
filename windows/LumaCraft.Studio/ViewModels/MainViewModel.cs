@@ -1927,6 +1927,49 @@ public sealed class MainViewModel : ObservableObject
     public WorkflowServices CreateWorkflowServices(string? outputDirectory) =>
         _context.CreateWorkflowServices(outputDirectory);
 
+    /// <summary>
+    /// 视频暂停定格：抽取当前帧接入图片调色管线，
+    /// 拖动色轮/曲线时与图片一样即时看到效果（不跑视频编码）。
+    /// </summary>
+    public async Task<bool> PrepareVideoStillAsync(double seconds)
+    {
+        if (!Video.HasVideo)
+        {
+            return false;
+        }
+
+        try
+        {
+            string? framePath = await Video.ExtractFrameAsync(seconds).ConfigureAwait(true);
+            if (string.IsNullOrWhiteSpace(framePath))
+            {
+                return false;
+            }
+
+            DecodedPreview decoded = await Task
+                .Run(() => BitmapFactory.LoadPreviewWithInfo(framePath, 1280, CancellationToken.None))
+                .ConfigureAwait(true);
+
+            AfterImage = null;
+            AfterInfoText = string.Empty;
+            AfterSourceWidth = 0;
+            AfterSourceHeight = 0;
+            BeforeImage = BitmapFactory.ToWriteableBitmap(decoded.Frame);
+            BeforeSourceWidth = decoded.SourceWidth;
+            BeforeSourceHeight = decoded.SourceHeight;
+            string stamp = TimeSpan.FromSeconds(Math.Max(0, seconds)).ToString(@"mm\:ss");
+            BeforeInfoText = $"视频帧 · {stamp}";
+            _beforePreviewFrame = decoded.Frame;
+            Grade.NotifyImageChanged(Path.GetFileName(framePath));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"视频定格帧加载失败：{ex.Message}");
+            return false;
+        }
+    }
+
     /// <summary>把调色页当前参数转换为线性工作流图，供视频预览/导出。</summary>
     public WorkflowGraph BuildGradeVideoGraph(string? name)
     {

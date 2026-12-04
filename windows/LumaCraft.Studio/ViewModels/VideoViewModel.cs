@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using LumaCraft.Core.Ffmpeg;
 using LumaCraft.Core.Video;
@@ -143,6 +144,37 @@ public sealed class VideoViewModel : ObservableObject
         _previewPath = output;
         OnPropertyChanged(nameof(PreviewPath));
         OnPropertyChanged(nameof(HasPreview));
+        return output;
+    }
+
+    /// <summary>抽取指定时间点的一帧（PNG），用于暂停时的即时调色预览。</summary>
+    public async Task<string?> ExtractFrameAsync(double seconds, CancellationToken cancellationToken = default)
+    {
+        EnsureSource();
+        FfmpegService ffmpeg = await EnsureFfmpegAsync(cancellationToken).ConfigureAwait(true);
+        string directory = Path.Combine(Path.GetTempPath(), "LumaCraft", "video-frames");
+        Directory.CreateDirectory(directory);
+        string output = Path.Combine(
+            directory,
+            $"{Path.GetFileNameWithoutExtension(_inputPath)}_{DateTime.Now:HHmmssfff}.png");
+        var arguments = new List<string>
+        {
+            "-y",
+            "-ss", Math.Max(0, seconds).ToString("0.###", CultureInfo.InvariantCulture),
+            "-i", _inputPath,
+            "-frames:v", "1",
+            "-f", "image2",
+            output
+        };
+
+        FfmpegResult result = await ffmpeg
+            .RunAsync(arguments, progress: null, expectedDurationSeconds: null, cancellationToken)
+            .ConfigureAwait(true);
+        if (result.ExitCode != 0 || !File.Exists(output))
+        {
+            return null;
+        }
+
         return output;
     }
 

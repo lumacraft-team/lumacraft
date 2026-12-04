@@ -39,6 +39,7 @@ public partial class CompareView : UserControl
     private double _stageScale = 1.0;
     private MainViewModel? _viewModel;
     private bool _videoMode;
+    private bool _videoStillMode;
     private bool _videoPlaying;
     private bool _isScrubbing;
     private bool _wasPlayingBeforeScrub;
@@ -106,6 +107,7 @@ public partial class CompareView : UserControl
         }
 
         _videoMode = true;
+        _videoStillMode = false;
         BeforeVideoControl.Source = new Uri(path);
         AfterVideoControl.Source = string.IsNullOrWhiteSpace(previewPath)
             ? null
@@ -113,7 +115,6 @@ public partial class CompareView : UserControl
         VideoPlayButton.Visibility = Visibility.Visible;
         VideoGradeButton.Visibility = Visibility.Visible;
         VideoWorkflowButton.Visibility = Visibility.Visible;
-        VideoPreviewButton.Visibility = Visibility.Visible;
         VideoTransport.Visibility = Viewport.IsMouseOver ? Visibility.Visible : Visibility.Collapsed;
         VideoPositionSlider.Maximum = 1;
         VideoPositionSlider.Value = 0;
@@ -153,6 +154,7 @@ public partial class CompareView : UserControl
     public void ClearVideo()
     {
         _videoMode = false;
+        _videoStillMode = false;
         _videoPlaying = false;
         _videoTimer.Stop();
         BeforeVideoControl.Stop();
@@ -164,7 +166,6 @@ public partial class CompareView : UserControl
         VideoPlayButton.Visibility = Visibility.Collapsed;
         VideoGradeButton.Visibility = Visibility.Collapsed;
         VideoWorkflowButton.Visibility = Visibility.Collapsed;
-        VideoPreviewButton.Visibility = Visibility.Collapsed;
         VideoTransport.Visibility = Visibility.Collapsed;
         BeforeVideoControl.Clip = null;
         AfterVideoControl.Clip = null;
@@ -211,10 +212,57 @@ public partial class CompareView : UserControl
             AfterVideoControl.Pause();
             VideoPlayButton.Content = "播放";
             VideoPlayInlineButton.Content = "播放";
+            _ = EnterVideoStillAsync();
             return;
         }
 
+        ExitVideoStillMode();
         PlayVideos();
+    }
+
+    /// <summary>暂停时抽取当前帧，接入图片调色管线，拖动参数即时出效果。</summary>
+    private async Task EnterVideoStillAsync()
+    {
+        if (!_videoMode || _viewModel is null || BeforeVideoControl.Source is null)
+        {
+            return;
+        }
+
+        try
+        {
+            double seconds = BeforeVideoControl.Position.TotalSeconds;
+            if (await _viewModel.PrepareVideoStillAsync(seconds))
+            {
+                // 抽取期间用户可能已经继续播放或切换了文件
+                if (_videoPlaying || !_videoMode)
+                {
+                    return;
+                }
+
+                _videoStillMode = true;
+                if (_mode == CompareMode.BeforeOnly)
+                {
+                    _mode = CompareMode.Split;
+                }
+
+                UpdateVisualMode();
+            }
+        }
+        catch (Exception)
+        {
+            // 定格失败时保持视频画面
+        }
+    }
+
+    private void ExitVideoStillMode()
+    {
+        if (!_videoStillMode)
+        {
+            return;
+        }
+
+        _videoStillMode = false;
+        UpdateVisualMode();
     }
 
     private void Viewport_MouseEnter(object sender, MouseEventArgs e)
@@ -253,6 +301,10 @@ public partial class CompareView : UserControl
         VideoPositionSlider.Value = target;
         _updatingSlider = false;
         SeekVideo(target);
+        if (!_videoPlaying)
+        {
+            _ = EnterVideoStillAsync();
+        }
     }
 
     private void Video_MediaOpened(object sender, RoutedEventArgs e)
@@ -310,7 +362,12 @@ public partial class CompareView : UserControl
             {
                 // 媒体尚未加载完成
             }
+
+            return;
         }
+
+        // 暂停状态拖动进度：定格到新位置，继续用图片管线调色
+        _ = EnterVideoStillAsync();
     }
 
     private void VideoPosition_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -410,25 +467,10 @@ public partial class CompareView : UserControl
         }
     }
 
-    /// <summary>按当前调色参数重新生成视频预览（纯调色，禁用 AI 节点）。</summary>
-    private async void VideoPreview_Click(object sender, RoutedEventArgs e)
-    {
-        VideoPreviewButton.IsEnabled = false;
-        VideoPreviewButton.Content = "生成中…";
-        try
-        {
-            await RefreshVideoPreviewAsync(auto: false);
-        }
-        finally
-        {
-            VideoPreviewButton.Content = "生成预览";
-            VideoPreviewButton.IsEnabled = true;
-        }
-    }
-
     private async Task RefreshVideoPreviewAsync(bool auto)
     {
-        if (_viewModel is null || BeforeVideoControl.Source is null || _viewModel.Video.IsBusy)
+        if (_viewModel is null || BeforeVideoControl.Source is null ||
+            _viewModel.Video.IsBusy || _videoStillMode)
         {
             return;
         }
@@ -465,7 +507,13 @@ public partial class CompareView : UserControl
             return;
         }
 
-        // 调参后防抖 1.1 秒，再自动重生成纯调色预览。
+        // 暂停定格时由图片管线即时刷新，不需要重编码整段预览。
+        if (_videoStillMode)
+        {
+            return;
+        }
+
+        // 播放中调参：防抖 1.1 秒后自动重生成纯调色预览。
         _gradePreviewTimer.Stop();
         _gradePreviewTimer.Start();
     }
@@ -562,6 +610,16 @@ public partial class CompareView : UserControl
     {
         if (_videoMode)
         {
+            // 视频暂停定格：图片管线产生新效果时刷新分割线
+            if (_videoStillMode &&
+                e.PropertyName is nameof(MainViewModel.AfterImage)
+                    or nameof(MainViewModel.BeforeImage)
+                    or nameof(MainViewModel.HasAfterImage)
+                    or nameof(MainViewModel.HasBeforeImage))
+            {
+                Dispatcher.BeginInvoke(new Action(UpdateVisualMode), DispatcherPriority.Render);
+            }
+
             return;
         }
 
@@ -604,6 +662,30 @@ public partial class CompareView : UserControl
 
     private void UpdateVisualMode()
     {
+        if (_videoMode && _videoStillMode)
+        {
+            // 暂停定格：用图片管线显示“当前帧 + 调色效果”，拖动参数即时刷新。
+            bool stillBefore = _viewModel?.HasBeforeImage == true;
+            bool stillAfter = _viewModel?.HasAfterImage == true;
+            BeforeImageControl.Visibility = stillBefore ? Visibility.Visible : Visibility.Collapsed;
+            AfterImageControl.Visibility = stillAfter && _mode != CompareMode.BeforeOnly
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            BeforeVideoControl.Visibility = Visibility.Collapsed;
+            AfterVideoControl.Visibility = Visibility.Collapsed;
+            DividerCanvas.Visibility = stillAfter && _mode == CompareMode.Split
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            BeforeModeButton.IsEnabled = stillBefore || stillAfter;
+            SplitModeButton.IsEnabled = stillAfter;
+            AfterModeButton.IsEnabled = stillAfter;
+            BeforeModeButton.IsChecked = _mode == CompareMode.BeforeOnly;
+            SplitModeButton.IsChecked = _mode == CompareMode.Split;
+            AfterModeButton.IsChecked = _mode == CompareMode.AfterOnly;
+            ApplyDividerClip();
+            return;
+        }
+
         if (_videoMode)
         {
             bool videoBefore = BeforeVideoControl.Source is not null;
@@ -722,10 +804,11 @@ public partial class CompareView : UserControl
         double stageWidth = Math.Max(1, Stage.ActualWidth > 0 ? Stage.ActualWidth : Viewport.ActualWidth);
         double stageHeight = Math.Max(1, Stage.ActualHeight > 0 ? Stage.ActualHeight : Viewport.ActualHeight);
 
-        // 视频模式直接按舞台矩形分割；图片仍按实际内容矩形定位。
-        FrameworkElement afterElement = _videoMode ? AfterVideoControl : AfterImageControl;
+        // 视频模式直接按舞台矩形分割；图片（含视频定格帧）按实际内容矩形定位。
+        bool videoStage = _videoMode && !_videoStillMode;
+        FrameworkElement afterElement = videoStage ? AfterVideoControl : AfterImageControl;
         Rect content;
-        if (_videoMode)
+        if (videoStage)
         {
             content = new Rect(0, 0, stageWidth, stageHeight);
         }
@@ -774,7 +857,7 @@ public partial class CompareView : UserControl
         {
             afterElement.Clip = null;
         }
-        if (_videoMode)
+        if (videoStage)
         {
             AfterImageControl.Clip = null;
         }

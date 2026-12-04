@@ -92,13 +92,6 @@
                             Margin="6,0,0,0"
                             Visibility="Collapsed"
                             ToolTip="按当前工作流逐节点处理视频" />
-                    <Button x:Name="VideoPreviewButton"
-                            Content="生成预览"
-                            Style="{StaticResource GhostButton}"
-                            Click="VideoPreview_Click"
-                            Margin="6,0,0,0"
-                            Visibility="Collapsed"
-                            ToolTip="按当前调色参数重新生成视频预览" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -324,6 +317,30 @@
                         IsHitTestVisible="False"
                         Style="{StaticResource AfterHintStyle}">
                     <TextBlock Text="运行工作流（F5）后，此处显示处理效果" Style="{StaticResource CaptionText}" />
+                </Border>
+
+                <!-- 视频导出/工作流/预览生成进度（不占按键，只显示状态） -->
+                <Border HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Margin="0,0,18,86"
+                        Padding="14,10"
+                        CornerRadius="10"
+                        Background="#CC0B0F14"
+                        BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                        BorderThickness="1"
+                        Visibility="{Binding Video.IsBusy, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Width="250">
+                        <TextBlock Text="{Binding Video.StatusText}"
+                                   Foreground="#F2F2F2"
+                                   FontSize="12"
+                                   TextTrimming="CharacterEllipsis" />
+                        <ProgressBar Style="{StaticResource LumaProgressBar}"
+                                     Height="5"
+                                     Margin="0,8,0,0"
+                                     Minimum="0"
+                                     Maximum="1"
+                                     Value="{Binding Video.Progress}" />
+                    </StackPanel>
                 </Border>
 
                 <!-- 视频播放进度（可点击/拖动定位） -->
