@@ -38,6 +38,10 @@
                     <TextBlock Text="已选图片双击进入调色；多选 2–4 张按 C 进入对比"
                                Style="{StaticResource PageSubtitle}"
                                Margin="0,0,10,0" />
+                    <Button Style="{StaticResource GhostButton}" Content="移除"
+                            Click="RemoveSelected_Click"
+                            Margin="0,0,4,0"
+                            ToolTip="从图库移除选中项（Delete，不删除磁盘文件）" />
                     <Button Style="{StaticResource GhostButton}" Content="筛选" IsEnabled="False"
                             ToolTip="筛选器骨架：评分/颜色标签/日期筛选待接入" />
                     <Button Style="{StaticResource GhostButton}" Content="网格 / 列表" IsEnabled="False"
@@ -56,6 +60,7 @@
                      VirtualizingPanel.IsVirtualizing="True"
                      VirtualizingPanel.VirtualizationMode="Recycling"
                      SelectionChanged="ContactSheet_SelectionChanged"
+                     KeyDown="ContactSheet_KeyDown"
                      MouseDoubleClick="ContactSheet_MouseDoubleClick">
                 <ListBox.ItemsPanel>
                     <ItemsPanelTemplate>

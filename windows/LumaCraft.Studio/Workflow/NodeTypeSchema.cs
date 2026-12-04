@@ -536,6 +536,9 @@ public static class NodeTypeSchema
         // NodeSchemaRegistry，避免 UI 与引擎各维护一套规则。注册表尚未初始化时跳过，
         // 这些类型仍可通过 Core 引擎加载（只是不在节点面板中显示）。
         AddCoreNode(
+            descriptors, "crop", "裁切", "▣", "#38BDF8", "图像处理",
+            "按比例裁切图像/视频帧：左、上、宽、高均为 0–1。");
+        AddCoreNode(
             descriptors, "autoGrade", "自动调色", "", "#FB923C", "调色",
             "端侧启发式分析直方图与拍摄元数据，自动给出调色参数（非大模型推理）。");
         AddCoreNode(

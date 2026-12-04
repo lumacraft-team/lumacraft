@@ -236,6 +236,36 @@ public sealed class WorkflowIntegrationTests
     }
 
     [Fact]
+    public async Task CropNode_CropsImageByFractions()
+    {
+        using var temp = new TempDirectory();
+        string inputPath = CreateInputPng(temp, 4, 4);
+
+        string json = ("""
+            {
+              "name": "裁切测试",
+              "nodes": [
+                {"id":"load","type":"load","params":{"path":__INPUT_JSON__}},
+                {"id":"crop","type":"crop","params":{"x":0.5,"y":0.5,"width":0.5,"height":0.5}},
+                {"id":"save","type":"save","params":{"format":"png","suffix":"_crop","overwrite":true,"directory":__DIR_JSON__}}
+              ],
+              "edges": [["load","crop"],["crop","save"]]
+            }
+            """)
+            .Replace("__INPUT_JSON__", JsonSerializer.Serialize(inputPath), StringComparison.Ordinal)
+            .Replace("__DIR_JSON__", JsonSerializer.Serialize(temp.Path), StringComparison.Ordinal);
+
+        NodeRegistry registry = NodeRegistry.CreateDefault();
+        WorkflowGraph graph = WorkflowGraph.FromJson(json, registry);
+        var engine = new WorkflowEngine(registry);
+        using WorkflowExecutionResult result = await engine.ExecuteAsync(graph);
+
+        using SKBitmap output = SkiaImageCodec.DecodeFile(Assert.Single(result.SavedFiles));
+        Assert.Equal(2, output.Width);
+        Assert.Equal(2, output.Height);
+    }
+
+    [Fact]
     public async Task ResizeSharpenChain_AdjustsDimensionsAndSaves()
     {
         using var temp = new TempDirectory();

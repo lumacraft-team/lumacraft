@@ -104,6 +104,7 @@ public sealed class NodeRegistry
         var registry = new NodeRegistry();
         registry.Register("load", static () => new LoadNode());
         registry.Register("resize", static () => new ResizeNode());
+        registry.Register("crop", static () => new CropNode());
         registry.Register("modelAi", static () => new ModelAiNode());
         registry.Register("upscale", static () => new UpscaleNode());
         registry.Register("lut", static () => new LutNode());
@@ -130,6 +131,7 @@ public sealed class NodeRegistry
 
         // 参数 schema 供 UI 自动生成控件；重复创建默认注册表时幂等覆盖
         NodeSchemaRegistry.RegisterOrReplace("autoGrade", AutoGradeNode.Schema);
+        NodeSchemaRegistry.RegisterOrReplace("crop", CropNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("modelAi", ModelAiNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("beautify", BeautifyNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("denoise", DenoiseNode.Schema);

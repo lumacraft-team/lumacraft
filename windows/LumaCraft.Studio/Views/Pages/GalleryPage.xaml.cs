@@ -42,6 +42,38 @@ public partial class GalleryPage : UserControl
         }
     }
 
+    private void ContactSheet_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Delete && DataContext is MainViewModel)
+        {
+            RemoveSelectedImages();
+            e.Handled = true;
+        }
+    }
+
+    private void RemoveSelected_Click(object sender, RoutedEventArgs e)
+    {
+        RemoveSelectedImages();
+    }
+
+    private void RemoveSelectedImages()
+    {
+        if (DataContext is not MainViewModel viewModel)
+        {
+            return;
+        }
+
+        var selected = ContactSheet.SelectedItems
+            .OfType<ImageItemViewModel>()
+            .ToList();
+        if (selected.Count == 0 && ContactSheet.SelectedItem is ImageItemViewModel current)
+        {
+            selected.Add(current);
+        }
+
+        viewModel.RemoveImages(selected);
+    }
+
     private void ContactSheet_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         var selected = ContactSheet.SelectedItems

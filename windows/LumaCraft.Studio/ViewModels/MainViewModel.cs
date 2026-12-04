@@ -622,6 +622,38 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>从图库移除图片条目（不删除磁盘文件）。</summary>
+    public void RemoveImages(IReadOnlyCollection<ImageItemViewModel> items)
+    {
+        if (items is null || items.Count == 0)
+        {
+            return;
+        }
+
+        ImageItemViewModel? current = SelectedImage;
+        int removed = 0;
+        foreach (ImageItemViewModel item in items.Distinct().ToList())
+        {
+            if (Images.Remove(item))
+            {
+                removed++;
+            }
+        }
+
+        if (removed == 0)
+        {
+            return;
+        }
+
+        if (current is not null && !Images.Contains(current))
+        {
+            SelectedImage = Images.LastOrDefault();
+        }
+
+        StatusText = $"已从图库移除 {removed} 张（文件仍在磁盘）";
+        UiLog.Info($"已从图库移除 {removed} 个条目，未删除磁盘文件。", "图库");
+    }
+
     /// <summary>从对话框/拖拽导入图片。任何单个文件失败都不会中断整体导入。</summary>
     public async Task ImportFilesAsync(IReadOnlyList<string> paths)
     {
