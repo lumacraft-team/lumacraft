@@ -163,6 +163,7 @@ public sealed class VideoViewModel : ObservableObject
             "-ss", Math.Max(0, seconds).ToString("0.###", CultureInfo.InvariantCulture),
             "-i", _inputPath,
             "-frames:v", "1",
+            "-update", "1",
             "-f", "image2",
             output
         };

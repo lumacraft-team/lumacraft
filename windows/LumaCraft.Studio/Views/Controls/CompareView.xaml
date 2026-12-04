@@ -339,7 +339,7 @@
                                      Margin="0,8,0,0"
                                      Minimum="0"
                                      Maximum="1"
-                                     Value="{Binding Video.Progress}" />
+                                     Value="{Binding Video.Progress, Mode=OneWay}" />
                     </StackPanel>
                 </Border>
 

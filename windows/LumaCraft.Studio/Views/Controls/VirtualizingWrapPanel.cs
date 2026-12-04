@@ -162,7 +162,20 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel, IScrollInfo
             case NotifyCollectionChangedAction.Replace:
             case NotifyCollectionChangedAction.Move:
                 // 删除/替换后索引会平移；把对应容器一并移除，避免回收容器继续显示旧缩略图。
-                RemoveInternalChildRange(args.Position.Index, args.ItemUICount);
+                // Position 是生成器位置，Offset!=0 时真实子项索引要 +1；再做边界保护。
+                int childIndex = args.Position.Index;
+                if (args.Position.Offset != 0)
+                {
+                    childIndex++;
+                }
+
+                if (args.ItemUICount > 0 && childIndex >= 0 && childIndex < InternalChildren.Count)
+                {
+                    RemoveInternalChildRange(
+                        childIndex,
+                        Math.Min(args.ItemUICount, InternalChildren.Count - childIndex));
+                }
+
                 break;
             case NotifyCollectionChangedAction.Reset:
                 RemoveInternalChildRange(0, InternalChildren.Count);
