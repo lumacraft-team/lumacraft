@@ -89,3 +89,9 @@ demo/node_modules/
 demo/out/
 demo/public/
 demo/.remotion/
+
+# === Demo 临时帧与手机截图（含个人相册内容，不入库） ===
+demo/tmp_frames/
+demo/phone_shots/
+demo/pc_shots/
+

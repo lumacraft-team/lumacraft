@@ -1386,12 +1386,16 @@ public sealed class WorkflowCanvasViewModel : ObservableObject
         OnPropertyChanged(nameof(NodeTypes));
     }
 
+    /// <summary>节点参数被编辑（色轮/曲线等）；视频页用它触发纯调色预览刷新。</summary>
+    public event EventHandler? ParametersEdited;
+
     private void OnNodePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         // 参数编辑只会改变 Summary；位置变化由 node.Changed 单独处理
         if (e.PropertyName == nameof(WorkflowNodeViewModel.Summary))
         {
             MarkManualEdit();
+            ParametersEdited?.Invoke(this, EventArgs.Empty);
         }
     }
 

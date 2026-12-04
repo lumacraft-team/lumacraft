@@ -1,12 +1,15 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using LumaCraft.Core.Ffmpeg;
 using LumaCraft.Studio.ViewModels;
+using Microsoft.Win32;
 
 namespace LumaCraft.Studio.Views.Controls;
 
@@ -37,7 +40,13 @@ public partial class CompareView : UserControl
     private MainViewModel? _viewModel;
     private bool _videoMode;
     private bool _videoPlaying;
+    private bool _isScrubbing;
+    private bool _wasPlayingBeforeScrub;
+    private bool _updatingSlider;
     private readonly DispatcherTimer _videoTimer;
+    private readonly DispatcherTimer _gradePreviewTimer;
+
+    public bool IsVideoMode => _videoMode;
 
     public CompareView()
     {
@@ -47,6 +56,15 @@ public partial class CompareView : UserControl
             Interval = TimeSpan.FromMilliseconds(250)
         };
         _videoTimer.Tick += (_, _) => SyncVideoPlayback();
+        _gradePreviewTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(1100)
+        };
+        _gradePreviewTimer.Tick += async (_, _) =>
+        {
+            _gradePreviewTimer.Stop();
+            await RefreshVideoPreviewAsync(auto: true);
+        };
         Loaded += (_, _) =>
         {
             HookViewModel();
@@ -93,6 +111,13 @@ public partial class CompareView : UserControl
             ? null
             : new Uri(previewPath);
         VideoPlayButton.Visibility = Visibility.Visible;
+        VideoGradeButton.Visibility = Visibility.Visible;
+        VideoWorkflowButton.Visibility = Visibility.Visible;
+        VideoPreviewButton.Visibility = Visibility.Visible;
+        VideoTransport.Visibility = Visibility.Visible;
+        VideoPositionSlider.Maximum = 1;
+        VideoPositionSlider.Value = 0;
+        VideoTimeText.Text = "00:00 / 00:00";
         BeforeVideoControl.Visibility = Visibility.Visible;
         AfterVideoControl.Visibility = string.IsNullOrWhiteSpace(previewPath)
             ? Visibility.Collapsed
@@ -137,6 +162,10 @@ public partial class CompareView : UserControl
         BeforeVideoControl.Visibility = Visibility.Collapsed;
         AfterVideoControl.Visibility = Visibility.Collapsed;
         VideoPlayButton.Visibility = Visibility.Collapsed;
+        VideoGradeButton.Visibility = Visibility.Collapsed;
+        VideoWorkflowButton.Visibility = Visibility.Collapsed;
+        VideoPreviewButton.Visibility = Visibility.Collapsed;
+        VideoTransport.Visibility = Visibility.Collapsed;
         BeforeVideoControl.Clip = null;
         AfterVideoControl.Clip = null;
         EmptyState.ClearValue(VisibilityProperty);
@@ -160,11 +189,20 @@ public partial class CompareView : UserControl
 
         _videoPlaying = true;
         VideoPlayButton.Content = "暂停";
+        VideoPlayInlineButton.Content = "暂停";
         _videoTimer.Start();
     }
 
-    private void VideoPlay_Click(object sender, RoutedEventArgs e)
+    private void VideoPlay_Click(object sender, RoutedEventArgs e) => ToggleVideoPlayback();
+
+    /// <summary>空格键/播放按钮共用：在播放与暂停之间切换。</summary>
+    public void ToggleVideoPlayback()
     {
+        if (!_videoMode || BeforeVideoControl.Source is null)
+        {
+            return;
+        }
+
         if (_videoPlaying)
         {
             _videoPlaying = false;
@@ -172,14 +210,49 @@ public partial class CompareView : UserControl
             BeforeVideoControl.Pause();
             AfterVideoControl.Pause();
             VideoPlayButton.Content = "播放";
+            VideoPlayInlineButton.Content = "播放";
             return;
         }
 
         PlayVideos();
     }
 
+    private void VideoBack5_Click(object sender, RoutedEventArgs e) => NudgeVideo(-5);
+
+    private void VideoForward5_Click(object sender, RoutedEventArgs e) => NudgeVideo(5);
+
+    private void NudgeVideo(double deltaSeconds)
+    {
+        if (!_videoMode || BeforeVideoControl.Source is null)
+        {
+            return;
+        }
+
+        double target = Math.Clamp(
+            BeforeVideoControl.Position.TotalSeconds + deltaSeconds,
+            0,
+            Math.Max(0, VideoPositionSlider.Maximum));
+        _updatingSlider = true;
+        VideoPositionSlider.Value = target;
+        _updatingSlider = false;
+        SeekVideo(target);
+    }
+
     private void Video_MediaOpened(object sender, RoutedEventArgs e)
     {
+        if (ReferenceEquals(sender, BeforeVideoControl) &&
+            BeforeVideoControl.NaturalDuration.HasTimeSpan)
+        {
+            double seconds = BeforeVideoControl.NaturalDuration.TimeSpan.TotalSeconds;
+            if (seconds > 0.1)
+            {
+                _updatingSlider = true;
+                VideoPositionSlider.Maximum = seconds;
+                _updatingSlider = false;
+                UpdateVideoTime(BeforeVideoControl.Position);
+            }
+        }
+
         if (!_videoPlaying)
         {
             return;
@@ -189,6 +262,82 @@ public partial class CompareView : UserControl
         {
             PlayVideos();
         }
+    }
+
+    private void VideoPosition_DragStarted(object sender, DragStartedEventArgs e)
+    {
+        _isScrubbing = true;
+        _wasPlayingBeforeScrub = _videoPlaying;
+        if (_videoPlaying)
+        {
+            BeforeVideoControl.Pause();
+            AfterVideoControl.Pause();
+        }
+    }
+
+    private void VideoPosition_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        _isScrubbing = false;
+        if (_wasPlayingBeforeScrub && _videoPlaying)
+        {
+            try
+            {
+                BeforeVideoControl.Play();
+                if (AfterVideoControl.Source is not null)
+                {
+                    AfterVideoControl.Position = BeforeVideoControl.Position;
+                    AfterVideoControl.Play();
+                }
+            }
+            catch (Exception)
+            {
+                // 媒体尚未加载完成
+            }
+        }
+    }
+
+    private void VideoPosition_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_videoMode || _updatingSlider)
+        {
+            return;
+        }
+
+        SeekVideo(e.NewValue);
+    }
+
+    private void SeekVideo(double seconds)
+    {
+        try
+        {
+            var target = TimeSpan.FromSeconds(Math.Max(0, seconds));
+            BeforeVideoControl.Position = target;
+            if (AfterVideoControl.Source is not null)
+            {
+                AfterVideoControl.Position = target;
+            }
+
+            UpdateVideoTime(target);
+        }
+        catch (Exception)
+        {
+            // 媒体尚未加载完成
+        }
+    }
+
+    private void UpdateVideoTime(TimeSpan position)
+    {
+        double total = VideoPositionSlider.Maximum;
+        string duration = total > 0.5 ? FormatVideoTime(total) : "00:00";
+        VideoTimeText.Text = $"{FormatVideoTime(position.TotalSeconds)} / {duration}";
+    }
+
+    private static string FormatVideoTime(double seconds)
+    {
+        var time = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return time.TotalHours >= 1
+            ? $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}"
+            : $"{time.Minutes:00}:{time.Seconds:00}";
     }
 
     private void Video_MediaEnded(object sender, RoutedEventArgs e)
@@ -212,14 +361,28 @@ public partial class CompareView : UserControl
 
     private void SyncVideoPlayback()
     {
-        if (!_videoMode || !_videoPlaying || AfterVideoControl.Source is null)
+        if (!_videoMode)
         {
             return;
         }
 
         try
         {
-            if (Math.Abs((AfterVideoControl.Position - BeforeVideoControl.Position).TotalMilliseconds) > 300)
+            if (BeforeVideoControl.Source is not null && !_isScrubbing)
+            {
+                double position = BeforeVideoControl.Position.TotalSeconds;
+                if (Math.Abs(VideoPositionSlider.Value - position) > 0.15)
+                {
+                    _updatingSlider = true;
+                    VideoPositionSlider.Value = position;
+                    _updatingSlider = false;
+                }
+
+                UpdateVideoTime(BeforeVideoControl.Position);
+            }
+
+            if (_videoPlaying && AfterVideoControl.Source is not null &&
+                Math.Abs((AfterVideoControl.Position - BeforeVideoControl.Position).TotalMilliseconds) > 300)
             {
                 AfterVideoControl.Position = BeforeVideoControl.Position;
             }
@@ -230,12 +393,140 @@ public partial class CompareView : UserControl
         }
     }
 
+    /// <summary>按当前调色参数重新生成视频预览（纯调色，禁用 AI 节点）。</summary>
+    private async void VideoPreview_Click(object sender, RoutedEventArgs e)
+    {
+        VideoPreviewButton.IsEnabled = false;
+        VideoPreviewButton.Content = "生成中…";
+        try
+        {
+            await RefreshVideoPreviewAsync(auto: false);
+        }
+        finally
+        {
+            VideoPreviewButton.Content = "生成预览";
+            VideoPreviewButton.IsEnabled = true;
+        }
+    }
+
+    private async Task RefreshVideoPreviewAsync(bool auto)
+    {
+        if (_viewModel is null || BeforeVideoControl.Source is null || _viewModel.Video.IsBusy)
+        {
+            return;
+        }
+
+        string sourcePath = BeforeVideoControl.Source.LocalPath;
+        if (!string.Equals(_viewModel.Video.InputPath, sourcePath, StringComparison.OrdinalIgnoreCase))
+        {
+            _viewModel.Video.SetSource(sourcePath, 0);
+        }
+
+        try
+        {
+            // 自动刷新只要开头 6 秒，手动预览 15 秒。
+            string preview = await _viewModel.Video.GeneratePreviewAsync(auto ? 6 : 15);
+            SetVideoPreview(preview);
+        }
+        catch (OperationCanceledException)
+        {
+            // 用户取消
+        }
+        catch (Exception ex)
+        {
+            if (!auto)
+            {
+                _viewModel.ShowBanner("视频预览失败", ex.Message, ex.ToString(), true);
+            }
+        }
+    }
+
+    private void OnGradeParametersEdited(object? sender, EventArgs e)
+    {
+        if (!_videoMode || BeforeVideoControl.Source is null)
+        {
+            return;
+        }
+
+        // 调参后防抖 1.1 秒，再自动重生成纯调色预览。
+        _gradePreviewTimer.Stop();
+        _gradePreviewTimer.Start();
+    }
+
+    private async void VideoGradeExport_Click(object sender, RoutedEventArgs e)
+    {
+        await ExportVideoAsync(useWorkflow: false);
+    }
+
+    private async void VideoWorkflowExport_Click(object sender, RoutedEventArgs e)
+    {
+        await ExportVideoAsync(useWorkflow: true);
+    }
+
+    private async Task ExportVideoAsync(bool useWorkflow)
+    {
+        if (_viewModel is null || BeforeVideoControl.Source is null)
+        {
+            return;
+        }
+
+        string sourcePath = BeforeVideoControl.Source.LocalPath;
+        string stem = System.IO.Path.GetFileNameWithoutExtension(sourcePath);
+        var dialog = new SaveFileDialog
+        {
+            Title = useWorkflow ? "按工作流处理视频" : "导出调色视频",
+            Filter = "MP4 视频|*.mp4|Matroska 视频|*.mkv",
+            DefaultExt = ".mp4",
+            AddExtension = true,
+            FileName = $"{stem}_{(useWorkflow ? "workflow" : "graded")}.mp4",
+            OverwritePrompt = true
+        };
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        VideoContainer container = System.IO.Path
+            .GetExtension(dialog.FileName)
+            .Equals(".mkv", StringComparison.OrdinalIgnoreCase)
+            ? VideoContainer.Mkv
+            : VideoContainer.Mp4;
+
+        try
+        {
+            _viewModel.Video.SetSource(sourcePath, 0);
+            if (useWorkflow)
+            {
+                await _viewModel.Video.ProcessWorkflowAsync(dialog.FileName, container);
+            }
+            else
+            {
+                await _viewModel.Video.ExportGradeAsync(dialog.FileName, container);
+            }
+
+            _viewModel.ShowBanner(
+                "视频导出完成",
+                System.IO.Path.GetFileName(dialog.FileName),
+                dialog.FileName,
+                isError: false);
+        }
+        catch (OperationCanceledException)
+        {
+            // 用户取消
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ShowBanner("视频导出失败", ex.Message, ex.ToString(), true);
+        }
+    }
+
     private void HookViewModel()
     {
         if (DataContext is MainViewModel viewModel && !ReferenceEquals(viewModel, _viewModel))
         {
             _viewModel = viewModel;
             viewModel.PropertyChanged += OnViewModelPropertyChanged;
+            viewModel.Canvas.ParametersEdited += OnGradeParametersEdited;
         }
     }
 
@@ -244,6 +535,8 @@ public partial class CompareView : UserControl
         if (_viewModel is not null)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.Canvas.ParametersEdited -= OnGradeParametersEdited;
+            _gradePreviewTimer.Stop();
             _viewModel = null;
         }
     }

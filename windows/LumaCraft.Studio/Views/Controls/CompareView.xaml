@@ -78,6 +78,27 @@
                             Margin="8,0,0,0"
                             Visibility="Collapsed"
                             ToolTip="播放/暂停视频预览" />
+                    <Button x:Name="VideoGradeButton"
+                            Content="导出调色"
+                            Style="{StaticResource GhostButton}"
+                            Click="VideoGradeExport_Click"
+                            Margin="6,0,0,0"
+                            Visibility="Collapsed"
+                            ToolTip="按当前调色参数导出完整视频" />
+                    <Button x:Name="VideoWorkflowButton"
+                            Content="工作流处理"
+                            Style="{StaticResource GhostButton}"
+                            Click="VideoWorkflowExport_Click"
+                            Margin="6,0,0,0"
+                            Visibility="Collapsed"
+                            ToolTip="按当前工作流逐节点处理视频" />
+                    <Button x:Name="VideoPreviewButton"
+                            Content="生成预览"
+                            Style="{StaticResource GhostButton}"
+                            Click="VideoPreview_Click"
+                            Margin="6,0,0,0"
+                            Visibility="Collapsed"
+                            ToolTip="按当前调色参数重新生成视频预览" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -301,6 +322,64 @@
                         IsHitTestVisible="False"
                         Style="{StaticResource AfterHintStyle}">
                     <TextBlock Text="运行工作流（F5）后，此处显示处理效果" Style="{StaticResource CaptionText}" />
+                </Border>
+
+                <!-- 视频播放进度（可点击/拖动定位） -->
+                <Border x:Name="VideoTransport"
+                        VerticalAlignment="Bottom"
+                        HorizontalAlignment="Stretch"
+                        Margin="18,0,18,16"
+                        Padding="12,8"
+                        CornerRadius="10"
+                        Background="#CC0B0F14"
+                        BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                        BorderThickness="1"
+                        Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="VideoPlayInlineButton"
+                                Content="暂停"
+                                Style="{StaticResource GhostButton}"
+                                Click="VideoPlay_Click"
+                                Margin="0,0,8,0"
+                                ToolTip="播放 / 暂停" />
+                        <Button Grid.Column="1"
+                                Content="-5s"
+                                Style="{StaticResource GhostButton}"
+                                Click="VideoBack5_Click"
+                                Margin="0,0,4,0"
+                                ToolTip="后退 5 秒" />
+                        <Button Grid.Column="2"
+                                Content="+5s"
+                                Style="{StaticResource GhostButton}"
+                                Click="VideoForward5_Click"
+                                Margin="0,0,12,0"
+                                ToolTip="前进 5 秒" />
+                        <TextBlock x:Name="VideoTimeText"
+                                   Grid.Column="3"
+                                   Text="00:00 / 00:00"
+                                   Style="{StaticResource CaptionText}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,12,0"
+                                   MinWidth="92" />
+                        <Slider x:Name="VideoPositionSlider"
+                                Grid.Column="4"
+                                Style="{StaticResource LumaSlider}"
+                                Minimum="0"
+                                Maximum="1"
+                                Value="0"
+                                IsMoveToPointEnabled="True"
+                                VerticalAlignment="Center"
+                                Thumb.DragStarted="VideoPosition_DragStarted"
+                                Thumb.DragCompleted="VideoPosition_DragCompleted"
+                                ValueChanged="VideoPosition_ValueChanged" />
+                    </Grid>
                 </Border>
             </Grid>
         </Grid>

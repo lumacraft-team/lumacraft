@@ -262,6 +262,13 @@ public sealed class MainViewModel : ObservableObject
         get => _selectedImage;
         set
         {
+            // 视频不进入图片预览/工作流管线（否则会被当作图片解码并报“格式损坏”）；
+            // 视频由调色页的视频模式播放。
+            if (value?.IsVideo == true)
+            {
+                return;
+            }
+
             if (SetProperty(ref _selectedImage, value))
             {
                 OnPropertyChanged(nameof(HasSelectedImage));
@@ -622,18 +629,53 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>从图库移除图片条目（不删除磁盘文件）。</summary>
-    public void RemoveImages(IReadOnlyCollection<ImageItemViewModel> items)
+    /// <summary>
+    /// 从图库移除图片条目；<paramref name="deleteFiles"/> 为 true 时同时删除磁盘文件。
+    /// 删除文件不可恢复，必须先经过确认。
+    /// </summary>
+    public void RemoveImages(IReadOnlyCollection<ImageItemViewModel> items, bool deleteFiles = false)
     {
         if (items is null || items.Count == 0)
         {
             return;
         }
 
+        List<ImageItemViewModel> targets = items.Distinct().ToList();
+        if (deleteFiles)
+        {
+            string message =
+                $"将从磁盘永久删除 {targets.Count} 个文件，删除后不可恢复。\n\n继续？";
+            if (!_confirm(message))
+            {
+                return;
+            }
+        }
+
         ImageItemViewModel? current = SelectedImage;
         int removed = 0;
-        foreach (ImageItemViewModel item in items.Distinct().ToList())
+        int deletedFiles = 0;
+        int failedDeletes = 0;
+
+        foreach (ImageItemViewModel item in targets)
         {
+            if (deleteFiles)
+            {
+                try
+                {
+                    if (File.Exists(item.FilePath))
+                    {
+                        File.Delete(item.FilePath);
+                        deletedFiles++;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                               or ArgumentException or NotSupportedException)
+                {
+                    failedDeletes++;
+                    UiLog.Warn($"删除文件失败（{item.FilePath}）：{ex.Message}", "图库");
+                }
+            }
+
             if (Images.Remove(item))
             {
                 removed++;
@@ -650,8 +692,44 @@ public sealed class MainViewModel : ObservableObject
             SelectedImage = Images.LastOrDefault();
         }
 
-        StatusText = $"已从图库移除 {removed} 张（文件仍在磁盘）";
-        UiLog.Info($"已从图库移除 {removed} 个条目，未删除磁盘文件。", "图库");
+        StatusText = deleteFiles
+            ? $"已删除 {deletedFiles} 个文件" + (failedDeletes > 0 ? $"，{failedDeletes} 个失败" : string.Empty)
+            : $"已从图库移除 {removed} 张（文件仍在磁盘）";
+        UiLog.Info(
+            deleteFiles
+                ? $"已从图库移除 {removed} 个条目，删除磁盘文件 {deletedFiles} 个，失败 {failedDeletes} 个。"
+                : $"已从图库移除 {removed} 个条目，未删除磁盘文件。",
+            "图库");
+    }
+
+    /// <summary>
+    /// 清理已在资源管理器/外部工具中删除、但图库仍保留缩略图的条目。
+    /// 返回清理数量；不存在的文件不会再次出现在图库。
+    /// </summary>
+    public int CleanMissingImages()
+    {
+        var missing = Images
+            .Where(item => !File.Exists(item.FilePath))
+            .ToList();
+        if (missing.Count == 0)
+        {
+            return 0;
+        }
+
+        ImageItemViewModel? current = SelectedImage;
+        foreach (ImageItemViewModel item in missing)
+        {
+            Images.Remove(item);
+        }
+
+        if (current is not null && !Images.Contains(current))
+        {
+            SelectedImage = Images.LastOrDefault();
+        }
+
+        StatusText = $"已清理 {missing.Count} 个失效缩略图";
+        UiLog.Info($"图库清理：移除 {missing.Count} 个磁盘上已不存在的文件条目。", "图库");
+        return missing.Count;
     }
 
     /// <summary>从对话框/拖拽导入图片。任何单个文件失败都不会中断整体导入。</summary>
@@ -675,7 +753,7 @@ public sealed class MainViewModel : ObservableObject
                     {
                         foreach (string file in Directory.EnumerateFiles(raw, "*", SearchOption.TopDirectoryOnly))
                         {
-                            if (AppPaths.IsSupportedImage(file))
+                            if (AppPaths.IsSupportedMedia(file))
                             {
                                 accepted.Add(file);
                             }
@@ -685,7 +763,7 @@ public sealed class MainViewModel : ObservableObject
                             }
                         }
                     }
-                    else if (File.Exists(raw) && AppPaths.IsSupportedImage(raw))
+                    else if (File.Exists(raw) && AppPaths.IsSupportedMedia(raw))
                     {
                         accepted.Add(raw);
                     }
@@ -717,8 +795,8 @@ public sealed class MainViewModel : ObservableObject
             if (fresh.Count == 0)
             {
                 ShowBanner(
-                    "没有导入新图片",
-                    skipped > 0 ? "所选内容不是受支持的图片，或已经在图片库中。" : "所选图片已在图片库中。",
+                    "没有导入新文件",
+                    skipped > 0 ? "所选内容不是受支持的图片/视频，或已经在图库中。" : "所选文件已经在图库中。",
                     null,
                     false);
                 return;
@@ -742,15 +820,20 @@ public sealed class MainViewModel : ObservableObject
                 Images.Add(item);
             }
 
-            if (SelectedImage is null && newItems.Count > 0)
+            // 自动选中第一张图片；视频不设为当前图片（避免图片预览去解码视频）。
+            if (SelectedImage is null)
             {
-                SelectedImage = newItems[0];
+                ImageItemViewModel? firstStill = newItems.FirstOrDefault(static item => !item.IsVideo);
+                if (firstStill is not null)
+                {
+                    SelectedImage = firstStill;
+                }
             }
 
             string skipText = skipped > 0 ? $"，跳过 {skipped} 个不支持项" : string.Empty;
             string overflowText = overflow > 0 ? $"，{overflow} 张超出 {MaxImages} 张上限" : string.Empty;
-            StatusText = $"已导入 {newItems.Count} 张图片{skipText}{overflowText}";
-            UiLog.Info($"图片库导入 {newItems.Count} 张图片。", "图片库");
+            StatusText = $"已导入 {newItems.Count} 个文件{skipText}{overflowText}";
+            UiLog.Info($"图库导入 {newItems.Count} 个文件。", "图库");
 
             await GenerateThumbnailsAsync(newItems).ConfigureAwait(true);
         }
@@ -1087,6 +1170,12 @@ public sealed class MainViewModel : ObservableObject
             if (token.IsCancellationRequested)
             {
                 return;
+            }
+
+            // 视频不参与缩略图解码：双击进入调色页播放，卡片显示播放角标。
+            if (item.IsVideo)
+            {
+                continue;
             }
 
             try
@@ -1976,6 +2065,13 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>自动生成的工作流可选自动保存；失败只记录日志，不影响调色。</summary>
     private void AutoSaveGradeWorkflow(bool force = false)
     {
+        // “始终不保存”不仅控制退出询问，也必须阻止调色页的自动落盘；
+        // 否则用户选择不保存后，新的自动工作流仍会出现在工作流库。
+        if (UnsavedWorkflowPolicy == UnsavedWorkflowPolicies.Discard)
+        {
+            return;
+        }
+
         if (!Canvas.IsGradeGenerated || !Canvas.IsDirty)
         {
             return;

@@ -77,6 +77,22 @@ public static class AppPaths
             ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp" or ".gif" or ".tif" or ".tiff";
     }
 
+    /// <summary>路径是否为受支持的视频扩展名（图库与打开对话框共用）。</summary>
+    public static bool IsSupportedVideo(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        return Path.GetExtension(path).ToLowerInvariant() is
+            ".mp4" or ".mov" or ".mkv" or ".avi" or ".webm" or ".m4v" or ".wmv";
+    }
+
+    /// <summary>图片或视频是否可进入图库。</summary>
+    public static bool IsSupportedMedia(string path) =>
+        IsSupportedImage(path) || IsSupportedVideo(path);
+
     /// <summary>把任意字符串规整为安全的文件名（用于用户工作流命名）。</summary>
     public static string SanitizeFileName(string name, string fallback)
     {

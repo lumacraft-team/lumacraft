@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -20,13 +21,62 @@ namespace LumaCraft.Studio.Views.Pages;
 /// </summary>
 public partial class GradePage : UserControl
 {
+    private MainViewModel? _viewModel;
+
     public GradePage()
     {
         InitializeComponent();
+        Loaded += (_, _) => HookViewModel();
+        Unloaded += (_, _) => UnhookViewModel();
+        DataContextChanged += (_, _) =>
+        {
+            UnhookViewModel();
+            HookViewModel();
+        };
     }
 
     /// <summary>供主窗口的 C 快捷键调用（原图/对比/效果循环）。</summary>
     public CompareView Viewer => CompareViewElement;
+
+    /// <summary>退出视频模式，恢复普通图片预览（之后再加载图片时调用）。</summary>
+    public void ExitVideoMode()
+    {
+        if (!CompareViewElement.IsVideoMode)
+        {
+            return;
+        }
+
+        CompareViewElement.ClearVideo();
+        _viewModel?.Video.SetSource(string.Empty, 0);
+    }
+
+    private void HookViewModel()
+    {
+        if (DataContext is MainViewModel viewModel && !ReferenceEquals(viewModel, _viewModel))
+        {
+            _viewModel = viewModel;
+            viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        }
+    }
+
+    private void UnhookViewModel()
+    {
+        if (_viewModel is not null)
+        {
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel = null;
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // 选中图片时自动离开视频模式，避免图片被视频画面“盖住”。
+        if (e.PropertyName == nameof(MainViewModel.SelectedImage) &&
+            _viewModel?.SelectedImage is not null)
+        {
+            ExitVideoMode();
+        }
+    }
 
     /// <summary>
     /// 视频直接进入调色页的“原图/对比/效果”三种模式；
@@ -45,20 +95,9 @@ public partial class GradePage : UserControl
             return;
         }
 
+        // 视频默认原图播放（原始清晰度）；预览改为纯调色、调参后自动刷新或手动点「生成预览」。
         viewModel.Video.SetSource(path, 0);
-        try
-        {
-            string preview = await viewModel.Video.GeneratePreviewAsync(15);
-            CompareViewElement.SetVideoPreview(preview);
-        }
-        catch (OperationCanceledException)
-        {
-            // 切换文件/关闭页面
-        }
-        catch (Exception)
-        {
-            // 状态写入 Video.StatusText，保持原图可播放
-        }
+        await Task.CompletedTask;
     }
 
     private void GradePage_PreviewKeyDown(object sender, KeyEventArgs e)

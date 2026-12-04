@@ -185,6 +185,31 @@ public sealed class WatermarkRemovalNode : IWorkflowNode
         return mask;
     }
 
+    /// <summary>水印常见文案特征；用于全图扫描时降低误删正文的概率。</summary>
+    private static bool LooksLikeWatermark(string text)
+    {
+        string value = text.Trim().ToLowerInvariant();
+        if (value.Length == 0 || value.Length > 48)
+        {
+            return false;
+        }
+
+        return value.Contains('@') ||
+               value.Contains("©") ||
+               value.Contains("®") ||
+               value.Contains("http") ||
+               value.Contains("www.") ||
+               value.Contains(".com") ||
+               value.Contains("水印") ||
+               value.Contains("抖音") ||
+               value.Contains("快手") ||
+               value.Contains("小红书") ||
+               value.Contains("bilibili") ||
+               value.Contains("lumacraft") ||
+               value.Contains("shot on") ||
+               value.Contains("camera");
+    }
+
     private static bool TryFillFromOcr(
         NodeExecutionRequest request,
         SKBitmap input,
@@ -217,10 +242,12 @@ public sealed class WatermarkRemovalNode : IWorkflowNode
                     continue;
                 }
 
-                // 水印通常是底部/顶部的小字：限制行高和宽度，避免把正文/标题整块抹掉。
+                // 全图 OCR：优先边缘小字，同时接受水印常见文案（@、网址、平台名等）。
+                // 仍然限制行高/宽度，避免把正文标题整块抹掉。
                 bool atEdge = line.Y + line.Height > height * 0.62 || line.Y < height * 0.16;
                 bool small = line.Height < height * 0.12 && line.Width < width * 0.8;
-                if (!atEdge || !small)
+                bool watermarkLike = LooksLikeWatermark(line.Text);
+                if (!small || (!atEdge && !watermarkLike))
                 {
                     continue;
                 }

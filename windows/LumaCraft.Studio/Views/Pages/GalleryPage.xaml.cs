@@ -46,17 +46,25 @@ public partial class GalleryPage : UserControl
     {
         if (e.Key == Key.Delete && DataContext is MainViewModel)
         {
-            RemoveSelectedImages();
+            RemoveSelectedImages(deleteFiles: true);
             e.Handled = true;
         }
     }
 
-    private void RemoveSelected_Click(object sender, RoutedEventArgs e)
+    private void RefreshGallery_Click(object sender, RoutedEventArgs e)
     {
-        RemoveSelectedImages();
+        if (DataContext is MainViewModel viewModel)
+        {
+            viewModel.CleanMissingImages();
+        }
     }
 
-    private void RemoveSelectedImages()
+    private void DeleteSelected_Click(object sender, RoutedEventArgs e)
+    {
+        RemoveSelectedImages(deleteFiles: true);
+    }
+
+    private void RemoveSelectedImages(bool deleteFiles)
     {
         if (DataContext is not MainViewModel viewModel)
         {
@@ -71,7 +79,7 @@ public partial class GalleryPage : UserControl
             selected.Add(current);
         }
 
-        viewModel.RemoveImages(selected);
+        viewModel.RemoveImages(selected, deleteFiles);
     }
 
     private void ContactSheet_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -80,10 +88,15 @@ public partial class GalleryPage : UserControl
             .OfType<ImageItemViewModel>()
             .ToList();
 
-        // 与左栏共享同一选区：单选时同步预览，多选时用最后一个作为当前图
+        // 与左栏共享同一选区：单选时同步预览，多选时用最后一个作为当前图。
+        // 视频不设为当前图片（图片对比无法解码视频），双击时再进入调色页播放。
         if (selected.Count > 0 && DataContext is MainViewModel viewModel)
         {
-            viewModel.SelectedImage = selected[selected.Count - 1];
+            ImageItemViewModel last = selected[selected.Count - 1];
+            if (!last.IsVideo)
+            {
+                viewModel.SelectedImage = last;
+            }
         }
 
         SelectionChangedByUser?.Invoke(this, selected);

@@ -16,6 +16,7 @@ public sealed class ImageItemViewModel : ObservableObject
     {
         FilePath = Path.GetFullPath(path);
         FileName = Path.GetFileName(FilePath);
+        IsVideo = AppPaths.IsSupportedVideo(FilePath);
         SizeText = "大小未知";
 
         try
@@ -29,10 +30,16 @@ public sealed class ImageItemViewModel : ObservableObject
             SizeBytes = 0;
         }
 
-        _detailText = $"{SizeText} · 读取中…";
+        _detailText = IsVideo ? $"{SizeText} · 视频" : $"{SizeText} · 读取中…";
     }
 
     public string FilePath { get; }
+
+    /// <summary>该条目是视频（双击进入调色页内嵌播放，而不是图片对比）。</summary>
+    public bool IsVideo { get; }
+
+    /// <summary>图库卡片角标：视频显示播放符号。</summary>
+    public string MediaBadge => IsVideo ? "" : string.Empty;
 
     public string FileName { get; }
 

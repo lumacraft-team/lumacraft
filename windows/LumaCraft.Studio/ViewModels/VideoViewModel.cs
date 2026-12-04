@@ -16,10 +16,12 @@ namespace LumaCraft.Studio.ViewModels;
 /// </summary>
 public sealed class VideoViewModel : ObservableObject
 {
+    // 视频预览禁用 AI 节点：只跑纯调色（色轮/曲线/LUT/全局），保证速度与稳定。
     private static readonly HashSet<string> PreviewSkipNodeTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "upscale", "denoise", "deblur", "faceRestore", "beautify",
-        "watermarkRemoval", "glareRemoval", "segmentSubject", "dlssNr"
+        "watermarkRemoval", "glareRemoval", "segmentSubject", "dlssNr",
+        "modelAi", "crop"
     };
 
     private readonly MainViewModel _owner;
@@ -125,12 +127,13 @@ public sealed class VideoViewModel : ObservableObject
             : Math.Max(maxSeconds, 1);
         var options = new VideoProcessingOptions
         {
-            Fps = 24,
-            Width = 854,
+            // 预览清晰度：1080p / 30fps / 高质量档；播放原始视频不受影响。
+            Fps = 30,
+            Width = 1920,
             DurationSeconds = duration,
             MaxParallelFrames = MaxParallelFrames,
             PreserveAudio = false,
-            Crf = 24,
+            Crf = 18,
             Preset = "veryfast",
             SkipNodeTypes = PreviewSkipNodeTypes
         };

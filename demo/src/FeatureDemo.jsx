@@ -8,6 +8,7 @@ import {
   spring,
   staticFile,
   useCurrentFrame,
+  Video,
 } from 'remotion';
 
 const COLORS = {
@@ -16,6 +17,7 @@ const COLORS = {
   paper: '#fffaf1',
   teal: '#2fc7bd',
   orange: '#f39a4b',
+  violet: '#8ea7ff',
   muted: '#8a8f98',
   line: 'rgba(255,255,255,0.14)',
 };
@@ -31,15 +33,9 @@ const ease = (frame, start, duration = 24) =>
     easing: Easing.out(Easing.cubic),
   });
 
-const fadeOut = (frame, start, duration = 20) =>
-  interpolate(frame, [start, start + duration], [1, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
-
 const Background = () => {
   const frame = useCurrentFrame();
-  const drift = interpolate(frame, [0, 1560], [0, -80]);
+  const drift = interpolate(frame, [0, 1900], [0, -90]);
   return (
     <AbsoluteFill style={{ backgroundColor: COLORS.ink }}>
       <Img
@@ -50,7 +46,7 @@ const Background = () => {
           width: '100%',
           height: '100%',
           objectFit: 'cover',
-          opacity: 0.2,
+          opacity: 0.18,
           transform: `scale(1.08) translateY(${drift}px)`,
           filter: 'saturate(0.8)',
         }}
@@ -58,7 +54,7 @@ const Background = () => {
       <AbsoluteFill
         style={{
           background:
-            'linear-gradient(120deg, rgba(10,16,22,0.96) 0%, rgba(10,16,22,0.78) 46%, rgba(10,16,22,0.42) 100%)',
+            'linear-gradient(120deg, rgba(10,16,22,0.97) 0%, rgba(10,16,22,0.8) 46%, rgba(10,16,22,0.42) 100%)',
         }}
       />
       <AbsoluteFill
@@ -71,13 +67,13 @@ const Background = () => {
   );
 };
 
-const SceneTitle = ({ kicker, title, subtitle, frame, start }) => {
+const SceneTitle = ({ kicker, title, subtitle, frame, start = 0 }) => {
   const reveal = ease(frame, start);
   return (
     <div
       style={{
         opacity: reveal,
-        transform: `translateY(${interpolate(reveal, [0, 1], [28, 0])}px)`,
+        transform: `translateY(${interpolate(reveal, [0, 1], [26, 0])}px)`,
         fontFamily: font,
         color: COLORS.paper,
       }}
@@ -85,23 +81,23 @@ const SceneTitle = ({ kicker, title, subtitle, frame, start }) => {
       <div
         style={{
           color: COLORS.teal,
-          fontSize: 24,
+          fontSize: 22,
           letterSpacing: 5,
           fontWeight: 600,
-          marginBottom: 18,
+          marginBottom: 14,
         }}
       >
         {kicker}
       </div>
-      <div style={{ fontSize: 72, fontWeight: 700, lineHeight: 1.08 }}>{title}</div>
+      <div style={{ fontSize: 62, fontWeight: 700, lineHeight: 1.1 }}>{title}</div>
       {subtitle ? (
         <div
           style={{
-            color: 'rgba(255,250,241,0.68)',
-            fontSize: 28,
-            lineHeight: 1.6,
-            marginTop: 22,
-            maxWidth: 760,
+            color: 'rgba(255,250,241,0.66)',
+            fontSize: 25,
+            lineHeight: 1.55,
+            marginTop: 18,
+            maxWidth: 1100,
           }}
         >
           {subtitle}
@@ -113,31 +109,23 @@ const SceneTitle = ({ kicker, title, subtitle, frame, start }) => {
 
 const Intro = () => {
   const frame = useCurrentFrame();
-  const title = ease(frame, 8, 32);
-  const line = ease(frame, 26, 28);
+  const title = ease(frame, 6, 30);
+  const line = ease(frame, 22, 26);
   return (
     <AbsoluteFill style={{ justifyContent: 'center', padding: '0 140px', fontFamily: font }}>
-      <div
-        style={{
-          color: COLORS.teal,
-          fontSize: 28,
-          letterSpacing: 8,
-          fontWeight: 600,
-          opacity: title,
-        }}
-      >
+      <div style={{ color: COLORS.teal, fontSize: 26, letterSpacing: 8, fontWeight: 600, opacity: title }}>
         LUMACRAFT STUDIO
       </div>
       <div
         style={{
           color: COLORS.paper,
-          fontSize: 120,
+          fontSize: 116,
           fontWeight: 800,
           letterSpacing: -3,
           lineHeight: 1,
-          marginTop: 18,
+          marginTop: 16,
           opacity: title,
-          transform: `translateY(${interpolate(title, [0, 1], [40, 0])}px)`,
+          transform: `translateY(${interpolate(title, [0, 1], [36, 0])}px)`,
         }}
       >
         1.4.0
@@ -145,65 +133,65 @@ const Intro = () => {
       <div
         style={{
           height: 4,
-          width: `${line * 560}px`,
+          width: `${line * 540}px`,
           background: `linear-gradient(90deg, ${COLORS.teal}, ${COLORS.orange})`,
-          marginTop: 34,
+          marginTop: 30,
           borderRadius: 2,
         }}
       />
       <div
         style={{
-          color: 'rgba(255,250,241,0.82)',
-          fontSize: 40,
+          color: 'rgba(255,250,241,0.84)',
+          fontSize: 38,
           fontWeight: 500,
-          marginTop: 30,
-          opacity: ease(frame, 42, 26),
+          marginTop: 26,
+          opacity: ease(frame, 36, 24),
         }}
       >
-        手机拍摄 · 电脑调色 · 视频 AI · 华为云
+        把每一个瞬间，留在最好的光里
       </div>
       <div
         style={{
           color: 'rgba(255,250,241,0.45)',
-          fontSize: 24,
-          marginTop: 18,
-          opacity: ease(frame, 58, 20),
+          fontSize: 23,
+          marginTop: 16,
+          opacity: ease(frame, 50, 20),
         }}
       >
-        从一张照片，到一段视频的完整创作链路
+        从按下快门，到值得珍藏
       </div>
     </AbsoluteFill>
   );
 };
 
-const PhoneMockup = ({ frame }) => {
-  const rise = spring({ frame: frame - 8, fps: 30, config: { damping: 18 } });
+const PhoneCard = ({ src, frame, delay, width = 300, height = 590, label, note, rotate = 0 }) => {
+  const rise = spring({ frame: frame - delay, fps: 30, config: { damping: 18 } });
   return (
-    <div
-      style={{
-        width: 400,
-        height: 830,
-        borderRadius: 54,
-        padding: 14,
-        background: 'linear-gradient(160deg, #2a313b, #10151b)',
-        boxShadow: '0 50px 120px rgba(0,0,0,0.55)',
-        transform: `translateY(${interpolate(rise, [0, 1], [70, 0])}px) rotate(-2deg)`,
-      }}
-    >
+    <div style={{ textAlign: 'center', width, fontFamily: font }}>
       <div
         style={{
-          width: '100%',
-          height: '100%',
-          borderRadius: 42,
-          overflow: 'hidden',
-          background: '#050708',
+          width,
+          height,
+          borderRadius: 40,
+          padding: 10,
+          background: 'linear-gradient(160deg, #2a313b, #10151b)',
+          boxShadow: '0 36px 90px rgba(0,0,0,0.55)',
+          opacity: clamp(rise),
+          transform: `translateY(${interpolate(rise, [0, 1], [60, 0])}px) rotate(${rotate}deg)`,
         }}
       >
-        <Img
-          src={staticFile('phone_ui.png')}
-          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-        />
+        <div style={{ width: '100%', height: '100%', borderRadius: 31, overflow: 'hidden', background: '#050708' }}>
+          <Img src={staticFile(src)} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        </div>
       </div>
+      <div style={{ color: COLORS.paper, fontSize: 21, fontWeight: 700, marginTop: 18, opacity: clamp(rise) }}>
+        {label}
+      </div>
+      {note ? (
+        <div style={{ color: 'rgba(255,250,241,0.48)', fontSize: 16, marginTop: 6, opacity: clamp(rise) }}>
+          {note}
+        </div>
+      ) : null}
     </div>
   );
 };
@@ -211,27 +199,48 @@ const PhoneMockup = ({ frame }) => {
 const PhoneScene = () => {
   const frame = useCurrentFrame();
   return (
-    <AbsoluteFill style={{ flexDirection: 'row', alignItems: 'center', padding: '0 130px', gap: 100 }}>
+    <AbsoluteFill style={{ padding: '70px 120px', fontFamily: font }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+        <SceneTitle
+          kicker="01 / 手机相册"
+          title="你拍下的，都在这里"
+          subtitle="照片、视频、来不及整理的片段——打开，就是一间随身的暗房。"
+          frame={frame}
+        />
+        <div style={{ color: COLORS.teal, fontSize: 20, fontWeight: 600, opacity: 0.9 }}>LUMAGALLERY</div>
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'center', gap: 90, marginTop: 44 }}>
+        <PhoneCard src="phone_albums.png" frame={frame} delay={10} label="相册总览" note="照片、视频、截图与夜景" rotate={-2} />
+        <PhoneCard src="phone_editor.png" frame={frame} delay={20} label="编辑 · 滤镜" note="AI 色彩 / LUT / 曲线 / Log 还原" rotate={2} />
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const EditorScene = () => {
+  const frame = useCurrentFrame();
+  const zoom = interpolate(frame, [0, 240], [1, 1.05]);
+  return (
+    <AbsoluteFill style={{ flexDirection: 'row', alignItems: 'center', padding: '0 130px', gap: 90, fontFamily: font }}>
       <div style={{ flex: 1 }}>
         <SceneTitle
-          kicker="01 / 手机采集"
-          title="手机相册里，已经有视频"
-          subtitle="LumaGallery 支持照片与视频筛选；局域网直连电脑，不再绕 P2P 中继。"
+          kicker="02 / 手机暗房"
+          title="一张照片，也能慢慢打磨"
+          subtitle="滤镜、调色、曲线——在手机上，先把感觉找对。"
           frame={frame}
-          start={0}
         />
-        <div style={{ display: 'flex', gap: 16, marginTop: 44 }}>
-          {['照片 / 视频', '局域网直传', '4 GB 大文件'].map((item, index) => (
+        <div style={{ display: 'flex', gap: 14, marginTop: 36 }}>
+          {['滤镜', '调色', 'Log 还原', '曲线'].map((item, index) => (
             <div
               key={item}
               style={{
                 border: `1px solid ${COLORS.line}`,
-                background: 'rgba(255,250,241,0.06)',
-                color: 'rgba(255,250,241,0.82)',
-                padding: '12px 18px',
+                background: 'rgba(255,250,241,0.05)',
+                color: 'rgba(255,250,241,0.8)',
+                padding: '11px 18px',
                 borderRadius: 999,
                 fontSize: 18,
-                opacity: ease(frame, 18 + index * 7, 18),
+                opacity: ease(frame, 18 + index * 7, 16),
               }}
             >
               {item}
@@ -239,310 +248,339 @@ const PhoneScene = () => {
           ))}
         </div>
       </div>
+      <div style={{ width: 470, display: 'flex', justifyContent: 'center', transform: `scale(${zoom})` }}>
+        <PhoneCard
+          src="phone_editor.png"
+          frame={frame}
+          delay={8}
+          width={380}
+          height={760}
+          label="编辑 · 滤镜"
+          note="AI 色彩 / LUT / 曲线 / Log 还原"
+        />
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const RemoteScene = () => {
+  const frame = useCurrentFrame();
+  const items = ['电脑工作流：风景 HDR 增强', '处理结果保存到 Pictures/LumaCraft', '自动批量处理新照片'];
+  return (
+    <AbsoluteFill style={{ flexDirection: 'row', alignItems: 'center', padding: '0 140px', gap: 100, fontFamily: font }}>
       <div style={{ width: 460, display: 'flex', justifyContent: 'center' }}>
-        <PhoneMockup frame={frame} />
-      </div>
-    </AbsoluteFill>
-  );
-};
-
-const Wipe = ({ before, after, progress, labelBefore, labelAfter }) => {
-  return (
-    <div
-      style={{
-        position: 'relative',
-        width: '100%',
-        height: '100%',
-        overflow: 'hidden',
-        borderRadius: 28,
-        border: `1px solid ${COLORS.line}`,
-        boxShadow: '0 40px 100px rgba(0,0,0,0.42)',
-        background: '#050708',
-      }}
-    >
-      <Img
-        src={staticFile(before)}
-        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          clipPath: `inset(0 0 0 ${clamp(progress) * 100}%)`,
-        }}
-      >
-        <Img
-          src={staticFile(after)}
-          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-        />
-      </div>
-      <div
-        style={{
-          position: 'absolute',
-          left: `${clamp(progress) * 100}%`,
-          top: 0,
-          bottom: 0,
-          width: 4,
-          background: COLORS.teal,
-          boxShadow: '0 0 22px rgba(47,199,189,0.9)',
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          left: 24,
-          bottom: 22,
-          color: '#fff',
-          background: 'rgba(0,0,0,0.55)',
-          padding: '8px 14px',
-          borderRadius: 9,
-          fontSize: 18,
-          fontFamily: font,
-        }}
-      >
-        {labelBefore}
-      </div>
-      <div
-        style={{
-          position: 'absolute',
-          right: 24,
-          bottom: 22,
-          color: '#fff',
-          background: 'rgba(0,0,0,0.55)',
-          padding: '8px 14px',
-          borderRadius: 9,
-          fontSize: 18,
-          fontFamily: font,
-        }}
-      >
-        {labelAfter}
-      </div>
-    </div>
-  );
-};
-
-const BeforeAfterScene = () => {
-  const frame = useCurrentFrame();
-  const first = interpolate(frame, [10, 110], [0.1, 0.86], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.inOut(Easing.cubic),
-  });
-  const second = interpolate(frame, [160, 260], [0.12, 0.84], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.inOut(Easing.cubic),
-  });
-  const phase = frame < 145 ? 0 : 1;
-  return (
-    <AbsoluteFill style={{ padding: '70px 120px', fontFamily: font }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-        <SceneTitle
-          kicker="02 / 自定义工作流"
-          title={phase === 0 ? '手机照片，电影感直出' : '人物肤色与质感，一起处理'}
-          subtitle={
-            phase === 0
-              ? '胶片风格工作流：曲线、LUT、锐化与颗粒，一次完成。'
-              : '人物工作流：肤色保护、提亮与质感增强，保留皮肤细节。'
-          }
+        <PhoneCard
+          src="phone_remote.png"
           frame={frame}
-          start={0}
+          delay={8}
+          width={340}
+          height={680}
+          label="远程处理"
+          note="选电脑工作流，一键处理"
         />
-        <div style={{ color: COLORS.teal, fontSize: 22, fontWeight: 600, opacity: 0.9 }}>
-          {phase === 0 ? 'FILM LOOK' : 'PORTRAIT'}
-        </div>
       </div>
-      <div style={{ flex: 1, marginTop: 34 }}>
-        {phase === 0 ? (
-          <Wipe
-            before="phone_before.jpg"
-            after="phone_after.png"
-            progress={first}
-            labelBefore="原图"
-            labelAfter="胶片风格"
-          />
-        ) : (
-          <Wipe
-            before="portrait_before.jpg"
-            after="portrait_after.png"
-            progress={second}
-            labelBefore="原图"
-            labelAfter="人物"
-          />
-        )}
-      </div>
-    </AbsoluteFill>
-  );
-};
-
-const BrowserCard = ({ src, frame, start, label }) => {
-  const reveal = ease(frame, start, 28);
-  return (
-    <div
-      style={{
-        borderRadius: 20,
-        overflow: 'hidden',
-        border: `1px solid ${COLORS.line}`,
-        background: '#0c1117',
-        boxShadow: '0 45px 120px rgba(0,0,0,0.5)',
-        opacity: reveal,
-        transform: `translateY(${interpolate(reveal, [0, 1], [40, 0])}px)`,
-      }}
-    >
-      <div
-        style={{
-          height: 38,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          padding: '0 16px',
-          background: '#1a222c',
-        }}
-      >
-        {['#ff6b5f', '#ffc14d', '#4cd964'].map((color) => (
-          <div key={color} style={{ width: 10, height: 10, borderRadius: 5, background: color }} />
-        ))}
-        <div
-          style={{
-            marginLeft: 16,
-            color: 'rgba(255,255,255,0.55)',
-            fontSize: 13,
-            fontFamily: font,
-          }}
-        >
-          {label}
-        </div>
-      </div>
-      <Img src={staticFile(src)} style={{ width: '100%', display: 'block' }} />
-    </div>
-  );
-};
-
-const DesktopScene = () => {
-  const frame = useCurrentFrame();
-  const pan = interpolate(frame, [0, 300], [0, -40], { extrapolateRight: 'clamp' });
-  return (
-    <AbsoluteFill style={{ padding: '60px 110px', fontFamily: font }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+      <div style={{ flex: 1 }}>
         <SceneTitle
-          kicker="03 / 电脑调色"
-          title="色轮、曲线、LUT，一套工作区"
-          subtitle="照片和视频进入同一套调色逻辑：参数调好后，直接应用或生成工作流。"
+          kicker="04 / 远程处理"
+          title="把工作流，装进手机"
+          subtitle="选一张照片，电脑替你把整套工序做完，结果回到相册。"
           frame={frame}
-          start={0}
         />
-        <div style={{ color: COLORS.orange, fontSize: 22, fontWeight: 600 }}>STUDIO 1.4.0</div>
-      </div>
-      <div style={{ flex: 1, marginTop: 30, transform: `translateX(${pan}px)` }}>
-        <BrowserCard src="pc_grade.png" frame={frame} start={10} label="LumaCraft Studio · 调色" />
-      </div>
-    </AbsoluteFill>
-  );
-};
-
-const VideoScene = () => {
-  const frame = useCurrentFrame();
-  return (
-    <AbsoluteFill style={{ padding: '60px 110px', fontFamily: font }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-        <SceneTitle
-          kicker="04 / 视频调色"
-          title="视频是和照片一样的调色功能"
-          subtitle="导入视频后，原图 / 对比 / 效果照常切换；色轮、曲线、LUT 与 AI 节点直接作用到视频。"
-          frame={frame}
-          start={0}
-        />
-        <div style={{ color: COLORS.teal, fontSize: 22, fontWeight: 600 }}>VIDEO GRADE</div>
-      </div>
-      <div style={{ flex: 1, marginTop: 30 }}>
-        <BrowserCard src="pc_grade.png" frame={frame} start={12} label="LumaCraft Studio · 调色 / 视频" />
-      </div>
-    </AbsoluteFill>
-  );
-};
-
-const NodeChip = ({ label, index, active, progress }) => {
-  return (
-    <div
-      style={{
-        minWidth: 170,
-        padding: '18px 20px',
-        borderRadius: 16,
-        border: `1px solid ${active ? COLORS.teal : COLORS.line}`,
-        background: active ? 'rgba(47,199,189,0.14)' : 'rgba(255,250,241,0.05)',
-        color: active ? COLORS.teal : 'rgba(255,250,241,0.72)',
-        boxShadow: active ? '0 0 40px rgba(47,199,189,0.18)' : 'none',
-        opacity: progress,
-        transform: `translateY(${interpolate(progress, [0, 1], [24, 0])}px)`,
-        fontFamily: font,
-        fontSize: 20,
-        fontWeight: 600,
-      }}
-    >
-      <div style={{ fontSize: 12, opacity: 0.55, marginBottom: 8 }}>NODE {index + 1}</div>
-      {label}
-    </div>
-  );
-};
-
-const AiPipelineScene = () => {
-  const frame = useCurrentFrame();
-  const nodes = ['抽帧', 'AI 降噪', '超分', '调色', '编码'];
-  const phase = Math.min(nodes.length - 1, Math.floor(frame / 48));
-  return (
-    <AbsoluteFill style={{ justifyContent: 'center', padding: '0 120px', fontFamily: font }}>
-      <SceneTitle
-        kicker="05 / AI 视频流水线"
-        title="先让一个模型，把所有帧过完"
-        subtitle="按节点批处理全部帧：模型只加载一次，帧并行处理，再进入下一个节点。"
-        frame={frame}
-        start={0}
-      />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 52 }}>
-        {nodes.map((node, index) => (
-          <React.Fragment key={node}>
-            <NodeChip
-              label={node}
-              index={index}
-              active={index === phase}
-              progress={ease(frame, 16 + index * 7, 18)}
-            />
-            {index < nodes.length - 1 ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 30 }}>
+          {items.map((item, index) => {
+            const reveal = ease(frame, 20 + index * 8, 18);
+            return (
               <div
+                key={item}
                 style={{
-                  color: index < phase ? COLORS.teal : 'rgba(255,255,255,0.25)',
-                  fontSize: 34,
-                  transition: 'color 0.2s',
+                  border: `1px solid ${COLORS.line}`,
+                  background: 'rgba(255,250,241,0.05)',
+                  borderRadius: 14,
+                  padding: '16px 20px',
+                  color: 'rgba(255,250,241,0.82)',
+                  fontSize: 20,
+                  opacity: reveal,
+                  transform: `translateX(${interpolate(reveal, [0, 1], [-20, 0])}px)`,
                 }}
               >
-                →
+                {item}
               </div>
+            );
+          })}
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const Arrow = ({ frame, start }) => (
+  <div
+    style={{
+      color: COLORS.teal,
+      fontSize: 30,
+      opacity: ease(frame, start, 16),
+      alignSelf: 'center',
+      marginBottom: 60,
+    }}
+  >
+    →
+  </div>
+);
+
+const TransferScene = () => {
+  const frame = useCurrentFrame();
+  const steps = [
+    { src: 'phone_sync.png', label: '已连接电脑', note: '局域网直连 · 已接收 56 个文件' },
+    { src: 'phone_picker.png', label: '选择照片 / 视频', note: '系统安全选择器 · 最多 50 项' },
+    { src: 'phone_sync_done.png', label: '同步完成', note: '成功 1 张 · 原图无损传输' },
+    { src: 'phone_remote.png', label: '远程处理', note: '选电脑工作流「风景 HDR 增强」' },
+  ];
+  return (
+    <AbsoluteFill style={{ padding: '70px 110px', fontFamily: font }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+        <SceneTitle
+          kicker="03 / 手机 ↔ 电脑"
+          title="让灵感，先一步到达"
+          subtitle="同一个 Wi-Fi，手机里的画面转眼就到电脑；不用数据线，也不用等待。"
+          frame={frame}
+        />
+        <div style={{ color: COLORS.orange, fontSize: 20, fontWeight: 600 }}>LAN DIRECT</div>
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'flex-start', gap: 26, marginTop: 40 }}>
+        {steps.map((step, index) => (
+          <React.Fragment key={step.src}>
+            <PhoneCard
+              src={step.src}
+              frame={frame}
+              delay={12 + index * 10}
+              width={300}
+              height={590}
+              label={step.label}
+              note={step.note}
+            />
+            {index < steps.length - 1 ? <Arrow frame={frame} start={24 + index * 10} /> : null}
+          </React.Fragment>
+        ))}
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const NodeChip = ({ label, index, active, progress }) => (
+  <div
+    style={{
+      minWidth: 150,
+      padding: '16px 18px',
+      borderRadius: 15,
+      border: `1px solid ${active ? COLORS.teal : COLORS.line}`,
+      background: active ? 'rgba(47,199,189,0.14)' : 'rgba(255,250,241,0.05)',
+      color: active ? COLORS.teal : 'rgba(255,250,241,0.72)',
+      boxShadow: active ? '0 0 36px rgba(47,199,189,0.16)' : 'none',
+      opacity: progress,
+      transform: `translateY(${interpolate(progress, [0, 1], [22, 0])}px)`,
+      fontFamily: font,
+      fontSize: 18,
+      fontWeight: 600,
+    }}
+  >
+    <div style={{ fontSize: 11, opacity: 0.55, marginBottom: 6 }}>NODE {index + 1}</div>
+    {label}
+  </div>
+);
+
+const WorkflowScene = () => {
+  const frame = useCurrentFrame();
+  const nodes = ['加载图像', 'AI 降采样 1K', '四向色轮', 'HSL 曲线', '人像美化', '人像修复', '超分放大', '压缩导出'];
+  const phase = Math.min(nodes.length - 1, Math.floor(frame / 22));
+  return (
+    <AbsoluteFill style={{ padding: '60px 100px', fontFamily: font }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+        <SceneTitle
+          kicker="05 / 节点工作流"
+          title="每一帧，都有它的工序"
+          subtitle="降采样、去水印、超分、调色——顺序由你决定，剩下的交给它。"
+          frame={frame}
+        />
+        <div style={{ color: COLORS.violet, fontSize: 20, fontWeight: 600 }}>8 NODES · 7 EDGES</div>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 26 }}>
+        {nodes.map((node, index) => (
+          <React.Fragment key={node}>
+            <NodeChip label={node} index={index} active={index === phase} progress={ease(frame, 10 + index * 5, 16)} />
+            {index < nodes.length - 1 ? (
+              <div style={{ color: index < phase ? COLORS.teal : 'rgba(255,255,255,0.25)', fontSize: 26 }}>→</div>
             ) : null}
           </React.Fragment>
         ))}
       </div>
-      <div style={{ display: 'flex', gap: 10, marginTop: 44 }}>
-        {Array.from({ length: 12 }).map((_, index) => {
-          const active = index % 4 === 0 ? frame > 40 : true;
-          const shift = interpolate(frame, [0, 180], [0, 18]);
-          return (
-            <div
-              key={index}
-              style={{
-                width: 74,
-                height: 46,
-                borderRadius: 8,
-                background: active
-                  ? `linear-gradient(135deg, rgba(47,199,189,${0.5 + (index % 4) * 0.1}), rgba(243,154,75,0.28))`
-                  : 'rgba(255,255,255,0.06)',
-                border: `1px solid ${COLORS.line}`,
-                transform: `translateY(${Math.sin((frame + index * 12) / 18) * 5 + shift}px)`,
-              }}
-            />
-          );
-        })}
-        <div style={{ color: 'rgba(255,250,241,0.55)', fontSize: 18, alignSelf: 'center', marginLeft: 16 }}>
-          2–8 帧并行 · 模型会话复用
+      <div
+        style={{
+          flex: 1,
+          marginTop: 26,
+          borderRadius: 18,
+          overflow: 'hidden',
+          border: `1px solid ${COLORS.line}`,
+          boxShadow: '0 40px 110px rgba(0,0,0,0.45)',
+          opacity: ease(frame, 18, 24),
+          transform: `translateY(${interpolate(ease(frame, 18, 24), [0, 1], [30, 0])}px)`,
+        }}
+      >
+        <Img
+          src={staticFile('workflow_aids.png')}
+          style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+        />
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const GradeScene = () => {
+  const frame = useCurrentFrame();
+  const pan = interpolate(frame, [0, 450], [0, 1]);
+  const panel = ease(frame, 200, 30);
+  return (
+    <AbsoluteFill style={{ padding: '50px 100px', fontFamily: font }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+        <SceneTitle
+          kicker="06 / 电脑调色"
+          title="光与色，都在手里"
+          subtitle="四向色轮、曲线、HSL 与 LUT——每一处微调，都算数。"
+          frame={frame}
+        />
+        <div style={{ color: COLORS.orange, fontSize: 20, fontWeight: 600 }}>COLOR GRADING</div>
+      </div>
+      <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
+        {['四向色轮', '曲线', 'HSL 颜色曲线', 'LUT', '大师场景'].map((item, index) => (
+          <div
+            key={item}
+            style={{
+              padding: '9px 15px',
+              borderRadius: 999,
+              border: `1px solid ${COLORS.line}`,
+              background: 'rgba(255,250,241,0.05)',
+              color: 'rgba(255,250,241,0.75)',
+              fontSize: 17,
+              opacity: ease(frame, 16 + index * 6, 16),
+            }}
+          >
+            {item}
+          </div>
+        ))}
+      </div>
+      <div style={{ flex: 1, position: 'relative', marginTop: 22 }}>
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            borderRadius: 18,
+            overflow: 'hidden',
+            border: `1px solid ${COLORS.line}`,
+            boxShadow: '0 40px 110px rgba(0,0,0,0.45)',
+          }}
+        >
+          <Img
+            src={staticFile('pc_grade_new.png')}
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              transform: `scale(${1 + pan * 0.03})`,
+            }}
+          />
+        </div>
+        <div
+          style={{
+            position: 'absolute',
+            right: 26,
+            top: 26,
+            bottom: 26,
+            width: 400,
+            borderRadius: 16,
+            overflow: 'hidden',
+            border: `1px solid ${COLORS.line}`,
+            background: 'rgba(12,17,23,0.96)',
+            boxShadow: '0 30px 80px rgba(0,0,0,0.55)',
+            opacity: panel,
+            transform: `translateY(${interpolate(panel, [0, 1], [30, 0])}px)`,
+          }}
+        >
+          <Img
+            src={staticFile('pc_grade_panel.png')}
+            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+          />
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const CompareScene = () => {
+  const frame = useCurrentFrame();
+  const caption = ease(frame, 26, 22);
+  return (
+    <AbsoluteFill style={{ padding: '40px 110px', fontFamily: font }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+        <SceneTitle
+          kicker="07 / 对比与细节"
+          title="细节，经得起放大"
+          subtitle="拖动这条线，慢慢看：肤色、布料，还有相机上的每一道纹路。"
+          frame={frame}
+        />
+        <div style={{ color: COLORS.teal, fontSize: 20, fontWeight: 600 }}>BEFORE / AFTER</div>
+      </div>
+      <div
+        style={{
+          flex: 1,
+          marginTop: 22,
+          borderRadius: 18,
+          overflow: 'hidden',
+          border: `1px solid ${COLORS.line}`,
+          background: '#050708',
+          boxShadow: '0 45px 120px rgba(0,0,0,0.5)',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        <div
+          style={{
+            height: 34,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '0 16px',
+            background: '#1a222c',
+            flexShrink: 0,
+          }}
+        >
+          {['#ff6b5f', '#ffc14d', '#4cd964'].map((color) => (
+            <div key={color} style={{ width: 9, height: 9, borderRadius: 5, background: color }} />
+          ))}
+          <div style={{ marginLeft: 14, color: 'rgba(255,255,255,0.55)', fontSize: 13 }}>
+            LumaCraft Studio · 原图 / 对比 / 效果
+          </div>
+        </div>
+        <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+          <Video
+            src={staticFile('compare_demo_cut2.mp4')}
+            muted
+            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          />
+          <div
+            style={{
+              position: 'absolute',
+              left: 22,
+              bottom: 18,
+              padding: '10px 16px',
+              borderRadius: 10,
+              background: 'rgba(8,12,16,0.72)',
+              border: `1px solid ${COLORS.line}`,
+              color: 'rgba(255,250,241,0.85)',
+              fontSize: 16,
+              opacity: caption,
+            }}
+          >
+            拖动它，看清每一处细节
+          </div>
         </div>
       </div>
     </AbsoluteFill>
@@ -552,47 +590,37 @@ const AiPipelineScene = () => {
 const HuaweiScene = () => {
   const frame = useCurrentFrame();
   const cards = [
-    { title: 'OBS 对象存储', body: '视频 / 大文件 / 数据集', color: COLORS.teal },
+    { title: 'OBS 对象存储', body: '素材 / 成片 / 数据集', color: COLORS.teal },
     { title: 'RDS MySQL', body: '任务与项目元数据', color: COLORS.orange },
-    { title: 'ECS 云服务器', body: '云端视频处理', color: '#8ea7ff' },
+    { title: 'ECS 云服务器', body: '云端视频处理', color: COLORS.violet },
   ];
   return (
-    <AbsoluteFill style={{ flexDirection: 'row', alignItems: 'center', gap: 70, padding: '0 110px', fontFamily: font }}>
-      <div style={{ width: 820 }}>
-        <SceneTitle
-          kicker="06 / 华为云"
-          title="OBS · RDS · ECS 接入创作链路"
-          subtitle="素材与结果进 OBS，任务状态进 RDS，重负载交给 ECS；本地与云端保持同步。"
-          frame={frame}
-          start={0}
-        />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 36 }}>
-          {cards.map((card, index) => (
-            <div
-              key={card.title}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                border: `1px solid ${COLORS.line}`,
-                background: 'rgba(255,250,241,0.05)',
-                borderRadius: 16,
-                padding: '18px 22px',
-                opacity: ease(frame, 18 + index * 9, 18),
-                transform: `translateX(${interpolate(ease(frame, 18 + index * 9, 18), [0, 1], [-24, 0])}px)`,
-              }}
-            >
-              <div>
-                <div style={{ color: COLORS.paper, fontSize: 24, fontWeight: 700 }}>{card.title}</div>
-                <div style={{ color: 'rgba(255,250,241,0.5)', fontSize: 17, marginTop: 5 }}>{card.body}</div>
-              </div>
-              <div style={{ width: 12, height: 12, borderRadius: 6, background: card.color }} />
-            </div>
-          ))}
-        </div>
-      </div>
-      <div style={{ flex: 1 }}>
-        <BrowserCard src="huawei_obs.png" frame={frame} start={12} label="HuaweiCloud · OBS 桶 lumacraft-media-20261204" />
+    <AbsoluteFill style={{ justifyContent: 'center', padding: '0 140px', fontFamily: font }}>
+      <SceneTitle
+        kicker="08 / 华为云"
+        title="作品，值得被妥善安放"
+        subtitle="素材与任务上云，换一台设备，也能接着往下走。"
+        frame={frame}
+      />
+      <div style={{ display: 'flex', gap: 24, marginTop: 40 }}>
+        {cards.map((card, index) => (
+          <div
+            key={card.title}
+            style={{
+              flex: 1,
+              border: `1px solid ${COLORS.line}`,
+              background: 'rgba(255,250,241,0.05)',
+              borderRadius: 16,
+              padding: '22px 24px',
+              opacity: ease(frame, 14 + index * 8, 18),
+              transform: `translateX(${interpolate(ease(frame, 14 + index * 8, 18), [0, 1], [-24, 0])}px)`,
+            }}
+          >
+            <div style={{ color: COLORS.paper, fontSize: 24, fontWeight: 700 }}>{card.title}</div>
+            <div style={{ color: 'rgba(255,250,241,0.5)', fontSize: 17, marginTop: 6 }}>{card.body}</div>
+            <div style={{ width: 12, height: 12, borderRadius: 6, background: card.color, marginTop: 16 }} />
+          </div>
+        ))}
       </div>
     </AbsoluteFill>
   );
@@ -600,38 +628,30 @@ const HuaweiScene = () => {
 
 const Outro = () => {
   const frame = useCurrentFrame();
-  const reveal = ease(frame, 8, 28);
+  const reveal = ease(frame, 6, 26);
   return (
     <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', fontFamily: font }}>
       <div
         style={{
           color: COLORS.paper,
-          fontSize: 86,
+          fontSize: 84,
           fontWeight: 800,
           opacity: reveal,
-          transform: `translateY(${interpolate(reveal, [0, 1], [30, 0])}px)`,
+          transform: `translateY(${interpolate(reveal, [0, 1], [28, 0])}px)`,
         }}
       >
         LumaCraft 1.4.0
       </div>
-      <div
-        style={{
-          color: COLORS.teal,
-          fontSize: 30,
-          letterSpacing: 4,
-          marginTop: 20,
-          opacity: ease(frame, 24, 22),
-        }}
-      >
-        手机 · 电脑 · 视频 AI · 华为云
+      <div style={{ color: COLORS.teal, fontSize: 28, letterSpacing: 4, marginTop: 18, opacity: ease(frame, 22, 20) }}>
+        让每一次创作，都更接近你心中的样子
       </div>
       <div
         style={{
           width: 220,
           height: 3,
           background: `linear-gradient(90deg, ${COLORS.teal}, ${COLORS.orange})`,
-          marginTop: 40,
-          opacity: ease(frame, 38, 18),
+          marginTop: 36,
+          opacity: ease(frame, 34, 16),
         }}
       />
     </AbsoluteFill>
@@ -642,28 +662,34 @@ export const FeatureDemo = () => {
   return (
     <AbsoluteFill style={{ backgroundColor: COLORS.ink }}>
       <Background />
-      <Sequence from={0} durationInFrames={150}>
+      <Sequence from={0} durationInFrames={180}>
         <Intro />
       </Sequence>
-      <Sequence from={150} durationInFrames={270}>
+      <Sequence from={180} durationInFrames={300}>
         <PhoneScene />
       </Sequence>
-      <Sequence from={420} durationInFrames={300}>
-        <BeforeAfterScene />
+      <Sequence from={480} durationInFrames={240}>
+        <EditorScene />
       </Sequence>
-      <Sequence from={720} durationInFrames={300}>
-        <DesktopScene />
+      <Sequence from={720} durationInFrames={420}>
+        <TransferScene />
       </Sequence>
-      <Sequence from={1020} durationInFrames={240}>
-        <VideoScene />
+      <Sequence from={1140} durationInFrames={210}>
+        <RemoteScene />
       </Sequence>
-      <Sequence from={1260} durationInFrames={180}>
-        <AiPipelineScene />
+      <Sequence from={1350} durationInFrames={390}>
+        <WorkflowScene />
       </Sequence>
-      <Sequence from={1440} durationInFrames={180}>
+      <Sequence from={1740} durationInFrames={450}>
+        <GradeScene />
+      </Sequence>
+      <Sequence from={2190} durationInFrames={822}>
+        <CompareScene />
+      </Sequence>
+      <Sequence from={3012} durationInFrames={240}>
         <HuaweiScene />
       </Sequence>
-      <Sequence from={1620} durationInFrames={120}>
+      <Sequence from={3252} durationInFrames={150}>
         <Outro />
       </Sequence>
     </AbsoluteFill>

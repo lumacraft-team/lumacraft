@@ -156,9 +156,18 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel, IScrollInfo
     {
         base.OnItemsChanged(sender, args);
 
-        if (args.Action is NotifyCollectionChangedAction.Reset or NotifyCollectionChangedAction.Remove)
+        switch (args.Action)
         {
-            _offset = new Point();
+            case NotifyCollectionChangedAction.Remove:
+            case NotifyCollectionChangedAction.Replace:
+            case NotifyCollectionChangedAction.Move:
+                // 删除/替换后索引会平移；把对应容器一并移除，避免回收容器继续显示旧缩略图。
+                RemoveInternalChildRange(args.Position.Index, args.ItemUICount);
+                break;
+            case NotifyCollectionChangedAction.Reset:
+                RemoveInternalChildRange(0, InternalChildren.Count);
+                _offset = new Point();
+                break;
         }
 
         InvalidateMeasure();

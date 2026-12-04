@@ -58,6 +58,8 @@ public partial class MainWindow : Window
         BuildPages();
         RegisterTabs();
         DataContextChanged += OnDataContextChanged;
+        // 外部删除文件后，重新切回窗口时自动清理失效缩略图。
+        Activated += (_, _) => Vm?.CleanMissingImages();
 
         // 首屏选中图库；SelectionChanged 会同步内容与检查器
         PageTabs.SelectedIndex = 0;
@@ -524,8 +526,9 @@ public partial class MainWindow : Window
     {
         try
         {
-            _lastCompareCount = images.Count;
-            _comparePage?.CompareWorkspace.SetImages(images);
+            var stills = images.Where(item => !item.IsVideo).ToList();
+            _lastCompareCount = stills.Count;
+            _comparePage?.CompareWorkspace.SetImages(stills);
         }
         catch (Exception ex)
         {
@@ -535,6 +538,14 @@ public partial class MainWindow : Window
 
     private void OpenImageInGrade(ImageItemViewModel image)
     {
+        if (image.IsVideo)
+        {
+            _gradePage?.OpenVideo(image.FilePath);
+            ActivatePage("grade", selectTab: true);
+            return;
+        }
+
+        _gradePage?.ExitVideoMode();
         if (_viewModel is not null)
         {
             _viewModel.SelectedImage = image;
@@ -928,6 +939,15 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 视频模式：空格键播放 / 暂停（和普通播放器一致）
+        if (e.Key == Key.Space && modifiers == ModifierKeys.None && !IsTextEditing() &&
+            _activePageKey == "grade" && _gradePage?.Viewer.IsVideoMode == true)
+        {
+            _gradePage.Viewer.ToggleVideoPlayback();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.F1)
         {
             OpenShortcutHelp();
@@ -1138,17 +1158,20 @@ public partial class MainWindow : Window
                     Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
                 .ToArray();
 
-            // 视频直接在调色页内嵌播放；图片仍进入图库，支持混选。
-            if (videos.Length > 0)
+            // 图片和视频都进入图库；只有“纯视频”选择才自动占满调色页预览，
+            // 混选时预览留给第一张图片，视频双击再打开。
+            if (videos.Length > 0 && images.Length == 0)
             {
                 _gradePage?.OpenVideo(videos[0]);
                 ActivatePage("grade", selectTab: true);
             }
-
-            if (images.Length > 0)
+            else if (images.Length > 0)
             {
-                await viewModel.ImportFilesAsync(images);
+                // 之前正在播视频：加载图片时退出视频模式，别让画面被视频占着。
+                _gradePage?.ExitVideoMode();
             }
+
+            await viewModel.ImportFilesAsync(dialog.FileNames);
         }
         catch (Exception ex)
         {
@@ -1174,6 +1197,7 @@ public partial class MainWindow : Window
         {
             var selected = LibraryList.SelectedItems
                 .OfType<ImageItemViewModel>()
+                .Where(item => !item.IsVideo)
                 .ToList();
 
             // 未选择任何照片：进入文件夹批处理（无需预先选中文件夹）

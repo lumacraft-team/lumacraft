@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "render": "remotion render src/index.jsx FeatureDemo out/lumacraft-demo.mp4 --browser-executable \"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe\"",
+    "render": "remotion render src/index.jsx FeatureDemo out/lumacraft-demo.mp4",
     "studio": "remotion studio src/index.jsx"
   },
   "dependencies": {
