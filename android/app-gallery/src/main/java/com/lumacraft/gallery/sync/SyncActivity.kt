@@ -103,6 +103,13 @@ class SyncActivity : AppCompatActivity() {
         onPhotosPicked(uris)
     }
 
+    /** 任意文件：视频、点云/深度图、标注、SLAM 数据集附件等。 */
+    private val pickFilesLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        onFilesPicked(uris)
+    }
+
     private val pickProcessPhotosLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(SyncProtocol.P2P_MAX_BATCH_PHOTOS)
     ) { uris ->
@@ -238,6 +245,7 @@ class SyncActivity : AppCompatActivity() {
         binding.manualConnectButton.setOnClickListener { connectManualIp() }
         binding.pairButton.setOnClickListener { pairWithCode() }
         binding.pickPhotosButton.setOnClickListener { launchPhotoPicker() }
+        binding.pickFilesButton.setOnClickListener { launchFilePicker() }
         binding.unpairButton.setOnClickListener { confirmUnpair() }
 
         binding.p2pRefreshButton.setOnClickListener {
@@ -271,6 +279,7 @@ class SyncActivity : AppCompatActivity() {
         binding.autoSyncSwitch.isVisible = !remote
         binding.autoSyncHint.isVisible = !remote
         binding.pickPhotosButton.isVisible = !remote
+        binding.pickFilesButton.isVisible = !remote
         // 远程模式下配对码属于 HTTP 同步入口，P2P 复用已保存的配对密钥，不再重复显示。
         binding.pairSectionTitle.isVisible = !remote
         binding.pairCodeLayout.isVisible = !remote
@@ -411,6 +420,7 @@ class SyncActivity : AppCompatActivity() {
             (SyncProtocol.isValidPairingCode(code) || ticketReady) &&
             !pairing && !syncing && !p2pProcessing
         binding.pickPhotosButton.isEnabled = paired && !syncing && !p2pProcessing
+        binding.pickFilesButton.isEnabled = paired && !syncing && !p2pProcessing
         binding.autoSyncSwitch.isEnabled = paired && !p2pProcessing
         binding.unpairButton.isVisible = paired
         binding.scanProgress.isVisible = scanning
@@ -756,6 +766,32 @@ class SyncActivity : AppCompatActivity() {
     }
 
     private fun onPhotosPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val unique = uris.distinct()
+        if (unique.size > MAX_SYNC_PHOTOS) {
+            snackbar(getString(R.string.sync_pick_limit))
+        }
+        startManualSync(unique.take(MAX_SYNC_PHOTOS))
+    }
+
+    /** 通过系统文件选择器传输视频、点云/深度图、标注文件等任意格式。 */
+    private fun launchFilePicker() {
+        if (!manager.isPaired()) {
+            snackbar(getString(R.string.sync_need_pair_first))
+            return
+        }
+        if (syncing) {
+            snackbar(getString(R.string.sync_busy))
+            return
+        }
+        try {
+            pickFilesLauncher.launch(arrayOf("*/*"))
+        } catch (e: Exception) {
+            snackbar(getString(R.string.sync_generic_error, e.message ?: "无法打开文件选择器"))
+        }
+    }
+
+    private fun onFilesPicked(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val unique = uris.distinct()
         if (unique.size > MAX_SYNC_PHOTOS) {

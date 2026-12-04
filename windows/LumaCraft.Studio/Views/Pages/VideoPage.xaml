@@ -1,0 +1,190 @@
+<UserControl x:Class="LumaCraft.Studio.Views.Pages.VideoPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False"
+             UseLayoutRounding="True"
+             Unloaded="Page_Unloaded">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
+    <Grid Background="{DynamicResource Token.BgBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 工具栏 -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource Token.PanelGradientBrush}"
+                BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,8">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="视频" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                    <Button Content="打开视频"
+                            Style="{StaticResource SecondaryButton}"
+                            Height="30"
+                            Margin="12,0,0,0"
+                            Click="OpenVideo_Click" />
+                    <Button x:Name="PreviewButton"
+                            Content="生成对比预览"
+                            Style="{StaticResource SecondaryButton}"
+                            Height="30"
+                            Margin="8,0,0,0"
+                            Click="GeneratePreview_Click" />
+                    <Button x:Name="ExportButton"
+                            Content="导出调色视频"
+                            Style="{StaticResource PrimaryButton}"
+                            Height="30"
+                            Margin="8,0,0,0"
+                            Click="ExportGrade_Click" />
+                    <Button x:Name="WorkflowButton"
+                            Content="按当前工作流处理"
+                            Style="{StaticResource SecondaryButton}"
+                            Height="30"
+                            Margin="8,0,0,0"
+                            Click="ProcessWorkflow_Click" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <ProgressBar Style="{StaticResource LumaProgressBar}"
+                                 Width="120"
+                                 Height="4"
+                                 Value="{Binding Video.Progress, Mode=OneWay}"
+                                 Visibility="{Binding Video.IsBusy, Converter={StaticResource BoolToVis}}" />
+                    <TextBlock Text="{Binding Video.StatusText}"
+                               Style="{StaticResource CaptionText}"
+                               MaxWidth="320"
+                               TextTrimming="CharacterEllipsis"
+                               Margin="10,0,0,0"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 播放对比 -->
+        <Grid Grid.Row="1" Margin="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource InsetBorder}" Padding="0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border Background="{DynamicResource Token.BgInsetBrush}" Padding="10,5">
+                        <TextBlock Text="原片" Style="{StaticResource LabelText}" />
+                    </Border>
+                    <Grid Grid.Row="1" Background="Black">
+                        <MediaElement x:Name="OriginalPlayer"
+                                      LoadedBehavior="Manual"
+                                      UnloadedBehavior="Manual"
+                                      ScrubbingEnabled="True"
+                                      Stretch="Uniform"
+                                      MediaOpened="OriginalPlayer_MediaOpened"
+                                      MediaEnded="Player_MediaEnded" />
+                        <TextBlock x:Name="OriginalHint"
+                                   Text="打开视频后在这里播放"
+                                   Foreground="White"
+                                   FontSize="12"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   IsHitTestVisible="False" />
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <GridSplitter Grid.Column="1"
+                          Width="8"
+                          HorizontalAlignment="Stretch"
+                          Background="Transparent"
+                          ResizeBehavior="PreviousAndNext" />
+
+            <Border Grid.Column="2" Style="{StaticResource InsetBorder}" Padding="0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border Background="{DynamicResource Token.BgInsetBrush}" Padding="10,5">
+                        <TextBlock Text="调色预览" Style="{StaticResource LabelText}" />
+                    </Border>
+                    <Grid Grid.Row="1" Background="Black">
+                        <MediaElement x:Name="PreviewPlayer"
+                                      LoadedBehavior="Manual"
+                                      UnloadedBehavior="Manual"
+                                      ScrubbingEnabled="True"
+                                      Stretch="Uniform"
+                                      IsMuted="True"
+                                      MediaOpened="PreviewPlayer_MediaOpened"
+                                      MediaEnded="Player_MediaEnded" />
+                        <TextBlock x:Name="PreviewHint"
+                                   Text="点击“生成对比预览”后播放"
+                                   Foreground="White"
+                                   FontSize="12"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   IsHitTestVisible="False" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 播放控制 -->
+        <Border Grid.Row="2"
+                Background="{DynamicResource Token.BgInsetBrush}"
+                BorderBrush="{DynamicResource Token.BorderSubtleBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="12,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Button x:Name="PlayButton"
+                        Content="播放"
+                        Style="{StaticResource SecondaryButton}"
+                        Width="66"
+                        Height="28"
+                        Click="PlayPause_Click" />
+
+                <Slider x:Name="PositionSlider"
+                        Grid.Column="1"
+                        Margin="12,0"
+                        Minimum="0"
+                        Maximum="1"
+                        VerticalAlignment="Center"
+                        ValueChanged="PositionSlider_ValueChanged" />
+
+                <TextBlock x:Name="PositionText"
+                           Grid.Column="2"
+                           Text="00:00 / 00:00"
+                           Style="{StaticResource MonoText}"
+                           FontSize="10.5"
+                           VerticalAlignment="Center"
+                           Margin="0,0,12,0" />
+
+                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="帧并行"
+                               Style="{StaticResource CaptionText}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,6,0" />
+                    <ComboBox ItemsSource="{Binding Video.ParallelOptions}"
+                              SelectedItem="{Binding Video.MaxParallelFrames, Mode=TwoWay}"
+                              Style="{StaticResource LumaComboBox}"
+                              Width="58"
+                              Height="26"
+                              IsEditable="False" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

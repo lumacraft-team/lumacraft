@@ -53,8 +53,8 @@ object SyncProtocol {
     /** 中继房间等待第二方上限（协议要求 60 秒，留 5 秒余量）。 */
     const val P2P_RELAY_WAIT_TIMEOUT_MS = 65_000
 
-    /** 电脑端结果图上限 512 MB，客户端提前拒绝。 */
-    const val P2P_MAX_RESULT_BYTES = 512L * 1024L * 1024L
+    /** 电脑端结果文件上限 4 GB（视频），客户端提前拒绝。 */
+    const val P2P_MAX_RESULT_BYTES = 4L * 1024L * 1024L * 1024L
 
     /** 一次批量处理最多 50 张。 */
     const val P2P_MAX_BATCH_PHOTOS = 50
@@ -118,8 +118,8 @@ object SyncProtocol {
     /** HTTP 连接/读取超时。 */
     const val HTTP_TIMEOUT_MS = 10_000
 
-    /** 电脑端拒绝超过 512 MB 的文件，客户端提前拦截。 */
-    const val MAX_UPLOAD_BYTES = 512L * 1024L * 1024L
+    /** 电脑端拒绝超过 4 GB 的文件，客户端提前拦截。 */
+    const val MAX_UPLOAD_BYTES = 4L * 1024L * 1024L * 1024L
 
     const val PAIR_CODE_LENGTH = 6
 

@@ -165,7 +165,7 @@ public sealed class StudioPhoneProcessingHost : IPhoneProcessingHost
             long size = new FileInfo(resultPath).Length;
             if (size <= 0 || size > P2PProtocol.MaxResultBytes)
             {
-                throw new InvalidOperationException("结果文件为空或超过 512 MB。");
+                throw new InvalidOperationException("结果文件为空或超过 4 GB。");
             }
 
             string sha256 = await ComputeSha256Async(resultPath, cancellationToken).ConfigureAwait(false);

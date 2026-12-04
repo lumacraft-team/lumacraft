@@ -241,6 +241,27 @@ public sealed class FfmpegService
         return result;
     }
 
+    /// <summary>图片序列（PNG/JPG）→ 视频；可选把原视频音轨复制到输出。</summary>
+    public async Task<FfmpegResult> EncodeImageSequenceAsync(
+        FfmpegImageSequenceOptions options,
+        IProgress<FfmpegProgressSnapshot>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        IReadOnlyList<string> arguments = FfmpegArgumentBuilder.BuildImageSequenceToVideo(options);
+        string outputPath = Path.GetFullPath(options.OutputPath);
+        if (!options.OverwriteExisting && File.Exists(outputPath))
+        {
+            throw new FfmpegException($"输出文件已存在且未允许覆盖：{outputPath}");
+        }
+
+        EnsureParentDirectory(outputPath);
+        FfmpegResult result = await RunAsync(arguments, progress, null, cancellationToken)
+            .ConfigureAwait(false);
+        VerifyOutputFile(outputPath);
+        return result;
+    }
+
     /// <summary>单张图片转换（TIFF/BMP 等由 FFmpeg 编码）。</summary>
     public async Task<FfmpegResult> ConvertImageAsync(
         FfmpegImageConvertOptions options,

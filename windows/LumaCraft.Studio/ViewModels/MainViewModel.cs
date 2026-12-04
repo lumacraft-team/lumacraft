@@ -10,6 +10,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using LumaCraft.Core.Models;
 using LumaCraft.Core.Grading;
+using LumaCraft.Core.Video;
 using LumaCraft.Core.Workflow;
 using LumaCraft.Studio.MVVM;
 using LumaCraft.Studio.Services;
@@ -141,6 +142,7 @@ public sealed class MainViewModel : ObservableObject
         Grade.PreviewReady += (frame, info) => ApplyGradePreview(frame, info);
         Grade.StateChanged += OnGradeStateChanged;
         Grade.ImmediateSyncRequested += OnGradeImmediateSyncRequested;
+        Video = new VideoViewModel(this);
 
         _gradeSyncTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
@@ -218,6 +220,9 @@ public sealed class MainViewModel : ObservableObject
 
     /// <summary>调色页 ViewModel：手动调色状态、历史、预览与自动工作流映射。</summary>
     public GradeViewModel Grade { get; }
+
+    /// <summary>视频处理页 ViewModel：播放对比、调色导出与 AI 工作流逐节点处理。</summary>
+    public VideoViewModel Video { get; }
 
     public ObservableCollection<ImageItemViewModel> Images { get; }
 
@@ -1792,6 +1797,20 @@ public sealed class MainViewModel : ObservableObject
         {
             _gradeSyncTimer.Start();
         }
+    }
+
+    /// <summary>视频页与工作流共享的节点注册表。</summary>
+    public NodeRegistry Registry => _context.Registry;
+
+    /// <summary>视频页构造节点运行服务（模型/LUT/输出目录）。</summary>
+    public WorkflowServices CreateWorkflowServices(string? outputDirectory) =>
+        _context.CreateWorkflowServices(outputDirectory);
+
+    /// <summary>把调色页当前参数转换为线性工作流图，供视频预览/导出。</summary>
+    public WorkflowGraph BuildGradeVideoGraph(string? name)
+    {
+        GradeWorkflowPlan plan = Grade.BuildWorkflowPlan(name);
+        return VideoGraphFactory.FromStages(plan.Stages, _context.Registry);
     }
 
     private bool HasGradeNodes()

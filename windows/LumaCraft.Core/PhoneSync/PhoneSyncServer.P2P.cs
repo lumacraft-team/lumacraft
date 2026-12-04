@@ -1552,7 +1552,7 @@ public sealed partial class PhoneSyncServer
         var info = new FileInfo(fullPath);
         if (!info.Exists || info.Length <= 0 || info.Length > P2PProtocol.MaxResultBytes)
         {
-            throw new P2PProtocolException("result_missing", "相册文件不存在或超过 512 MB。");
+            throw new P2PProtocolException("result_missing", "相册文件不存在或超过 4 GB。");
         }
 
         var result = new PhoneProcessingResult(
@@ -2314,7 +2314,7 @@ public sealed partial class PhoneSyncServer
         var info = new FileInfo(result.FilePath);
         if (info.Length <= 0 || info.Length > P2PProtocol.MaxResultBytes)
         {
-            throw new P2PProtocolException("result_too_large", "结果文件为空或超过 512 MB。");
+            throw new P2PProtocolException("result_too_large", "结果文件为空或超过 4 GB。");
         }
 
         string sha256 = P2PKeyDerivation.IsHex(result.Sha256, P2PProtocol.KeyHexLength)
@@ -2493,7 +2493,7 @@ public sealed partial class PhoneSyncServer
             size <= 0 ||
             size > P2PProtocol.MaxTransferBytes)
         {
-            throw new P2PProtocolException("bad_request", "size 必须位于 1..512 MB。");
+            throw new P2PProtocolException("bad_request", "size 必须位于 1..4 GB。");
         }
 
         string sha256 = (ReadString(root, "sha256")?.Trim() ?? string.Empty).ToLowerInvariant();

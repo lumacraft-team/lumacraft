@@ -333,6 +333,14 @@
                 app:iconGravity="textStart"
                 app:iconTint="@color/accent_teal" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/pickFilesButton"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="8dp"
+                android:text="@string/sync_pick_files" />
+
             <com.google.android.material.progressindicator.LinearProgressIndicator
                 android:id="@+id/syncProgress"
                 android:layout_width="match_parent"

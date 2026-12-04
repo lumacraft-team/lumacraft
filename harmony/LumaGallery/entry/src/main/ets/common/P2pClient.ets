@@ -1441,7 +1441,7 @@ export class P2pSession {
         throw new SyncFileError('照片为空或无法读取大小');
       }
       if (size > P2P_MAX_FILE_BYTES) {
-        throw new SyncFileError('照片超过 512 MB，无法上传');
+        throw new SyncFileError('照片超过 4 GB，无法上传');
       }
       const lastModifiedMs = normalizeMtime(stat.mtime);
 

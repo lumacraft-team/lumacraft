@@ -54,11 +54,11 @@ public static class P2PProtocol
     /// <summary>中继房间号十六进制字符数（4 字节）。</summary>
     public const int RelayRoomHexLength = 8;
 
-    /// <summary>单个上传文件上限（512 MB）。</summary>
-    public const long MaxTransferBytes = 512L * 1024 * 1024;
+    /// <summary>单个上传文件上限（4 GB，支持视频/计算机视觉数据集）。</summary>
+    public const long MaxTransferBytes = 4L * 1024 * 1024 * 1024;
 
-    /// <summary>电脑回传结果文件上限（512 MB）。</summary>
-    public const long MaxResultBytes = 512L * 1024 * 1024;
+    /// <summary>电脑回传结果文件上限（4 GB，支持视频）。</summary>
+    public const long MaxResultBytes = 4L * 1024 * 1024 * 1024;
 
     /// <summary>单次 WORKFLOWS 响应最多返回的工作流数。</summary>
     public const int MaxWorkflows = 100;

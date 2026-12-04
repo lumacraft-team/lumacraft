@@ -121,6 +121,12 @@ public sealed class FfmpegImageSequenceOptions
     /// <summary>输入序列帧率（等于源视频帧率 × 补帧倍数）。</summary>
     public double InputFrameRate { get; init; } = 30;
 
+    /// <summary>
+    /// 可选的原视频路径：用于把音轨复制/转码到输出视频。
+    /// 为空时只生成纯画面视频。
+    /// </summary>
+    public string? AudioSourcePath { get; init; }
+
     public VideoContainer Container { get; init; } = VideoContainer.Mp4;
 
     public VideoCodec Codec { get; init; } = VideoCodec.H264;
@@ -283,7 +289,24 @@ public static class FfmpegArgumentBuilder
         args.Add("-i");
         args.Add(inputPattern);
 
+        bool hasAudio = false;
+        if (!string.IsNullOrWhiteSpace(options.AudioSourcePath))
+        {
+            string audio = NormalizeExistingFile(options.AudioSourcePath, "音频源视频");
+            args.Add("-i");
+            args.Add(audio);
+            args.Add("-map");
+            args.Add("0:v:0");
+            args.Add("-map");
+            args.Add("1:a:0?");
+            hasAudio = true;
+        }
+
         AppendVideoEncodingArgs(args, options.Container, options.Codec, options.Crf, options.Preset);
+        if (hasAudio)
+        {
+            args.Add("-shortest");
+        }
 
         AddProgressArgs(args);
         args.Add(output);

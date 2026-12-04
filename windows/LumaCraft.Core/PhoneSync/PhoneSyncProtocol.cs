@@ -30,8 +30,8 @@ public static class PhoneSyncProtocol
     /// <summary>配对 token 的十六进制字符数（32 字节）。</summary>
     public const int TokenHexLength = 64;
 
-    /// <summary>单个上传文件上限（512 MB）。</summary>
-    public const long MaxUploadBytes = 512L * 1024 * 1024;
+    /// <summary>单个上传文件上限（4 GB，支持视频/计算机视觉数据集）。</summary>
+    public const long MaxUploadBytes = 4L * 1024 * 1024 * 1024;
 
     /// <summary>HTTP 请求头最大字节数，防止慢速/超大请求头耗尽内存。</summary>
     public const int MaxHeaderBytes = 32 * 1024;

@@ -788,7 +788,7 @@ class SecureP2pClient(
             val safeName = SyncProtocol.sanitizeUploadFilename(fileName, resolver.getType(uri))
             val size = resolveSize(uri)
             if (size <= 0L || size > SyncProtocol.MAX_UPLOAD_BYTES) {
-                throw SyncFileException("照片为空或超过 512 MB")
+                throw SyncFileException("照片为空或超过 4 GB")
             }
             val lastModifiedMs = resolveLastModified(uri)
             val sha256 = hashFile(uri, size)

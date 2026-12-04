@@ -102,7 +102,7 @@ export class SyncHttpClient {
 
   /**
    * 上传一张照片。读取原始字节后一次性 POST；
-   * 单文件上限 512 MB（与电脑端一致），超大/空文件提前拦截。
+   * 单文件上限 4 GB（与电脑端一致），超大/空文件提前拦截。
    */
   async upload(host: string, port: number, token: string, fileName: string,
     uri: string): Promise<SyncUploadReceipt> {
@@ -236,7 +236,7 @@ export class SyncHttpClient {
         throw new SyncFileError('照片为空或无法读取大小');
       }
       if (size > SYNC_MAX_UPLOAD_BYTES) {
-        throw new SyncFileError('照片超过 512 MB，无法上传');
+        throw new SyncFileError('照片超过 4 GB，无法上传');
       }
       let targetBuffer: ArrayBuffer;
       try {

@@ -87,7 +87,7 @@ class SyncClient(private val contentResolver: ContentResolver) {
      * 上传一张照片。
      *
      * @param fileName 原始展示名；这里会再次清洗，并按 MIME 补全扩展名。
-     * @throws SyncFileException 文件无法读取 / 无法确定大小 / 超过 512 MB。
+     * @throws SyncFileException 文件无法读取 / 无法确定大小 / 超过 4 GB。
      * @throws SyncAuthException 电脑返回 401。
      */
     suspend fun upload(
@@ -105,7 +105,7 @@ class SyncClient(private val contentResolver: ContentResolver) {
         val length = resolveSize(uri)
         if (length <= 0L) throw SyncFileException("文件为空或无法读取大小")
         if (length > SyncProtocol.MAX_UPLOAD_BYTES) {
-            throw SyncFileException("文件超过 512 MB，无法上传")
+            throw SyncFileException("文件超过 4 GB，无法上传")
         }
         uploadStream(
             host = host,
@@ -144,7 +144,7 @@ class SyncClient(private val contentResolver: ContentResolver) {
         val length = file.length()
         if (length <= 0L) throw SyncFileException("文件为空：$fileName")
         if (length > SyncProtocol.MAX_UPLOAD_BYTES) {
-            throw SyncFileException("文件超过 512 MB：$fileName")
+            throw SyncFileException("文件超过 4 GB：$fileName")
         }
         uploadStream(
             host = host,

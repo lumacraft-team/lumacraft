@@ -1,9 +1,9 @@
-﻿; LumaCraft Studio 安装包（Inno Setup 6+）
+; LumaCraft Studio 安装包（Inno Setup 6+）
 ; 先运行 windows/scripts/publish-windows.ps1 生成 dist/LumaCraft-Studio
 ; 再运行 windows/scripts/build-installer.ps1 或 ISCC.exe 本文件。
 
 #define MyAppName "LumaCraft Studio"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.4.0"
 #define MyAppPublisher "LumaCraft Team"
 #define MyAppExeName "LumaCraft.Studio.exe"
 

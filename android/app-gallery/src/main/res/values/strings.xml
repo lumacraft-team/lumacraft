@@ -279,6 +279,7 @@
     <string name="sync_auto_title">自动同步新照片</string>
     <string name="sync_auto_hint">开启后，应用运行期间新拍摄的照片会自动上传；不会补传开启前的旧照片。</string>
     <string name="sync_pick_photos">选择照片/视频同步</string>
+    <string name="sync_pick_files">传输文件（视频 / CV / 数据集）</string>
     <string name="sync_need_pair_first">请先配对电脑</string>
     <string name="sync_pick_limit">一次最多选择 50 个文件，已截取前 50 个</string>
     <string name="sync_progress_preparing">准备同步…</string>

@@ -16,7 +16,7 @@ import {
  * - TCP 47821 HTTP /api/ping、/api/pair、/api/upload、/api/status；
  * - 配对响应可携带 p2pKey / p2pPort / relay（P2P v2）；
  * - X-Luma-Token / X-Luma-Filename（percent-encoded UTF-8）；
- * - 单文件上限 512 MB，配对码 6 位数字，token 为 64 位十六进制。
+ * - 单文件上限 4 GB，配对码 6 位数字，token 为 64 位十六进制。
  *
  * 本文件不依赖 UI 与网络，所有解析函数对损坏/恶意输入做防御：
  * 发现回复解析失败返回 null；业务响应解析失败抛 SyncProtocolError。
@@ -30,7 +30,7 @@ export const SYNC_DISCOVERY_REQUEST: string = 'LUMACRAFT_DISCOVER_V1';
 export const SYNC_SERVICE_NAME: string = 'lumacraft-sync';
 export const SYNC_VERSION: number = 1;
 export const SYNC_DISCOVERY_WINDOW_MS: number = 1500;
-export const SYNC_MAX_UPLOAD_BYTES: number = 512 * 1024 * 1024;
+export const SYNC_MAX_UPLOAD_BYTES: number = 4 * 1024 * 1024 * 1024;
 export const SYNC_PAIR_CODE_LENGTH: number = 6;
 export const SYNC_MAX_FILENAME_LENGTH: number = 120;
 export const SYNC_MAX_EXTENSION_LENGTH: number = 8;
@@ -785,7 +785,7 @@ export function syncHttpMessage(statusCode: number, errorCode: string): string {
     return '上传请求缺少文件大小';
   }
   if (errorCode === 'too_large') {
-    return '文件超过 512 MB，电脑端拒绝接收';
+    return '文件超过 4 GB，电脑端拒绝接收';
   }
   if (errorCode === 'too_many_attempts') {
     return '尝试次数过多，请稍后再试';
