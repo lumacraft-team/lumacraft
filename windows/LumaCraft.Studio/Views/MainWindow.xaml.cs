@@ -1096,12 +1096,17 @@ public partial class MainWindow : Window
         {
             var dialog = new OpenFileDialog
             {
-                Title = "打开图片（也可直接输入文件夹路径）",
+                Title = "打开图片/视频（也可直接输入文件夹路径）",
                 Multiselect = true,
                 // 关闭路径校验：允许直接输入/选择文件夹，由 ImportFilesAsync 自动判断。
                 CheckFileExists = false,
                 ValidateNames = false,
-                Filter = "图片文件|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff|所有文件|*.*"
+                Filter =
+                    "图片和视频|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff;" +
+                    "*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.wmv|" +
+                    "图片文件|*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.tif;*.tiff|" +
+                    "视频文件|*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v;*.wmv|" +
+                    "所有文件|*.*"
             };
 
             string last = viewModel.LastImageDirectory;
@@ -1125,7 +1130,29 @@ public partial class MainWindow : Window
                 viewModel.LastImageDirectory = directory;
             }
 
-            await viewModel.ImportFilesAsync(dialog.FileNames);
+            string[] videoExtensions =
+                [".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".wmv"];
+            string[] videos = dialog.FileNames
+                .Where(path => videoExtensions.Contains(
+                    Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+                .ToArray();
+            string[] images = dialog.FileNames
+                .Where(path => !videoExtensions.Contains(
+                    Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+                .ToArray();
+
+            // 视频交给视频页播放；图片仍进入图库，支持混选。
+            if (videos.Length > 0 && _pages.TryGetValue("video", out UIElement? videoPage) &&
+                videoPage is VideoPage player)
+            {
+                player.OpenVideo(videos[0]);
+                ActivatePage("video", selectTab: true);
+            }
+
+            if (images.Length > 0)
+            {
+                await viewModel.ImportFilesAsync(images);
+            }
         }
         catch (Exception ex)
         {

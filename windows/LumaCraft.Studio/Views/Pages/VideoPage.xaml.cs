@@ -45,10 +45,21 @@ public partial class VideoPage : UserControl
             return;
         }
 
-        _pendingInputPath = dialog.FileName;
+        OpenVideo(dialog.FileName);
+    }
+
+    /// <summary>从主窗口“打开图片/视频”或视频页直接打开视频文件。</summary>
+    public void OpenVideo(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return;
+        }
+
+        _pendingInputPath = path;
         StopPlayback();
         OriginalPlayer.Close();
-        OriginalPlayer.Source = new Uri(dialog.FileName);
+        OriginalPlayer.Source = new Uri(path);
         OriginalHint.Visibility = Visibility.Visible;
         OriginalHint.Text = "正在读取视频…";
         PreviewPlayer.Close();
