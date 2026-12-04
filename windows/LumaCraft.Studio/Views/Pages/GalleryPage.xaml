@@ -42,11 +42,10 @@
                             Click="RefreshGallery_Click"
                             Margin="0,0,4,0"
                             ToolTip="清理磁盘上已删除文件的失效缩略图" />
-                    <Button Style="{StaticResource GhostButton}" Content="删除"
-                            Foreground="{DynamicResource Token.DangerBrush}"
+                    <Button Style="{StaticResource GhostButton}" Content="移除"
                             Click="DeleteSelected_Click"
                             Margin="0,0,4,0"
-                            ToolTip="从图库删除并永久删除磁盘文件（需确认，Delete 键同效）" />
+                            ToolTip="从图库移除，不删除磁盘文件（Delete 键同效）" />
                     <Button Style="{StaticResource GhostButton}" Content="筛选" IsEnabled="False"
                             ToolTip="筛选器骨架：评分/颜色标签/日期筛选待接入" />
                     <Button Style="{StaticResource GhostButton}" Content="网格 / 列表" IsEnabled="False"

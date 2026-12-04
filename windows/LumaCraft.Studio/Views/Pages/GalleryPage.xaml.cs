@@ -46,7 +46,7 @@ public partial class GalleryPage : UserControl
     {
         if (e.Key == Key.Delete && DataContext is MainViewModel)
         {
-            RemoveSelectedImages(deleteFiles: true);
+            RemoveSelectedImages(deleteFiles: false);
             e.Handled = true;
         }
     }
@@ -61,7 +61,8 @@ public partial class GalleryPage : UserControl
 
     private void DeleteSelected_Click(object sender, RoutedEventArgs e)
     {
-        RemoveSelectedImages(deleteFiles: true);
+        // 图库只负责移除条目，不改动磁盘上的原文件。
+        RemoveSelectedImages(deleteFiles: false);
     }
 
     private void RemoveSelectedImages(bool deleteFiles)
