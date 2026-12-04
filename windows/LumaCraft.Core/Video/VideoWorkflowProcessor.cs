@@ -241,6 +241,7 @@ public sealed class VideoWorkflowProcessor
                     0,
                     frameCount);
 
+                int lastLoggedTenth = -1;
                 await ProcessStageAsync(
                     stage,
                     frames,
@@ -248,13 +249,25 @@ public sealed class VideoWorkflowProcessor
                     services,
                     lanes,
                     ResolvePrefetchCapacity(source, options, hasUpscale, lanes, colorOnly),
-                    (completed, total) => Report(
-                        progress,
-                        VideoProcessingPhase.ProcessingNodes,
-                        label,
-                        stageBase + (double)completed / Math.Max(1, total) * stageSpan,
-                        completed,
-                        total),
+                    (completed, total) =>
+                    {
+                        Report(
+                            progress,
+                            VideoProcessingPhase.ProcessingNodes,
+                            label,
+                            stageBase + (double)completed / Math.Max(1, total) * stageSpan,
+                            completed,
+                            total);
+                        if (log is not null && total > 0)
+                        {
+                            int tenth = completed * 10 / total;
+                            if (tenth != lastLoggedTenth)
+                            {
+                                lastLoggedTenth = tenth;
+                                log($"{label}：{completed}/{total} 帧");
+                            }
+                        }
+                    },
                     log,
                     cancellationToken).ConfigureAwait(false);
 
@@ -340,8 +353,49 @@ public sealed class VideoWorkflowProcessor
                 SingleReader = false,
                 FullMode = BoundedChannelFullMode.Wait
             });
+
+        // 写出流水线：处理线程把结果交给独立写线程编码 PNG，
+        // 避免 8K 帧的 PNG 编码期间 GPU 空转（显存/内存只多常驻一帧）。
+        var outputChannel = Channel.CreateBounded<OutputFrame>(
+            new BoundedChannelOptions(Math.Max(1, lanes))
+            {
+                SingleWriter = false,
+                SingleReader = true,
+                FullMode = BoundedChannelFullMode.Wait
+            });
+
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         CancellationToken token = linked.Token;
+
+        Task writer = Task.Run(async () =>
+        {
+            try
+            {
+                await foreach (OutputFrame item in outputChannel.Reader.ReadAllAsync(token))
+                {
+                    try
+                    {
+                        SkiaImageCodec.Save(
+                            item.Bitmap, item.Path, ImageFileFormat.Png, cancellationToken: token);
+                    }
+                    finally
+                    {
+                        item.Bitmap.Dispose();
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // 用户取消
+            }
+            catch (Exception ex)
+            {
+                Interlocked.CompareExchange(ref failure, ex, null);
+                outputChannel.Writer.TryComplete(ex);
+                linked.Cancel();
+                throw;
+            }
+        }, token);
 
         // 预加载：解码线程跑在处理线程前面，处理节点时不必等待读盘/解码。
         Task producer = Task.Run(async () =>
@@ -391,6 +445,7 @@ public sealed class VideoWorkflowProcessor
                     {
                         SKBitmap input = item.Bitmap;
                         SKBitmap current = input;
+                        bool writerOwnsCurrent = false;
                         try
                         {
                             for (int i = 0; i < stage.Count; i++)
@@ -426,12 +481,37 @@ public sealed class VideoWorkflowProcessor
                             }
 
                             string target = Path.Combine(outputDir, Path.GetFileName(item.File));
-                            SkiaImageCodec.Save(
-                                current, target, ImageFileFormat.Png, cancellationToken: token);
+                            // 节点原样返回输入时复制一份交给写线程，原输入仍在 finally 释放。
+                            SKBitmap toWrite = ReferenceEquals(current, input)
+                                ? input.Copy()
+                                : current;
+                            try
+                            {
+                                await outputChannel.Writer
+                                    .WriteAsync(new OutputFrame(target, toWrite), token)
+                                    .ConfigureAwait(false);
+                                if (ReferenceEquals(toWrite, current))
+                                {
+                                    writerOwnsCurrent = true;
+                                }
+                            }
+                            catch (Exception)
+                            {
+                                if (!ReferenceEquals(toWrite, input))
+                                {
+                                    toWrite.Dispose();
+                                    if (ReferenceEquals(toWrite, current))
+                                    {
+                                        current = input;
+                                    }
+                                }
+
+                                throw;
+                            }
                         }
                         finally
                         {
-                            if (!ReferenceEquals(current, input))
+                            if (!ReferenceEquals(current, input) && !writerOwnsCurrent)
                             {
                                 current.Dispose();
                             }
@@ -464,6 +544,8 @@ public sealed class VideoWorkflowProcessor
         try
         {
             await Task.WhenAll(consumers).ConfigureAwait(false);
+            outputChannel.Writer.TryComplete();
+            await writer.ConfigureAwait(false);
             await producer.ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -488,6 +570,22 @@ public sealed class VideoWorkflowProcessor
         finally
         {
             linked.Cancel();
+            outputChannel.Writer.TryComplete(
+                Volatile.Read(ref failure) ?? new OperationCanceledException(token));
+            try
+            {
+                await writer.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // 写线程失败已在上面处理
+            }
+
+            while (outputChannel.Reader.TryRead(out OutputFrame pendingWrite))
+            {
+                pendingWrite.Bitmap.Dispose();
+            }
+
             try
             {
                 await producer.ConfigureAwait(false);
@@ -506,6 +604,9 @@ public sealed class VideoWorkflowProcessor
 
     /// <summary>已解码的待处理帧（用于流水线预加载）。</summary>
     private readonly record struct DecodedFrame(string File, SKBitmap Bitmap);
+
+    /// <summary>等待写盘的输出帧；写入成功后由写线程释放位图。</summary>
+    private readonly record struct OutputFrame(string Path, SKBitmap Bitmap);
 
     /// <summary>
     /// 纯 CPU 节点：连续出现时合并成一级，在内存里依次处理，
