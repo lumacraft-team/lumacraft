@@ -433,6 +433,7 @@
                                      ItemTemplate="{StaticResource LibraryItemTemplate}"
                                      SelectionMode="Extended"
                                      SelectionChanged="LibraryList_SelectionChanged"
+                                     MouseDoubleClick="LibraryList_MouseDoubleClick"
                                      AllowDrop="True"
                                      DragOver="Library_DragOver"
                                      Drop="Library_Drop" />

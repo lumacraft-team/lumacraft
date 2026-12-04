@@ -522,6 +522,22 @@ public partial class MainWindow : Window
         SyncCompareImages(selected);
     }
 
+    /// <summary>左栏双击：视频进入调色页播放；图片双击也直接进入调色页。</summary>
+    private void LibraryList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is not DependencyObject source)
+        {
+            return;
+        }
+
+        if (ItemsControl.ContainerFromElement(LibraryList, source) is ListBoxItem
+            { DataContext: ImageItemViewModel image })
+        {
+            OpenImageInGrade(image);
+            e.Handled = true;
+        }
+    }
+
     private void SyncCompareImages(IReadOnlyList<ImageItemViewModel> images)
     {
         try
@@ -540,8 +556,12 @@ public partial class MainWindow : Window
     {
         if (image.IsVideo)
         {
-            _gradePage?.OpenVideo(image.FilePath);
+            // 调色页第一次显示前不继承 DataContext：先切页，等布局完成后再打开视频，
+            // 否则 OpenVideo 会因为 DataContext 为空直接返回，只剩一个空白预览。
             ActivatePage("grade", selectTab: true);
+            Dispatcher.BeginInvoke(
+                new Action(() => _gradePage?.OpenVideo(image.FilePath)),
+                DispatcherPriority.Loaded);
             return;
         }
 
