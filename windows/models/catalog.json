@@ -113,6 +113,16 @@
       "companionSizeBytes": 355264,
       "license": "Apache-2.0",
       "description": "Illumination Adaptive Transformer（BMVC 2022，90K 参数）曝光校正 ONNX：输入 [1,3,H,W] RGB 0..1（动态尺寸），输出取 enhanced。用于去光晕节点的过曝/欠曝恢复；外部权重 iat_exposure.onnx.data 会随模型自动下载。来源 Pezhgorski/IAT-ONNX（Hugging Face 镜像），Apache-2.0。"
+    },
+    {
+      "id": "realesrgan-x2plus-fp32",
+      "displayName": "Real-ESRGAN x2plus（视频专用 · 2x）",
+      "fileName": "x2plus/model.onnx",
+      "url": "https://huggingface.co/JoPmt/Real_Esrgan_x2_Onnx_Tflite_Tfjs/resolve/main/model.onnx",
+      "sha256": "4b650e0f8cc10057635e24ac411902a54307401fb6c9f265bf6e1eaf9ae7c949",
+      "sizeBytes": 67116767,
+      "license": "BSD-3-Clause",
+      "description": "Real-ESRGAN x2plus 的 ONNX 转换（输入 [B,3,H,W] 动态尺寸），用于视频逐帧超分：输出 2x（1080p→4K），相比 4x 到 8K 显存和编码压力更低，配合 512 分块吞吐更高。来源 JoPmt/Real_Esrgan_x2_Onnx_Tflite_Tfjs（Hugging Face），基础模型许可证 BSD-3-Clause。可选下载，不随仓库分发权重。"
     }
   ]
 }

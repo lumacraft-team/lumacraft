@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.Json;
 using System.Threading.Channels;
 using LumaCraft.Core.Config;
 using LumaCraft.Core.Ffmpeg;
@@ -122,7 +123,8 @@ public sealed class VideoWorkflowProcessor
             throw new VideoProcessingException("节点注册表缺少 load 节点。");
         }
 
-        IReadOnlyList<WorkflowNodeDefinition> chain = BuildChain(graph);
+        IReadOnlyList<WorkflowNodeDefinition> chain = ApplyVideoUpscalePolicy(
+            BuildChain(graph), services, log);
         var stopwatch = Stopwatch.StartNew();
         VideoSourceInfo source = await VideoProbe
             .ProbeAsync(_ffmpeg.ExecutablePath, inputFull, cancellationToken)
@@ -696,6 +698,64 @@ public sealed class VideoWorkflowProcessor
     private static bool IsEndpoint(string type) =>
         type.Equals("load", StringComparison.OrdinalIgnoreCase) ||
         type.Equals("save", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 视频专用超分：如果视频专用模型已安装，把所有 upscale 节点替换为
+    /// 2x 模型 + 512 分块；未安装时保留用户选择的模型（不阻断处理）。
+    /// </summary>
+    private static IReadOnlyList<WorkflowNodeDefinition> ApplyVideoUpscalePolicy(
+        IReadOnlyList<WorkflowNodeDefinition> chain,
+        WorkflowServices services,
+        Action<string>? log)
+    {
+        if (!chain.Any(static node =>
+                node.Type.Equals("upscale", StringComparison.OrdinalIgnoreCase)))
+        {
+            return chain;
+        }
+
+        string? videoModelPath = services.ModelPathResolver?.Invoke(VideoUpscalePolicy.ModelId);
+        if (string.IsNullOrWhiteSpace(videoModelPath))
+        {
+            log?.Invoke(
+                $"视频超分：未安装 {VideoUpscalePolicy.ModelId}，沿用工作流中选择的超分模型。");
+            return chain;
+        }
+
+        var result = new List<WorkflowNodeDefinition>(chain.Count);
+        foreach (WorkflowNodeDefinition node in chain)
+        {
+            if (!node.Type.Equals("upscale", StringComparison.OrdinalIgnoreCase))
+            {
+                result.Add(node);
+                continue;
+            }
+
+            string previous = node.Parameters.TryGetValue("model", out JsonElement model)
+                ? model.GetString() ?? string.Empty
+                : string.Empty;
+            var parameters = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, JsonElement> pair in node.Parameters)
+            {
+                parameters[pair.Key] = pair.Value;
+            }
+
+            parameters["model"] = JsonSerializer.SerializeToElement(VideoUpscalePolicy.ModelId);
+            parameters["scale"] = JsonSerializer.SerializeToElement(VideoUpscalePolicy.Scale);
+            parameters["tileSize"] = JsonSerializer.SerializeToElement(VideoUpscalePolicy.TileSize);
+            parameters["tileOverlap"] = JsonSerializer.SerializeToElement(VideoUpscalePolicy.TileOverlap);
+            result.Add(new WorkflowNodeDefinition(
+                node.Id, node.Type, parameters, node.Name, node.Strength, node.Enabled));
+            log?.Invoke(
+                $"视频超分：自动使用 {VideoUpscalePolicy.ModelId}" +
+                $"（{VideoUpscalePolicy.Scale}x，tile {VideoUpscalePolicy.TileSize}）" +
+                (string.IsNullOrWhiteSpace(previous)
+                    ? "，忽略工作流中的模型选择。"
+                    : $"，替代工作流中的 {previous}。"));
+        }
+
+        return result;
+    }
 
     private static IReadOnlyList<WorkflowNodeDefinition> BuildChain(WorkflowGraph graph)
     {

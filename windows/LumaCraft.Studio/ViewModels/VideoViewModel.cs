@@ -180,24 +180,25 @@ public sealed class VideoViewModel : ObservableObject
     }
 
     /// <summary>按调色页参数输出完整视频。</summary>
-    public Task<string> ExportGradeAsync(
+    public async Task<string> ExportGradeAsync(
         string outputPath,
         VideoContainer container,
         CancellationToken cancellationToken = default)
     {
         EnsureSource();
         WorkflowGraph graph = _owner.BuildGradeVideoGraph(Path.GetFileName(_inputPath));
-        return RunAsync(
+        await EnsureVideoUpscaleModelAsync(graph, cancellationToken).ConfigureAwait(true);
+        return await RunAsync(
             graph,
             outputPath,
             container,
             CreateFullOptions(),
             "导出调色视频",
-            cancellationToken);
+            cancellationToken).ConfigureAwait(true);
     }
 
     /// <summary>按当前工作流画布处理完整视频（AI 节点按模型逐帧批处理）。</summary>
-    public Task<string> ProcessWorkflowAsync(
+    public async Task<string> ProcessWorkflowAsync(
         string outputPath,
         VideoContainer container,
         CancellationToken cancellationToken = default)
@@ -205,13 +206,26 @@ public sealed class VideoViewModel : ObservableObject
         EnsureSource();
         string outputDirectory = Path.GetDirectoryName(outputPath) ?? AppContext.BaseDirectory;
         WorkflowGraph graph = _owner.Canvas.BuildExecutionGraph(_inputPath, outputDirectory);
-        return RunAsync(
+        await EnsureVideoUpscaleModelAsync(graph, cancellationToken).ConfigureAwait(true);
+        return await RunAsync(
             graph,
             outputPath,
             container,
             CreateFullOptions(),
             "AI 工作流",
-            cancellationToken);
+            cancellationToken).ConfigureAwait(true);
+    }
+
+    /// <summary>视频里含超分节点时，确保 2x 视频专用模型已安装。</summary>
+    private async Task EnsureVideoUpscaleModelAsync(
+        WorkflowGraph graph,
+        CancellationToken cancellationToken)
+    {
+        if (graph.Nodes.Any(static node =>
+                node.Type.Equals("upscale", StringComparison.OrdinalIgnoreCase)))
+        {
+            await _owner.EnsureVideoUpscaleModelAsync(cancellationToken).ConfigureAwait(true);
+        }
     }
 
     private VideoProcessingOptions CreateFullOptions()

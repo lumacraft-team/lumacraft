@@ -1432,7 +1432,8 @@ public sealed class MainViewModel : ObservableObject
         string outcome = "完成";
         try
         {
-            await EnsureRequiredModelsAsync(token).ConfigureAwait(true);
+            // 视频超分自动使用 2x 专用模型，不再下载/执行画布中选择的图片超分模型。
+            await EnsureVideoUpscaleModelAsync(token).ConfigureAwait(true);
             token.ThrowIfCancellationRequested();
 
             string directory = (_context.Settings.ExportDirectory ?? string.Empty).Trim();
@@ -1568,6 +1569,57 @@ public sealed class MainViewModel : ObservableObject
             RefreshModelsSummary();
             UiLog.Info($"模型“{modelId}”下载完成。", "模型");
             ProgressPercent = 0;
+        }
+    }
+
+    /// <summary>
+    /// 视频专用超分模型：缺失时自动下载；失败只记录日志，处理器会回退到工作流原模型。
+    /// 返回模型当前是否可用。
+    /// </summary>
+    public async Task<bool> EnsureVideoUpscaleModelAsync(CancellationToken cancellationToken)
+    {
+        ModelManager? manager = _context.Models;
+        ModelDescriptor? descriptor = _context.Catalog?.Find(VideoUpscalePolicy.ModelId);
+        if (manager is null || descriptor is null)
+        {
+            return false;
+        }
+
+        if (manager.IsInstalled(descriptor))
+        {
+            return true;
+        }
+
+        StatusText = $"模型未安装，正在下载：{descriptor.DisplayName}";
+        UiLog.Info($"视频超分模型“{descriptor.DisplayName}”未安装，自动下载。", "模型");
+        var progress = new Progress<ModelDownloadProgress>(value =>
+        {
+            if (value.Fraction >= 0)
+            {
+                ProgressPercent = value.Fraction * 100;
+            }
+
+            StatusText = $"下载模型 {descriptor.DisplayName} · {FormatUtil.FormatSpeed(value.BytesPerSecond)}";
+        });
+
+        try
+        {
+            await manager
+                .EnsureModelAsync(VideoUpscalePolicy.ModelId, progress, cancellationToken)
+                .ConfigureAwait(true);
+            RefreshModelsSummary();
+            UiLog.Info($"视频超分模型“{descriptor.DisplayName}”下载完成。", "模型");
+            return manager.IsInstalled(descriptor);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"视频超分模型下载失败，将沿用工作流原模型：{ex.Message}");
+            UiLog.Warn($"视频超分模型下载失败，将沿用工作流原模型：{ex.Message}", "模型");
+            return false;
         }
     }
 
