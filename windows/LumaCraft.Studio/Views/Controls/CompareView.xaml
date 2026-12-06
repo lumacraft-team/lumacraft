@@ -92,6 +92,18 @@
                             Margin="6,0,0,0"
                             Visibility="Collapsed"
                             ToolTip="按当前工作流逐节点处理视频" />
+                    <TextBlock x:Name="VideoParallelLabel"
+                               Text="并行"
+                               Style="{StaticResource CaptionText}"
+                               VerticalAlignment="Center"
+                               Margin="12,0,4,0"
+                               Visibility="Collapsed" />
+                    <ComboBox x:Name="VideoParallelCombo"
+                              Width="72"
+                              ItemsSource="{Binding Video.ParallelOptions}"
+                              SelectedItem="{Binding Video.MaxParallelFrames, Mode=TwoWay}"
+                              Visibility="Collapsed"
+                              ToolTip="视频处理的并行帧数；显存不足导致 CUDA 失败时调小" />
                 </StackPanel>
             </Grid>
         </Border>

@@ -202,18 +202,27 @@ public sealed class VideoWorkflowProcessor
                     {
                         log?.Invoke($"节点 {node.Id} 已禁用/强度为 0，跳过。");
                     }
+                    else if (VideoSkippedNodeTypes.Contains(node.Type))
+                    {
+                        log?.Invoke(
+                            $"节点 {node.Id}（{node.Type}）在视频处理中跳过：成片由 FFmpeg 编码。");
+                    }
 
                     continue;
                 }
 
-                bool fuseable = IsFuseable(node.Type);
-                if (fuseable && stages.Count > 0 && stages[^1].TrueForAll(static n => IsFuseable(n.Type)))
+                // 所有逐帧节点合并成一整段：每帧在内存中依次跑完全部节点，只落盘一次。
+                // 多条 lane 会自然分布在不同节点上（例如一条在 CPU 美颜、一条在 GPU 超分），
+                // 形成跨节点并发；补帧是序列级操作，单独成段并在前后切分。
+                if (stages.Count == 0 ||
+                    IsFrameInterp(stages[^1][^1].Type) ||
+                    IsFrameInterp(node.Type))
                 {
-                    stages[^1].Add(node);
+                    stages.Add([node]);
                 }
                 else
                 {
-                    stages.Add([node]);
+                    stages[^1].Add(node);
                 }
             }
 
@@ -230,7 +239,14 @@ public sealed class VideoWorkflowProcessor
                 Directory.CreateDirectory(outputDir);
                 double stageBase = 0.1 + (stageIndex - 1.0) / Math.Max(1, stages.Count) * 0.75;
                 double stageSpan = 0.75 / Math.Max(1, stages.Count);
-                string label = string.Join("+", stage.Select(static node => node.Type));
+                string label = stage.Count == 1
+                    ? stage[0].Type
+                    : $"逐帧链（{stage.Count} 节点）";
+                if (stage.Count > 1)
+                {
+                    log?.Invoke(
+                        $"逐帧链顺序：{string.Join(" → ", stage.Select(static node => node.Type))}");
+                }
 
                 // 补帧是序列级操作（会改变帧数），不能按单帧并行处理。
                 if (stage.Count == 1 && IsFrameInterp(stage[0].Type))
@@ -666,25 +682,25 @@ public sealed class VideoWorkflowProcessor
     /// <summary>等待写盘的输出帧；写入成功后由写线程释放位图。</summary>
     private readonly record struct OutputFrame(string Path, SKBitmap Bitmap);
 
-    /// <summary>
-    /// 纯 CPU 节点：连续出现时合并成一级，在内存里依次处理，
-    /// 避免每个节点都落盘一遍 PNG。
-    /// </summary>
-    private static readonly HashSet<string> FuseableNodeTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "colorWheels", "colorAdjust", "curves", "hslCurves", "lut",
-        "sharpen", "resize", "crop", "localAdjust", "qualifier", "autoGrade"
-    };
-
     /// <summary>纯调色/尺寸节点（无 AI 推理），可以按 CPU 核数提高并发。</summary>
     private static readonly HashSet<string> ColorNodeTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "colorWheels", "colorAdjust", "curves", "hslCurves", "lut", "sharpen"
     };
 
+    /// <summary>视频处理中无意义的节点：最终由 FFmpeg 编码，不需要逐帧 JPEG/PNG 压缩。</summary>
+    private static readonly HashSet<string> VideoSkippedNodeTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "compress"
+    };
+
     private static bool IsProcessable(WorkflowNodeDefinition node, VideoProcessingOptions options)
     {
-        return !IsEndpoint(node.Type) && node.Enabled && node.Strength > 0 && !IsSkipped(node, options);
+        return !IsEndpoint(node.Type) &&
+               node.Enabled &&
+               node.Strength > 0 &&
+               !IsSkipped(node, options) &&
+               !VideoSkippedNodeTypes.Contains(node.Type);
     }
 
     private static bool IsFrameInterp(string type) =>
@@ -887,8 +903,6 @@ public sealed class VideoWorkflowProcessor
 
         return capacity;
     }
-
-    private static bool IsFuseable(string type) => FuseableNodeTypes.Contains(type);
 
     private static bool IsColorNode(string type) => ColorNodeTypes.Contains(type);
 

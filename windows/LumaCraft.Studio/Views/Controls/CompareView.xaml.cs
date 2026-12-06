@@ -159,6 +159,8 @@ public partial class CompareView : UserControl
         VideoPlayButton.Visibility = Visibility.Visible;
         VideoGradeButton.Visibility = Visibility.Visible;
         VideoWorkflowButton.Visibility = Visibility.Visible;
+        VideoParallelLabel.Visibility = Visibility.Visible;
+        VideoParallelCombo.Visibility = Visibility.Visible;
         VideoTransport.Visibility = Viewport.IsMouseOver ? Visibility.Visible : Visibility.Collapsed;
         VideoPositionSlider.Maximum = 1;
         VideoPositionSlider.Value = 0;
@@ -189,6 +191,8 @@ public partial class CompareView : UserControl
         VideoPlayButton.Visibility = Visibility.Collapsed;
         VideoGradeButton.Visibility = Visibility.Collapsed;
         VideoWorkflowButton.Visibility = Visibility.Collapsed;
+        VideoParallelLabel.Visibility = Visibility.Collapsed;
+        VideoParallelCombo.Visibility = Visibility.Collapsed;
         VideoTransport.Visibility = Visibility.Collapsed;
         BeforeVideoControl.Clip = null;
         AfterVideoControl.Clip = null;
