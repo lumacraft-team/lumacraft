@@ -1378,9 +1378,49 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>视频输出目录：上次选择的视频目录 → 图片导出目录 → 默认导出目录。</summary>
+    private string ResolveVideoOutputDirectory()
+    {
+        foreach (string? candidate in new[]
+                 {
+                     _context.Settings.VideoExportDirectory,
+                     _context.Settings.ExportDirectory
+                 })
+        {
+            string directory = (candidate ?? string.Empty).Trim();
+            if (directory.Length == 0)
+            {
+                continue;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(directory);
+                return directory;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                           or ArgumentException or NotSupportedException)
+            {
+                AppLog.Warn($"视频输出目录不可用（{directory}）：{ex.Message}");
+            }
+        }
+
+        string fallback = CoreAppPaths.DefaultExportDirectory;
+        try
+        {
+            Directory.CreateDirectory(fallback);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn($"默认视频输出目录不可用：{ex.Message}");
+        }
+
+        return fallback;
+    }
+
     /// <summary>
     /// 视频输入的工作流运行：在工作流页直接按当前画布逐帧处理视频，
-    /// 输出到设置里的导出目录（文件名带时间戳，避免覆盖）。
+    /// 运行前选择输出目录（记住上次选择），文件名带时间戳避免覆盖。
     /// </summary>
     private async Task RunVideoWorkflowAsync()
     {
@@ -1403,6 +1443,30 @@ public sealed class MainViewModel : ObservableObject
         {
             ShowBanner("工作流为空", "请先添加节点，或在调色页调整参数生成工作流。", null, false);
             return;
+        }
+
+        // 视频输出目录：每次运行前选择，默认上次视频目录/图片导出目录。
+        string outputDirectory = ResolveVideoOutputDirectory();
+        var folderDialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "选择视频输出文件夹",
+            InitialDirectory = outputDirectory,
+            Multiselect = false
+        };
+        if (folderDialog.ShowDialog() != true || string.IsNullOrWhiteSpace(folderDialog.FolderName))
+        {
+            StatusText = "已取消视频处理";
+            return;
+        }
+
+        outputDirectory = folderDialog.FolderName;
+        if (!string.Equals(
+                _context.Settings.VideoExportDirectory,
+                outputDirectory,
+                StringComparison.Ordinal))
+        {
+            _context.Settings.VideoExportDirectory = outputDirectory;
+            SettingsQuiet();
         }
 
         _runCts?.Dispose();
@@ -1436,21 +1500,15 @@ public sealed class MainViewModel : ObservableObject
             await EnsureVideoUpscaleModelAsync(token).ConfigureAwait(true);
             token.ThrowIfCancellationRequested();
 
-            string directory = (_context.Settings.ExportDirectory ?? string.Empty).Trim();
-            if (directory.Length == 0)
-            {
-                // 未设置导出目录时与图片工作流的默认输出位置保持一致。
-                directory = CoreAppPaths.DefaultExportDirectory;
-            }
-
-            Directory.CreateDirectory(directory);
+            Directory.CreateDirectory(outputDirectory);
             string stem = Path.GetFileNameWithoutExtension(inputPath);
             string outputName = $"{stem}_workflow_{DateTime.Now:HHmmss}.mp4";
-            string outputPath = Path.Combine(directory, outputName);
+            string outputPath = Path.Combine(outputDirectory, outputName);
             int suffix = 1;
             while (File.Exists(outputPath))
             {
-                outputPath = Path.Combine(directory, $"{stem}_workflow_{DateTime.Now:HHmmss}_{suffix++}.mp4");
+                outputPath = Path.Combine(
+                    outputDirectory, $"{stem}_workflow_{DateTime.Now:HHmmss}_{suffix++}.mp4");
             }
 
             StatusText = "正在处理视频…";

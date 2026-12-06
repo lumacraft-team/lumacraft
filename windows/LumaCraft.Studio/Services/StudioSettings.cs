@@ -9,6 +9,10 @@ namespace LumaCraft.Studio.Services;
 public sealed class StudioSettings
 {
     public string ExportDirectory { get; set; } = string.Empty;
+
+    /// <summary>视频工作流输出目录；空表示沿用图片导出目录。</summary>
+    public string VideoExportDirectory { get; set; } = string.Empty;
+
     public string JianyingExePath { get; set; } = string.Empty;
     public bool PreferCuda { get; set; } = true;
     public int TileSize { get; set; } = 256;
@@ -58,6 +62,7 @@ public sealed class StudioSettings
         }
 
         ExportDirectory = ExportDirectory ?? string.Empty;
+        VideoExportDirectory = VideoExportDirectory ?? string.Empty;
         JianyingExePath = JianyingExePath ?? string.Empty;
         LastImageDirectory = LastImageDirectory ?? string.Empty;
         LastWorkflowFile = LastWorkflowFile ?? string.Empty;
@@ -100,6 +105,12 @@ public sealed class StudioSettings
             changed = true;
         }
 
+        if (VideoExportDirectory.Length > 4000)
+        {
+            VideoExportDirectory = VideoExportDirectory[..4000];
+            changed = true;
+        }
+
         if (JianyingExePath.Length > 4000)
         {
             JianyingExePath = JianyingExePath[..4000];
@@ -120,6 +131,7 @@ public sealed class StudioSettings
         return new StudioSettings
         {
             ExportDirectory = ExportDirectory,
+            VideoExportDirectory = VideoExportDirectory,
             JianyingExePath = JianyingExePath,
             PreferCuda = PreferCuda,
             TileSize = TileSize,
