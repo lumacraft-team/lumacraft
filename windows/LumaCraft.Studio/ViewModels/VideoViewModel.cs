@@ -187,7 +187,7 @@ public sealed class VideoViewModel : ObservableObject
     {
         EnsureSource();
         WorkflowGraph graph = _owner.BuildGradeVideoGraph(Path.GetFileName(_inputPath));
-        await EnsureVideoUpscaleModelAsync(graph, cancellationToken).ConfigureAwait(true);
+        await EnsureVideoModelsAsync(graph, cancellationToken).ConfigureAwait(true);
         return await RunAsync(
             graph,
             outputPath,
@@ -206,7 +206,7 @@ public sealed class VideoViewModel : ObservableObject
         EnsureSource();
         string outputDirectory = Path.GetDirectoryName(outputPath) ?? AppContext.BaseDirectory;
         WorkflowGraph graph = _owner.Canvas.BuildExecutionGraph(_inputPath, outputDirectory);
-        await EnsureVideoUpscaleModelAsync(graph, cancellationToken).ConfigureAwait(true);
+        await EnsureVideoModelsAsync(graph, cancellationToken).ConfigureAwait(true);
         return await RunAsync(
             graph,
             outputPath,
@@ -216,8 +216,8 @@ public sealed class VideoViewModel : ObservableObject
             cancellationToken).ConfigureAwait(true);
     }
 
-    /// <summary>视频里含超分节点时，确保 2x 视频专用模型已安装。</summary>
-    private async Task EnsureVideoUpscaleModelAsync(
+    /// <summary>视频里含超分/补帧节点时，确保对应的专用模型已安装。</summary>
+    private async Task EnsureVideoModelsAsync(
         WorkflowGraph graph,
         CancellationToken cancellationToken)
     {
@@ -225,6 +225,12 @@ public sealed class VideoViewModel : ObservableObject
                 node.Type.Equals("upscale", StringComparison.OrdinalIgnoreCase)))
         {
             await _owner.EnsureVideoUpscaleModelAsync(cancellationToken).ConfigureAwait(true);
+        }
+
+        if (graph.Nodes.Any(static node =>
+                node.Type.Equals("frameInterp", StringComparison.OrdinalIgnoreCase)))
+        {
+            await _owner.EnsureVideoInterpolationModelAsync(cancellationToken).ConfigureAwait(true);
         }
     }
 

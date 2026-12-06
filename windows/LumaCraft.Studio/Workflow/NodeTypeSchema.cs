@@ -479,6 +479,41 @@ public static class NodeTypeSchema
             },
             new NodeTypeDescriptor
             {
+                Type = "frameInterp",
+                DisplayName = "补帧（RIFE）",
+                Glyph = "",
+                AccentColor = "#A78BFA",
+                Category = "AI",
+                Description = "视频工作流按 RIFE 生成中间帧；单张图片输入时自动跳过。",
+                Parameters =
+                [
+                    new ParameterDescriptor
+                    {
+                        Key = "multiplier",
+                        Label = "补帧倍数",
+                        Kind = ParameterKind.Choice,
+                        DefaultText = "2",
+                        Options = ["2", "4"],
+                        AllowCustom = false
+                    },
+                    new ParameterDescriptor
+                    {
+                        Key = "model",
+                        Label = "RIFE 模型",
+                        Kind = ParameterKind.Text,
+                        DefaultText = "rife-v425-lite"
+                    },
+                    new ParameterDescriptor
+                    {
+                        Key = "preferCuda",
+                        Label = "优先 CUDA",
+                        Kind = ParameterKind.Boolean,
+                        DefaultText = "true"
+                    }
+                ]
+            },
+            new NodeTypeDescriptor
+            {
                 Type = "save",
                 DisplayName = "保存导出",
                 Glyph = "",

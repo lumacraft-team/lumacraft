@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using System.Threading.Channels;
 using LumaCraft.Core.Config;
@@ -131,6 +132,8 @@ public sealed class VideoWorkflowProcessor
             .ConfigureAwait(false);
 
         double fps = NormalizeFps(options.Fps ?? source.Fps);
+        // 补帧节点会按倍数增加帧数，编码帧率同步放大，保证成片时长不变。
+        double outputFps = fps;
         double? duration = options.DurationSeconds ?? (source.DurationSeconds > 0
             ? source.DurationSeconds
             : null);
@@ -228,6 +231,59 @@ public sealed class VideoWorkflowProcessor
                 double stageBase = 0.1 + (stageIndex - 1.0) / Math.Max(1, stages.Count) * 0.75;
                 double stageSpan = 0.75 / Math.Max(1, stages.Count);
                 string label = string.Join("+", stage.Select(static node => node.Type));
+
+                // 补帧是序列级操作（会改变帧数），不能按单帧并行处理。
+                if (stage.Count == 1 && IsFrameInterp(stage[0].Type))
+                {
+                    int multiplier = ParseInterpMultiplier(stage[0]);
+                    log?.Invoke(
+                        $"节点 {stageIndex}/{stages.Count}：{label}（RIFE 补帧 {multiplier}x），" +
+                        $"{frames.Length} 帧 → 约 {(frames.Length - 1) * multiplier + 1} 帧。");
+                    Report(
+                        progress,
+                        VideoProcessingPhase.ProcessingNodes,
+                        label,
+                        stageBase,
+                        0,
+                        frameCount);
+
+                    bool processed = await ProcessFrameInterpStageAsync(
+                        stage[0],
+                        frames,
+                        outputDir,
+                        services,
+                        multiplier,
+                        (completed, total) => Report(
+                            progress,
+                            VideoProcessingPhase.ProcessingNodes,
+                            label,
+                            stageBase + (double)completed / Math.Max(1, total) * stageSpan,
+                            completed,
+                            total),
+                        log,
+                        cancellationToken).ConfigureAwait(false);
+                    if (!processed)
+                    {
+                        TryDeleteDirectory(outputDir);
+                        continue;
+                    }
+
+                    frames = Directory
+                        .GetFiles(outputDir, "*.png", SearchOption.TopDirectoryOnly)
+                        .OrderBy(static file => file, StringComparer.Ordinal)
+                        .ToArray();
+                    if (frames.Length == 0)
+                    {
+                        throw new VideoProcessingException("补帧节点没有输出帧。");
+                    }
+
+                    frameCount = frames.Length;
+                    outputFps *= multiplier;
+                    TryDeleteDirectory(currentDir);
+                    currentDir = outputDir;
+                    continue;
+                }
+
                 bool colorOnly = stage.TrueForAll(static node => IsColorNode(node.Type));
                 int lanes = colorOnly
                     ? ResolveColorLanes(source, options, hasUpscale)
@@ -304,7 +360,7 @@ public sealed class VideoWorkflowProcessor
                     InputDirectory = currentDir,
                     FileNamePattern = _framePattern,
                     OutputPath = outputFull,
-                    InputFrameRate = fps,
+                    InputFrameRate = outputFps,
                     AudioSourcePath = options.PreserveAudio && source.HasAudio ? inputFull : null,
                     Container = options.Container,
                     Codec = options.Codec,
@@ -318,7 +374,7 @@ public sealed class VideoWorkflowProcessor
             stopwatch.Stop();
             Report(progress, VideoProcessingPhase.Completed, "done", 1, frameCount, frameCount);
             return new VideoProcessingResult(
-                outputFull, frameCount, fps, processableCount, stopwatch.Elapsed);
+                outputFull, frameCount, outputFps, processableCount, stopwatch.Elapsed);
         }
         finally
         {
@@ -629,6 +685,153 @@ public sealed class VideoWorkflowProcessor
     private static bool IsProcessable(WorkflowNodeDefinition node, VideoProcessingOptions options)
     {
         return !IsEndpoint(node.Type) && node.Enabled && node.Strength > 0 && !IsSkipped(node, options);
+    }
+
+    private static bool IsFrameInterp(string type) =>
+        type.Equals("frameInterp", StringComparison.OrdinalIgnoreCase);
+
+    private static int ParseInterpMultiplier(WorkflowNodeDefinition node)
+    {
+        if (!node.Parameters.TryGetValue("multiplier", out JsonElement value))
+        {
+            return 2;
+        }
+
+        int multiplier = value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number)
+            ? number
+            : int.TryParse(
+                value.GetString(),
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out int parsed)
+                ? parsed
+                : 2;
+        return multiplier is 2 or 4 ? multiplier : 2;
+    }
+
+    /// <summary>
+    /// 序列级 RIFE 补帧：读取相邻两帧，生成 multiplier-1 张中间帧，
+    /// 输出 (N-1)*multiplier+1 帧并交给后续节点/编码。
+    /// </summary>
+    private static async Task<bool> ProcessFrameInterpStageAsync(
+        WorkflowNodeDefinition node,
+        IReadOnlyList<string> frames,
+        string outputDir,
+        WorkflowServices services,
+        int multiplier,
+        Action<int, int> reportFrame,
+        Action<string>? log,
+        CancellationToken cancellationToken)
+    {
+        if (frames.Count < 2)
+        {
+            log?.Invoke("补帧：输入不足 2 帧，跳过该节点。");
+            return false;
+        }
+
+        string modelId = node.Parameters.TryGetValue("model", out JsonElement modelElement)
+            ? modelElement.GetString() ?? "rife-v425-lite"
+            : "rife-v425-lite";
+        string? modelPath = services.ModelPathResolver?.Invoke(modelId);
+        if (string.IsNullOrWhiteSpace(modelPath) || !File.Exists(modelPath))
+        {
+            log?.Invoke($"补帧：RIFE 模型未安装（{modelId}），跳过该节点。");
+            return false;
+        }
+
+        bool preferCuda = true;
+        if (node.Parameters.TryGetValue("preferCuda", out JsonElement cudaElement))
+        {
+            preferCuda = cudaElement.ValueKind switch
+            {
+                JsonValueKind.False => false,
+                JsonValueKind.String => !string.Equals(
+                    cudaElement.GetString(), "false", StringComparison.OrdinalIgnoreCase),
+                _ => true
+            };
+        }
+
+        try
+        {
+            var factory = new RifeOnnxFrameGeneratorFactory();
+            using IRifeFrameGenerator generator = factory.Create(modelPath, preferCuda);
+            int expected = (frames.Count - 1) * multiplier + 1;
+            int written = 0;
+
+            SKBitmap? previous = SkiaImageCodec.DecodeFile(
+                frames[0], cancellationToken: cancellationToken);
+            try
+            {
+                SaveInterpFrame(previous, outputDir, written++, cancellationToken);
+                for (int i = 1; i < frames.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    SKBitmap? current = SkiaImageCodec.DecodeFile(
+                        frames[i], cancellationToken: cancellationToken);
+                    try
+                    {
+                        for (int step = 1; step < multiplier; step++)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            double timestep = (double)step / multiplier;
+                            using SKBitmap intermediate = await generator
+                                .GenerateAsync(previous, current, timestep, cancellationToken)
+                                .ConfigureAwait(false);
+                            SaveInterpFrame(intermediate, outputDir, written++, cancellationToken);
+                        }
+
+                        SaveInterpFrame(current, outputDir, written++, cancellationToken);
+                        previous.Dispose();
+                        previous = current;
+                        current = null;
+                    }
+                    finally
+                    {
+                        current?.Dispose();
+                    }
+
+                    reportFrame(written, Math.Max(written, expected));
+                }
+            }
+            finally
+            {
+                previous?.Dispose();
+            }
+
+            if (generator.CudaActive)
+            {
+                log?.Invoke($"补帧完成：{written} 帧，CUDA 推理。");
+            }
+            else
+            {
+                log?.Invoke($"补帧完成：{written} 帧，CPU 推理。");
+                if (!string.IsNullOrWhiteSpace(generator.FallbackReason))
+                {
+                    log?.Invoke($"补帧 CUDA 回退原因：{generator.FallbackReason}");
+                }
+            }
+
+            reportFrame(written, written);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new VideoProcessingException($"补帧失败（{modelId}）：{ex.Message}", ex);
+        }
+    }
+
+    private static void SaveInterpFrame(
+        SKBitmap bitmap,
+        string outputDir,
+        int index,
+        CancellationToken cancellationToken)
+    {
+        string path = Path.Combine(outputDir, $"frame_{index + 1:000000}.png");
+        SkiaImageCodec.Save(bitmap, path, ImageFileFormat.Png, cancellationToken: cancellationToken);
     }
 
     /// <summary>

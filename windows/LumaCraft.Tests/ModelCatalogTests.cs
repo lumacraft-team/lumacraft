@@ -31,7 +31,7 @@ public sealed class ModelCatalogTests
         ModelCatalog catalog = ModelCatalog.Load(TestData.CatalogPath);
 
         Assert.Equal(1, catalog.Version);
-        Assert.Equal(11, catalog.Models.Count);
+        Assert.Equal(12, catalog.Models.Count);
 
         ModelDescriptor heart = catalog.Get("heart-4x-otf-gan-fp32");
         Assert.Equal("heart-4x-otf-gan/heart_4x_otf_gan_fp32_op17.onnx", heart.FileName);
@@ -125,6 +125,16 @@ public sealed class ModelCatalogTests
             "11ba60a0e23344f7d42d2aba31cf9a599e9d1b3bb265b41b68595e2a2d72df16",
             lama.NormalizedSha256);
         Assert.Equal("lama-inpaint-fp16/lama_fp16.onnx", lama.FileName);
+
+        // 视频专用 2x 超分模型：2x 输出 4K，避免逐帧 4x 到 8K。
+        ModelDescriptor x2 = catalog.Get("realesrgan-x2plus-fp32");
+        Assert.Equal("x2plus/model.onnx", x2.FileName);
+        Assert.Equal("BSD-3-Clause", x2.License);
+        Assert.Equal(67116767, x2.SizeBytes);
+        Assert.Equal(
+            "4b650e0f8cc10057635e24ac411902a54307401fb6c9f265bf6e1eaf9ae7c949",
+            x2.NormalizedSha256);
+        Assert.Contains("JoPmt/Real_Esrgan_x2_Onnx_Tflite_Tfjs", x2.Url);
 
         Assert.All(catalog.Models, static m =>
         {

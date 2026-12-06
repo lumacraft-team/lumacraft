@@ -1498,6 +1498,12 @@ public sealed class MainViewModel : ObservableObject
         {
             // 视频超分自动使用 2x 专用模型，不再下载/执行画布中选择的图片超分模型。
             await EnsureVideoUpscaleModelAsync(token).ConfigureAwait(true);
+            if (Canvas.Nodes.Any(static node =>
+                    node.Type.Equals("frameInterp", StringComparison.OrdinalIgnoreCase)))
+            {
+                await EnsureVideoInterpolationModelAsync(token).ConfigureAwait(true);
+            }
+
             token.ThrowIfCancellationRequested();
 
             Directory.CreateDirectory(outputDirectory);
@@ -1630,14 +1636,21 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// 视频专用超分模型：缺失时自动下载；失败只记录日志，处理器会回退到工作流原模型。
-    /// 返回模型当前是否可用。
-    /// </summary>
-    public async Task<bool> EnsureVideoUpscaleModelAsync(CancellationToken cancellationToken)
+    /// <summary>视频专用超分模型：缺失时自动下载；失败时处理器会回退到工作流原模型。</summary>
+    public Task<bool> EnsureVideoUpscaleModelAsync(CancellationToken cancellationToken) =>
+        EnsureVideoModelAsync(VideoUpscalePolicy.ModelId, "视频超分", cancellationToken);
+
+    /// <summary>视频补帧模型：缺失时自动下载；失败时补帧节点会跳过。</summary>
+    public Task<bool> EnsureVideoInterpolationModelAsync(CancellationToken cancellationToken) =>
+        EnsureVideoModelAsync("rife-v425-lite", "视频补帧", cancellationToken);
+
+    private async Task<bool> EnsureVideoModelAsync(
+        string modelId,
+        string label,
+        CancellationToken cancellationToken)
     {
         ModelManager? manager = _context.Models;
-        ModelDescriptor? descriptor = _context.Catalog?.Find(VideoUpscalePolicy.ModelId);
+        ModelDescriptor? descriptor = _context.Catalog?.Find(modelId);
         if (manager is null || descriptor is null)
         {
             return false;
@@ -1649,7 +1662,7 @@ public sealed class MainViewModel : ObservableObject
         }
 
         StatusText = $"模型未安装，正在下载：{descriptor.DisplayName}";
-        UiLog.Info($"视频超分模型“{descriptor.DisplayName}”未安装，自动下载。", "模型");
+        UiLog.Info($"{label}模型“{descriptor.DisplayName}”未安装，自动下载。", "模型");
         var progress = new Progress<ModelDownloadProgress>(value =>
         {
             if (value.Fraction >= 0)
@@ -1663,10 +1676,10 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             await manager
-                .EnsureModelAsync(VideoUpscalePolicy.ModelId, progress, cancellationToken)
+                .EnsureModelAsync(modelId, progress, cancellationToken)
                 .ConfigureAwait(true);
             RefreshModelsSummary();
-            UiLog.Info($"视频超分模型“{descriptor.DisplayName}”下载完成。", "模型");
+            UiLog.Info($"{label}模型“{descriptor.DisplayName}”下载完成。", "模型");
             return manager.IsInstalled(descriptor);
         }
         catch (OperationCanceledException)
@@ -1675,8 +1688,8 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            AppLog.Warn($"视频超分模型下载失败，将沿用工作流原模型：{ex.Message}");
-            UiLog.Warn($"视频超分模型下载失败，将沿用工作流原模型：{ex.Message}", "模型");
+            AppLog.Warn($"{label}模型下载失败，将跳过/回退：{ex.Message}");
+            UiLog.Warn($"{label}模型下载失败，将跳过/回退：{ex.Message}", "模型");
             return false;
         }
     }

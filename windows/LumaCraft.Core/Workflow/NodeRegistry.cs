@@ -128,6 +128,7 @@ public sealed class NodeRegistry
         registry.Register("hslCurves", static () => new HslCurvesNode());
         registry.Register("qualifier", static () => new QualifierNode());
         registry.Register("dlssNr", static () => new DlssNrNode());
+        registry.Register("frameInterp", static () => new FrameInterpNode());
 
         // 参数 schema 供 UI 自动生成控件；重复创建默认注册表时幂等覆盖
         NodeSchemaRegistry.RegisterOrReplace("autoGrade", AutoGradeNode.Schema);
@@ -149,6 +150,7 @@ public sealed class NodeRegistry
         NodeSchemaRegistry.RegisterOrReplace("hslCurves", HslCurvesNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("qualifier", QualifierNode.Schema);
         NodeSchemaRegistry.RegisterOrReplace("dlssNr", DlssNrNode.Schema);
+        NodeSchemaRegistry.RegisterOrReplace("frameInterp", FrameInterpNode.Schema);
         return registry;
     }
 
