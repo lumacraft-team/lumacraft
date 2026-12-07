@@ -107,6 +107,75 @@ const SceneTitle = ({ kicker, title, subtitle, frame, start = 0 }) => {
   );
 };
 
+const PolicyIntro = () => {
+  const frame = useCurrentFrame();
+  const kicker = ease(frame, 8, 24);
+  const title = ease(frame, 26, 30);
+  const line = ease(frame, 54, 26);
+  const brand = ease(frame, 80, 24);
+  const fadeOut = 1 - ease(frame, 150, 28);
+  return (
+    <AbsoluteFill style={{ justifyContent: 'center', padding: '0 150px', fontFamily: font }}>
+      <div
+        style={{
+          color: COLORS.teal,
+          fontSize: 24,
+          letterSpacing: 6,
+          fontWeight: 600,
+          opacity: kicker * fadeOut,
+        }}
+      >
+        响应国家“人工智能+”行动
+      </div>
+      <div
+        style={{
+          color: COLORS.paper,
+          fontSize: 88,
+          fontWeight: 800,
+          lineHeight: 1.12,
+          letterSpacing: -2,
+          marginTop: 24,
+          opacity: title * fadeOut,
+          transform: `translateY(${interpolate(title, [0, 1], [30, 0])}px)`,
+        }}
+      >
+        让 AI，成为每一次创作的底色
+      </div>
+      <div
+        style={{
+          height: 4,
+          width: `${line * 520}px`,
+          background: `linear-gradient(90deg, ${COLORS.teal}, ${COLORS.orange})`,
+          marginTop: 30,
+          borderRadius: 2,
+          opacity: fadeOut,
+        }}
+      />
+      <div
+        style={{
+          color: 'rgba(255,250,241,0.86)',
+          fontSize: 32,
+          fontWeight: 500,
+          marginTop: 26,
+          opacity: line * fadeOut,
+        }}
+      >
+        数字中国 · 自主可控的影像工作流
+      </div>
+      <div
+        style={{
+          color: COLORS.muted,
+          fontSize: 22,
+          marginTop: 18,
+          opacity: brand * fadeOut,
+        }}
+      >
+        LumaCraft · 鸿蒙原生 × 本地 AI × 华为云协同
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 const Intro = () => {
   const frame = useCurrentFrame();
   const title = ease(frame, 6, 30);
@@ -587,6 +656,85 @@ const CompareScene = () => {
   );
 };
 
+const VideoScene = () => {
+  const frame = useCurrentFrame();
+  const title = ease(frame, 6, 24);
+  const left = spring({ frame: frame - 20, fps: 30, config: { damping: 18 } });
+  const right = spring({ frame: frame - 38, fps: 30, config: { damping: 18 } });
+  return (
+    <AbsoluteFill style={{ padding: '78px 96px', fontFamily: font }}>
+      <div style={{ color: COLORS.teal, fontSize: 22, letterSpacing: 4, fontWeight: 600, opacity: title }}>
+        视频处理
+      </div>
+      <div
+        style={{
+          color: COLORS.paper,
+          fontSize: 58,
+          fontWeight: 800,
+          letterSpacing: -1.5,
+          marginTop: 10,
+          opacity: title,
+        }}
+      >
+        视频，也按同一套工作流
+      </div>
+      <div
+        style={{
+          color: 'rgba(255,250,241,0.68)',
+          fontSize: 25,
+          marginTop: 12,
+          opacity: ease(frame, 18, 24),
+        }}
+      >
+        实时调色 · 逐帧超分 / 补帧 / 人脸修复 · 成片回到手机
+      </div>
+
+      <div style={{ display: 'flex', gap: 26, marginTop: 34 }}>
+        <div
+          style={{
+            flex: 1,
+            opacity: left,
+            transform: `translateY(${interpolate(left, [0, 1], [36, 0])}px)`,
+          }}
+        >
+          <Img
+            src={staticFile('pc_video_live.png')}
+            style={{
+              width: '100%',
+              borderRadius: 16,
+              border: `1px solid ${COLORS.line}`,
+              boxShadow: '0 30px 80px rgba(0,0,0,0.35)',
+            }}
+          />
+          <div style={{ color: COLORS.teal, fontSize: 22, fontWeight: 600, marginTop: 16 }}>
+            播放中拖动色轮，下一帧即时生效
+          </div>
+        </div>
+        <div
+          style={{
+            flex: 1,
+            opacity: right,
+            transform: `translateY(${interpolate(right, [0, 1], [36, 0])}px)`,
+          }}
+        >
+          <Img
+            src={staticFile('pc_video_workflow.png')}
+            style={{
+              width: '100%',
+              borderRadius: 16,
+              border: `1px solid ${COLORS.line}`,
+              boxShadow: '0 30px 80px rgba(0,0,0,0.35)',
+            }}
+          />
+          <div style={{ color: COLORS.orange, fontSize: 22, fontWeight: 600, marginTop: 16 }}>
+            补帧 / 2x 超分 / 人脸修复逐帧执行
+          </div>
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 const HuaweiScene = () => {
   const frame = useCurrentFrame();
   const cards = [
@@ -663,33 +811,39 @@ export const FeatureDemo = () => {
     <AbsoluteFill style={{ backgroundColor: COLORS.ink }}>
       <Background />
       <Sequence from={0} durationInFrames={180}>
+        <PolicyIntro />
+      </Sequence>
+      <Sequence from={180} durationInFrames={180}>
         <Intro />
       </Sequence>
-      <Sequence from={180} durationInFrames={300}>
+      <Sequence from={360} durationInFrames={300}>
         <PhoneScene />
       </Sequence>
-      <Sequence from={480} durationInFrames={240}>
+      <Sequence from={660} durationInFrames={240}>
         <EditorScene />
       </Sequence>
-      <Sequence from={720} durationInFrames={420}>
+      <Sequence from={900} durationInFrames={420}>
         <TransferScene />
       </Sequence>
-      <Sequence from={1140} durationInFrames={210}>
+      <Sequence from={1320} durationInFrames={210}>
         <RemoteScene />
       </Sequence>
-      <Sequence from={1350} durationInFrames={390}>
+      <Sequence from={1530} durationInFrames={390}>
         <WorkflowScene />
       </Sequence>
-      <Sequence from={1740} durationInFrames={450}>
+      <Sequence from={1920} durationInFrames={450}>
         <GradeScene />
       </Sequence>
-      <Sequence from={2190} durationInFrames={822}>
+      <Sequence from={2370} durationInFrames={822}>
         <CompareScene />
       </Sequence>
-      <Sequence from={3012} durationInFrames={240}>
+      <Sequence from={3192} durationInFrames={300}>
+        <VideoScene />
+      </Sequence>
+      <Sequence from={3492} durationInFrames={240}>
         <HuaweiScene />
       </Sequence>
-      <Sequence from={3252} durationInFrames={150}>
+      <Sequence from={3732} durationInFrames={150}>
         <Outro />
       </Sequence>
     </AbsoluteFill>
