@@ -211,15 +211,16 @@ const PolicyIntro = () => {
 
       <div
         style={{
-          color: COLORS.muted,
-          fontSize: 14,
-          lineHeight: 1.65,
-          marginTop: 26,
+          color: 'rgba(255,250,241,0.66)',
+          fontSize: 18,
+          lineHeight: 1.6,
+          marginTop: 22,
           opacity: ease(frame, 150, 22) * fadeOut,
         }}
       >
         政策依据：国发〔2025〕11号《关于深入实施“人工智能+”行动的意见》 ·
-        工信部联通信〔2023〕180号《算力基础设施高质量发展行动计划》 ·
+        工信部联通信〔2023〕180号《算力基础设施高质量发展行动计划》
+        <br />
         工信部规〔2021〕180号《“十四五”软件和信息技术服务业发展规划》
       </div>
     </AbsoluteFill>
