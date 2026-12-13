@@ -785,6 +785,140 @@ const VideoScene = () => {
   );
 };
 
+const HuaweiCompareScene = () => {
+  const frame = useCurrentFrame();
+  const title = ease(frame, 6, 24);
+  const shot = spring({ frame: frame - 16, fps: 30, config: { damping: 18 } });
+  const metrics = [
+    { label: '平均亮度', value: '+10.7%', color: COLORS.teal },
+    { label: '对比度', value: '+8.4%', color: COLORS.teal },
+    { label: '色彩丰富度', value: '+8.2%', color: COLORS.orange },
+    { label: 'SSIM', value: '0.944', color: COLORS.violet },
+    { label: 'ΔE2000', value: '4.43', color: COLORS.orange },
+    { label: '高光裁剪', value: '0.19% vs 0.09%', color: COLORS.muted },
+  ];
+  return (
+    <AbsoluteFill style={{ padding: '52px 84px', fontFamily: font }}>
+      <div style={{ color: COLORS.teal, fontSize: 21, letterSpacing: 4, fontWeight: 600, opacity: title }}>
+        华为平板实拍对比
+      </div>
+      <div
+        style={{
+          color: COLORS.paper,
+          fontSize: 54,
+          fontWeight: 800,
+          letterSpacing: -1.5,
+          marginTop: 8,
+          opacity: title,
+        }}
+      >
+        同一台平板，两种成像
+      </div>
+      <div style={{ color: 'rgba(255,250,241,0.68)', fontSize: 24, marginTop: 8, opacity: ease(frame, 18, 24) }}>
+        LumaCraft 应用 vs 华为原生相机 · 同一场景、同一分辨率
+      </div>
+
+      <div style={{ display: 'flex', gap: 20, marginTop: 20 }}>
+        <div
+          style={{
+            flex: 1,
+            position: 'relative',
+            opacity: shot,
+            transform: `translateY(${interpolate(shot, [0, 1], [30, 0])}px)`,
+          }}
+        >
+          <Img
+            src={staticFile('huawei_compare.jpg')}
+            style={{
+              width: '100%',
+              borderRadius: 14,
+              border: `1px solid ${COLORS.line}`,
+              boxShadow: '0 26px 70px rgba(0,0,0,0.35)',
+            }}
+          />
+          <div
+            style={{
+              position: 'absolute',
+              right: 14,
+              bottom: 14,
+              width: 300,
+              borderRadius: 10,
+              overflow: 'hidden',
+              border: `2px solid rgba(255,255,255,0.75)`,
+              boxShadow: '0 16px 40px rgba(0,0,0,0.45)',
+            }}
+          >
+            <Img src={staticFile('huawei_detail.jpg')} style={{ width: '100%', display: 'block' }} />
+            <div
+              style={{
+                position: 'absolute',
+                left: 8,
+                top: 6,
+                color: '#fff',
+                fontSize: 14,
+                fontWeight: 700,
+                textShadow: '0 1px 4px rgba(0,0,0,0.9)',
+              }}
+            >
+              100% 细节
+            </div>
+          </div>
+        </div>
+
+        <div style={{ width: 236, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <Img
+            src={staticFile('huawei_device.jpg')}
+            style={{
+              width: '100%',
+              borderRadius: 12,
+              border: `1px solid ${COLORS.line}`,
+              opacity: shot,
+            }}
+          />
+          <div style={{ color: COLORS.muted, fontSize: 15, lineHeight: 1.65, opacity: shot }}>
+            HUAWEI MatePad · BTK-W00
+            <br />
+            HarmonyOS 4.2.0
+            <br />
+            骁龙 7 Gen 1 · 8GB + 256GB
+            <br />
+            2200 × 1440
+          </div>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 12, marginTop: 16 }}>
+        {metrics.map((metric, index) => {
+          const reveal = ease(frame, 40 + index * 6, 18);
+          return (
+            <div
+              key={metric.label}
+              style={{
+                flex: 1,
+                background: 'rgba(16,22,29,0.78)',
+                border: `1px solid ${COLORS.line}`,
+                borderRadius: 12,
+                padding: '12px 14px',
+                opacity: reveal,
+                transform: `translateY(${interpolate(reveal, [0, 1], [16, 0])}px)`,
+              }}
+            >
+              <div style={{ color: COLORS.muted, fontSize: 15 }}>{metric.label}</div>
+              <div style={{ color: metric.color, fontSize: 24, fontWeight: 800, marginTop: 4 }}>
+                {metric.value}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{ color: COLORS.muted, fontSize: 16, marginTop: 12, opacity: ease(frame, 80, 24) }}>
+        同一场景、同一分辨率；差异来自影调与色彩风格，细节不凭空生成；强光场景需控制高光。
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 const HuaweiScene = () => {
   const frame = useCurrentFrame();
   const cards = [
@@ -869,31 +1003,34 @@ export const FeatureDemo = () => {
       <Sequence from={420} durationInFrames={300}>
         <PhoneScene />
       </Sequence>
-      <Sequence from={720} durationInFrames={240}>
+      <Sequence from={720} durationInFrames={420}>
+        <HuaweiCompareScene />
+      </Sequence>
+      <Sequence from={1140} durationInFrames={240}>
         <EditorScene />
       </Sequence>
-      <Sequence from={960} durationInFrames={420}>
+      <Sequence from={1380} durationInFrames={420}>
         <TransferScene />
       </Sequence>
-      <Sequence from={1380} durationInFrames={210}>
+      <Sequence from={1800} durationInFrames={210}>
         <RemoteScene />
       </Sequence>
-      <Sequence from={1590} durationInFrames={390}>
+      <Sequence from={2010} durationInFrames={390}>
         <WorkflowScene />
       </Sequence>
-      <Sequence from={1980} durationInFrames={450}>
+      <Sequence from={2400} durationInFrames={450}>
         <GradeScene />
       </Sequence>
-      <Sequence from={2430} durationInFrames={822}>
+      <Sequence from={2850} durationInFrames={822}>
         <CompareScene />
       </Sequence>
-      <Sequence from={3252} durationInFrames={300}>
+      <Sequence from={3672} durationInFrames={300}>
         <VideoScene />
       </Sequence>
-      <Sequence from={3552} durationInFrames={240}>
+      <Sequence from={3972} durationInFrames={240}>
         <HuaweiScene />
       </Sequence>
-      <Sequence from={3792} durationInFrames={150}>
+      <Sequence from={4212} durationInFrames={150}>
         <Outro />
       </Sequence>
     </AbsoluteFill>
