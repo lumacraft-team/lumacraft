@@ -785,6 +785,162 @@ const VideoScene = () => {
   );
 };
 
+const OldPhoneCompatScene = () => {
+  const frame = useCurrentFrame();
+  const title = ease(frame, 6, 24);
+  const shot = spring({ frame: frame - 16, fps: 30, config: { damping: 18 } });
+  const checks = ['拍照', '实时 LUT', '相册', '局域网回传', '电脑工作流'];
+  const metrics = [
+    { label: '结构一致性 SSIM', value: '0.899', color: COLORS.violet },
+    { label: '色彩差异 ΔE', value: '5.47', color: COLORS.orange },
+    { label: '亮度差', value: '−10.1%', color: COLORS.teal },
+    { label: '对比度差', value: '−7.1%', color: COLORS.teal },
+    { label: '高光裁剪', value: '0.86% vs 0%', color: COLORS.muted },
+  ];
+  return (
+    <AbsoluteFill style={{ padding: '52px 84px', fontFamily: font }}>
+      <div style={{ color: COLORS.teal, fontSize: 21, letterSpacing: 4, fontWeight: 600, opacity: title }}>
+        低端机型兼容性
+      </div>
+      <div
+        style={{
+          color: COLORS.paper,
+          fontSize: 54,
+          fontWeight: 800,
+          letterSpacing: -1.5,
+          marginTop: 8,
+          opacity: title,
+        }}
+      >
+        老手机，也能跑完整条链路
+      </div>
+      <div style={{ color: 'rgba(255,250,241,0.68)', fontSize: 23, marginTop: 8, opacity: ease(frame, 18, 24) }}>
+        HUAWEI STK-AL00 · Kirin 710F · HarmonyOS 3.0 · 8GB + 128GB · 2340×1080
+      </div>
+
+      <div style={{ display: 'flex', gap: 20, marginTop: 18 }}>
+        <div
+          style={{
+            flex: 1,
+            position: 'relative',
+            opacity: shot,
+            transform: `translateY(${interpolate(shot, [0, 1], [30, 0])}px)`,
+          }}
+        >
+          <Img
+            src={staticFile('old_compare.jpg')}
+            style={{
+              width: '100%',
+              borderRadius: 14,
+              border: `1px solid ${COLORS.line}`,
+              boxShadow: '0 26px 70px rgba(0,0,0,0.35)',
+            }}
+          />
+          <div
+            style={{
+              position: 'absolute',
+              right: 14,
+              bottom: 14,
+              width: 300,
+              borderRadius: 10,
+              overflow: 'hidden',
+              border: `2px solid rgba(255,255,255,0.75)`,
+              boxShadow: '0 16px 40px rgba(0,0,0,0.45)',
+            }}
+          >
+            <Img src={staticFile('old_detail.jpg')} style={{ width: '100%', display: 'block' }} />
+            <div
+              style={{
+                position: 'absolute',
+                left: 8,
+                top: 6,
+                color: '#fff',
+                fontSize: 14,
+                fontWeight: 700,
+                textShadow: '0 1px 4px rgba(0,0,0,0.9)',
+              }}
+            >
+              100% 细节
+            </div>
+          </div>
+        </div>
+
+        <div style={{ width: 236, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <Img
+            src={staticFile('old_device.jpg')}
+            style={{
+              width: '100%',
+              borderRadius: 12,
+              border: `1px solid ${COLORS.line}`,
+              opacity: shot,
+            }}
+          />
+          <div style={{ color: COLORS.muted, fontSize: 15, lineHeight: 1.6, opacity: shot }}>
+            2018 年机型
+            <br />
+            Kirin 710F · 8GB
+            <br />
+            HarmonyOS 3.0
+            <br />
+            2340 × 1080
+          </div>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
+        {checks.map((check, index) => {
+          const reveal = ease(frame, 46 + index * 6, 18);
+          return (
+            <div
+              key={check}
+              style={{
+                padding: '7px 16px',
+                borderRadius: 999,
+                background: 'rgba(47,199,189,0.10)',
+                border: '1px solid rgba(47,199,189,0.30)',
+                color: COLORS.paper,
+                fontSize: 17,
+                fontWeight: 600,
+                opacity: reveal,
+              }}
+            >
+              ✓ {check}
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{ display: 'flex', gap: 12, marginTop: 14 }}>
+        {metrics.map((metric, index) => {
+          const reveal = ease(frame, 70 + index * 6, 18);
+          return (
+            <div
+              key={metric.label}
+              style={{
+                flex: 1,
+                background: 'rgba(16,22,29,0.78)',
+                border: `1px solid ${COLORS.line}`,
+                borderRadius: 12,
+                padding: '10px 14px',
+                opacity: reveal,
+              }}
+            >
+              <div style={{ color: COLORS.muted, fontSize: 14 }}>{metric.label}</div>
+              <div style={{ color: metric.color, fontSize: 23, fontWeight: 800, marginTop: 3 }}>
+                {metric.value}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{ color: COLORS.muted, fontSize: 16, marginTop: 12, opacity: ease(frame, 100, 24) }}>
+        结构与原生一致；亮度和细节略低，曝光/高光仍有优化空间。兼容性优先：不崩溃、可拍摄、可回传。
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 const HuaweiCompareScene = () => {
   const frame = useCurrentFrame();
   const title = ease(frame, 6, 24);
@@ -1190,34 +1346,37 @@ export const FeatureDemo = () => {
       <Sequence from={720} durationInFrames={420}>
         <HuaweiCompareScene />
       </Sequence>
-      <Sequence from={1140} durationInFrames={240}>
+      <Sequence from={1140} durationInFrames={420}>
+        <OldPhoneCompatScene />
+      </Sequence>
+      <Sequence from={1560} durationInFrames={240}>
         <EditorScene />
       </Sequence>
-      <Sequence from={1380} durationInFrames={420}>
+      <Sequence from={1800} durationInFrames={420}>
         <TransferScene />
       </Sequence>
-      <Sequence from={1800} durationInFrames={210}>
+      <Sequence from={2220} durationInFrames={210}>
         <RemoteScene />
       </Sequence>
-      <Sequence from={2010} durationInFrames={390}>
+      <Sequence from={2430} durationInFrames={390}>
         <WorkflowScene />
       </Sequence>
-      <Sequence from={2400} durationInFrames={450}>
+      <Sequence from={2820} durationInFrames={450}>
         <GradeScene />
       </Sequence>
-      <Sequence from={2850} durationInFrames={822}>
+      <Sequence from={3270} durationInFrames={822}>
         <CompareScene />
       </Sequence>
-      <Sequence from={3672} durationInFrames={300}>
+      <Sequence from={4092} durationInFrames={300}>
         <VideoScene />
       </Sequence>
-      <Sequence from={3972} durationInFrames={240}>
+      <Sequence from={4392} durationInFrames={240}>
         <HuaweiScene />
       </Sequence>
-      <Sequence from={4212} durationInFrames={480}>
+      <Sequence from={4632} durationInFrames={480}>
         <ScenarioScene />
       </Sequence>
-      <Sequence from={4692} durationInFrames={150}>
+      <Sequence from={5112} durationInFrames={150}>
         <Outro />
       </Sequence>
     </AbsoluteFill>
