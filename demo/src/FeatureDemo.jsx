@@ -110,17 +110,39 @@ const SceneTitle = ({ kicker, title, subtitle, frame, start = 0 }) => {
 const PolicyIntro = () => {
   const frame = useCurrentFrame();
   const kicker = ease(frame, 8, 24);
-  const title = ease(frame, 26, 30);
-  const line = ease(frame, 54, 26);
-  const brand = ease(frame, 80, 24);
-  const fadeOut = 1 - ease(frame, 150, 28);
+  const title = ease(frame, 24, 30);
+  const sub = ease(frame, 48, 24);
+  const fadeOut = 1 - ease(frame, 200, 30);
+  const cards = [
+    {
+      key: '端',
+      title: '手机',
+      body: '鸿蒙 / Android 原生相机与相册，实时 LUT、自动整理',
+      color: COLORS.teal,
+      delay: 70,
+    },
+    {
+      key: '边',
+      title: 'Windows',
+      body: '本地 CUDA 模型链，超分 / 补帧 / 修复 / 调色',
+      color: COLORS.orange,
+      delay: 86,
+    },
+    {
+      key: '云',
+      title: '华为云',
+      body: 'RDS / Redis / OBS，工作流与任务状态协同',
+      color: COLORS.violet,
+      delay: 102,
+    },
+  ];
   return (
-    <AbsoluteFill style={{ justifyContent: 'center', padding: '0 150px', fontFamily: font }}>
+    <AbsoluteFill style={{ justifyContent: 'center', padding: '0 110px', fontFamily: font }}>
       <div
         style={{
           color: COLORS.teal,
-          fontSize: 24,
-          letterSpacing: 6,
+          fontSize: 22,
+          letterSpacing: 5,
           fontWeight: 600,
           opacity: kicker * fadeOut,
         }}
@@ -130,47 +152,75 @@ const PolicyIntro = () => {
       <div
         style={{
           color: COLORS.paper,
-          fontSize: 88,
+          fontSize: 74,
           fontWeight: 800,
-          lineHeight: 1.12,
           letterSpacing: -2,
-          marginTop: 24,
+          marginTop: 18,
           opacity: title * fadeOut,
-          transform: `translateY(${interpolate(title, [0, 1], [30, 0])}px)`,
+          transform: `translateY(${interpolate(title, [0, 1], [28, 0])}px)`,
         }}
       >
-        让 AI，成为每一次创作的底色
+        让算力，跟着创作走
       </div>
       <div
         style={{
-          height: 4,
-          width: `${line * 520}px`,
-          background: `linear-gradient(90deg, ${COLORS.teal}, ${COLORS.orange})`,
-          marginTop: 30,
-          borderRadius: 2,
-          opacity: fadeOut,
-        }}
-      />
-      <div
-        style={{
-          color: 'rgba(255,250,241,0.86)',
-          fontSize: 32,
+          color: 'rgba(255,250,241,0.84)',
+          fontSize: 29,
           fontWeight: 500,
-          marginTop: 26,
-          opacity: line * fadeOut,
+          marginTop: 16,
+          opacity: sub * fadeOut,
         }}
       >
-        数字中国 · 自主可控的影像工作流
+        云边端协同 · 开源生态 · 移动终端适配
       </div>
+
+      <div style={{ display: 'flex', gap: 22, marginTop: 40 }}>
+        {cards.map((card) => {
+          const reveal = ease(frame, card.delay, 22) * fadeOut;
+          return (
+            <div
+              key={card.key}
+              style={{
+                flex: 1,
+                background: 'rgba(16,22,29,0.74)',
+                border: `1px solid ${COLORS.line}`,
+                borderRadius: 18,
+                padding: '22px 24px',
+                opacity: reveal,
+                transform: `translateY(${interpolate(reveal, [0, 1], [26, 0])}px)`,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+                <span style={{ color: card.color, fontSize: 34, fontWeight: 800 }}>{card.key}</span>
+                <span style={{ color: COLORS.paper, fontSize: 24, fontWeight: 700 }}>{card.title}</span>
+              </div>
+              <div
+                style={{
+                  color: 'rgba(255,250,241,0.72)',
+                  fontSize: 20,
+                  lineHeight: 1.55,
+                  marginTop: 10,
+                }}
+              >
+                {card.body}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
       <div
         style={{
           color: COLORS.muted,
-          fontSize: 22,
-          marginTop: 18,
-          opacity: brand * fadeOut,
+          fontSize: 14,
+          lineHeight: 1.65,
+          marginTop: 26,
+          opacity: ease(frame, 150, 22) * fadeOut,
         }}
       >
-        LumaCraft · 鸿蒙原生 × 本地 AI × 华为云协同
+        政策依据：国发〔2025〕11号《关于深入实施“人工智能+”行动的意见》 ·
+        工信部联通信〔2023〕180号《算力基础设施高质量发展行动计划》 ·
+        工信部规〔2021〕180号《“十四五”软件和信息技术服务业发展规划》
       </div>
     </AbsoluteFill>
   );
@@ -810,40 +860,40 @@ export const FeatureDemo = () => {
   return (
     <AbsoluteFill style={{ backgroundColor: COLORS.ink }}>
       <Background />
-      <Sequence from={0} durationInFrames={180}>
+      <Sequence from={0} durationInFrames={240}>
         <PolicyIntro />
       </Sequence>
-      <Sequence from={180} durationInFrames={180}>
+      <Sequence from={240} durationInFrames={180}>
         <Intro />
       </Sequence>
-      <Sequence from={360} durationInFrames={300}>
+      <Sequence from={420} durationInFrames={300}>
         <PhoneScene />
       </Sequence>
-      <Sequence from={660} durationInFrames={240}>
+      <Sequence from={720} durationInFrames={240}>
         <EditorScene />
       </Sequence>
-      <Sequence from={900} durationInFrames={420}>
+      <Sequence from={960} durationInFrames={420}>
         <TransferScene />
       </Sequence>
-      <Sequence from={1320} durationInFrames={210}>
+      <Sequence from={1380} durationInFrames={210}>
         <RemoteScene />
       </Sequence>
-      <Sequence from={1530} durationInFrames={390}>
+      <Sequence from={1590} durationInFrames={390}>
         <WorkflowScene />
       </Sequence>
-      <Sequence from={1920} durationInFrames={450}>
+      <Sequence from={1980} durationInFrames={450}>
         <GradeScene />
       </Sequence>
-      <Sequence from={2370} durationInFrames={822}>
+      <Sequence from={2430} durationInFrames={822}>
         <CompareScene />
       </Sequence>
-      <Sequence from={3192} durationInFrames={300}>
+      <Sequence from={3252} durationInFrames={300}>
         <VideoScene />
       </Sequence>
-      <Sequence from={3492} durationInFrames={240}>
+      <Sequence from={3552} durationInFrames={240}>
         <HuaweiScene />
       </Sequence>
-      <Sequence from={3732} durationInFrames={150}>
+      <Sequence from={3792} durationInFrames={150}>
         <Outro />
       </Sequence>
     </AbsoluteFill>
