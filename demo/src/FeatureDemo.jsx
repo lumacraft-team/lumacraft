@@ -958,6 +958,190 @@ const HuaweiScene = () => {
   );
 };
 
+const ScenarioScene = () => {
+  const frame = useCurrentFrame();
+  const title = ease(frame, 6, 24);
+  const users = [
+    {
+      key: '01',
+      title: '短视频博主 / 内容创作者',
+      body: '拍摄、批量调色、工作流、手机回传，一条链路完成',
+      color: COLORS.teal,
+    },
+    {
+      key: '02',
+      title: '摄影爱好者 / 旅拍用户',
+      body: 'LUT、Log 还原、细节增强、前后对比，保留创作控制',
+      color: COLORS.orange,
+    },
+    {
+      key: '03',
+      title: '电商 / 校园媒体 / 小型工作室',
+      body: '批量套用模板、统一风格、快速交付成片',
+      color: COLORS.violet,
+    },
+    {
+      key: '04',
+      title: '家庭 / 普通用户',
+      body: '相册自动整理、去重、清理建议、一键调色',
+      color: COLORS.teal,
+    },
+  ];
+  const scenes = [
+    {
+      key: 'A',
+      title: '活动现场 / 婚礼 / 旅拍',
+      body: '手机拍摄，电脑批量处理，成片回到手机相册',
+    },
+    {
+      key: 'B',
+      title: '电商上新 / 商拍',
+      body: '整个文件夹批量工作流，统一 LUT 与输出规格',
+    },
+    {
+      key: 'C',
+      title: '相册整理',
+      body: '感知哈希去重、模糊/截图识别、时间地点事件聚类',
+    },
+    {
+      key: 'D',
+      title: '视频创作',
+      body: '实时调色、RIFE 补帧、2× 超分、人脸修复逐帧执行',
+    },
+  ];
+  const renderCards = (items, startX) =>
+    items.map((item, index) => {
+      const reveal = ease(frame, startX + index * 8, 20);
+      return (
+        <div
+          key={item.key}
+          style={{
+            display: 'flex',
+            gap: 14,
+            alignItems: 'flex-start',
+            padding: '13px 16px',
+            background: 'rgba(16,22,29,0.72)',
+            border: `1px solid ${COLORS.line}`,
+            borderRadius: 12,
+            opacity: reveal,
+            transform: `translateY(${interpolate(reveal, [0, 1], [18, 0])}px)`,
+          }}
+        >
+          <div
+            style={{
+              color: item.color ?? COLORS.teal,
+              fontSize: 20,
+              fontWeight: 800,
+              minWidth: 34,
+              letterSpacing: 1,
+            }}
+          >
+            {item.key}
+          </div>
+          <div>
+            <div style={{ color: COLORS.paper, fontSize: 21, fontWeight: 700 }}>{item.title}</div>
+            <div style={{ color: 'rgba(255,250,241,0.66)', fontSize: 16, lineHeight: 1.5, marginTop: 3 }}>
+              {item.body}
+            </div>
+          </div>
+        </div>
+      );
+    });
+
+  return (
+    <AbsoluteFill style={{ padding: '52px 84px', fontFamily: font }}>
+      <div style={{ color: COLORS.teal, fontSize: 21, letterSpacing: 4, fontWeight: 600, opacity: title }}>
+        应用场景与目标用户
+      </div>
+      <div
+        style={{
+          color: COLORS.paper,
+          fontSize: 56,
+          fontWeight: 800,
+          letterSpacing: -1.5,
+          marginTop: 8,
+          opacity: title,
+        }}
+      >
+        为谁而做，用在哪里
+      </div>
+      <div style={{ color: 'rgba(255,250,241,0.68)', fontSize: 24, marginTop: 8, opacity: ease(frame, 18, 24) }}>
+        从个人创作者到小型工作室，从手机拍摄到桌面工作流
+      </div>
+
+      <div style={{ display: 'flex', gap: 28, marginTop: 26 }}>
+        <div style={{ flex: 1 }}>
+          <div style={{ color: COLORS.teal, fontSize: 22, fontWeight: 700, marginBottom: 12, opacity: title }}>
+            目标用户
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {renderCards(users, 34)}
+          </div>
+        </div>
+        <div style={{ flex: 1 }}>
+          <div style={{ color: COLORS.orange, fontSize: 22, fontWeight: 700, marginBottom: 12, opacity: title }}>
+            典型场景
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {renderCards(scenes, 52)}
+          </div>
+        </div>
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 18,
+          marginTop: 22,
+          padding: '12px 18px',
+          borderRadius: 10,
+          background: 'rgba(47,199,189,0.08)',
+          border: `1px solid rgba(47,199,189,0.28)`,
+          opacity: ease(frame, 86, 24),
+        }}
+      >
+        <div style={{ color: COLORS.teal, fontSize: 18, fontWeight: 700 }}>价值主张</div>
+        <div style={{ color: 'rgba(255,250,241,0.82)', fontSize: 18 }}>
+          本地优先 · 端云协同 · 开源可扩展：数据不出局域网，模型按需下载，工作流可复用
+        </div>
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+          marginTop: 24,
+          opacity: ease(frame, 112, 24),
+        }}
+      >
+        {['拍摄', '整理', '调色', 'AI 增强', '回传'].map((step, index) => (
+          <React.Fragment key={step}>
+            <div
+              style={{
+                padding: '10px 24px',
+                borderRadius: 999,
+                border: `1px solid rgba(47,199,189,0.35)`,
+                background: 'rgba(47,199,189,0.10)',
+                color: COLORS.paper,
+                fontSize: 20,
+                fontWeight: 700,
+              }}
+            >
+              {step}
+            </div>
+            {index < 4 ? <div style={{ color: COLORS.muted, fontSize: 24 }}>→</div> : null}
+          </React.Fragment>
+        ))}
+        <div style={{ color: COLORS.muted, fontSize: 16, marginLeft: 12 }}>
+          一套工作流，覆盖手机 / Windows / 华为云
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 const Outro = () => {
   const frame = useCurrentFrame();
   const reveal = ease(frame, 6, 26);
@@ -1030,7 +1214,10 @@ export const FeatureDemo = () => {
       <Sequence from={3972} durationInFrames={240}>
         <HuaweiScene />
       </Sequence>
-      <Sequence from={4212} durationInFrames={150}>
+      <Sequence from={4212} durationInFrames={480}>
+        <ScenarioScene />
+      </Sequence>
+      <Sequence from={4692} durationInFrames={150}>
         <Outro />
       </Sequence>
     </AbsoluteFill>
