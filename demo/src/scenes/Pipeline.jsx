@@ -1,11 +1,12 @@
 import React from 'react';
-import { AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame, Video } from 'remotion';
+import { AbsoluteFill, Img, interpolate, staticFile, Video } from 'remotion';
 import {
   COLORS,
   font,
   ease,
   rise,
   clamp01,
+  useCurrentFrame,
   FeatureBadge,
   SceneHeader,
   Reveal,
@@ -95,7 +96,7 @@ export const CameraScene = () => {
     },
   ];
   return (
-    <AbsoluteFill style={{ padding: '44px 80px', fontFamily: font }}>
+    <AbsoluteFill style={{ justifyContent: 'center', padding: '0 80px', fontFamily: font }}>
       <SceneHeader
         kicker="LUMACAMERA · 专业相机"
         title="取景框里，就是成片"
@@ -768,7 +769,7 @@ export const WorkflowScene = () => {
     },
   ];
   return (
-    <AbsoluteFill style={{ padding: '44px 80px', fontFamily: font }}>
+    <AbsoluteFill style={{ justifyContent: 'center', padding: '0 80px', fontFamily: font }}>
       <SceneHeader
         kicker="LUMACRAFT STUDIO · 节点工作流"
         title="把模型，变成可拖拽的能力"
@@ -1034,7 +1035,7 @@ export const VideoScene = () => {
     { title: '异步写盘 → 编码', desc: '保留原音轨 · 并发路数 1–8 可调', color: COLORS.teal },
   ];
   return (
-    <AbsoluteFill style={{ padding: '40px 80px', fontFamily: font }}>
+    <AbsoluteFill style={{ justifyContent: 'center', padding: '0 80px', fontFamily: font }}>
       <SceneHeader
         kicker="视频处理 · 同一条节点链"
         title="视频，也按同一套工作流修"

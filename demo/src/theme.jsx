@@ -6,8 +6,22 @@ import {
   interpolate,
   spring,
   staticFile,
-  useCurrentFrame,
+  useCurrentFrame as useRemotionFrame,
+  useVideoConfig,
 } from 'remotion';
+
+// All scene animations are authored in a 30-unit timebase. At 60fps this hook
+// returns fractional frame values so motion is sampled twice as smoothly while
+// every cue keeps its original timing. Scenes that enter behind a transition
+// get a small pre-roll so their content is already alive when revealed.
+export const SceneClockContext = React.createContext(0);
+
+export const useCurrentFrame = () => {
+  const frame = useRemotionFrame();
+  const { fps } = useVideoConfig();
+  const preRoll = React.useContext(SceneClockContext);
+  return (frame * 30) / fps + preRoll;
+};
 
 export const COLORS = {
   ink: '#0d1319',
@@ -27,26 +41,43 @@ export const font = '"Microsoft YaHei", "Noto Sans SC", "PingFang SC", "Segoe UI
 
 export const clamp01 = (value) => Math.max(0, Math.min(1, value));
 
+// Silky ease-out curve (quint-like deceleration) used across every scene.
+const SILK = Easing.bezier(0.22, 1, 0.36, 1);
+
 export const ease = (frame, start, duration = 24) =>
   interpolate(frame, [start, start + duration], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
-    easing: Easing.out(Easing.cubic),
+    easing: SILK,
   });
 
-export const fade = (frame, start, duration = 24) => ease(frame, start, duration);
-
-export const rise = (frame, delay = 0, damping = 18) =>
-  clamp01(spring({ frame: Math.max(0, frame - delay), fps: 30, config: { damping, mass: 1, stiffness: 110 } }));
+export const rise = (frame, delay = 0, damping = 17) =>
+  clamp01(spring({ frame: Math.max(0, frame - delay), fps: 30, config: { damping, mass: 0.9, stiffness: 120 } }));
 
 export const riseStyle = (progress, distance = 26) => ({
   opacity: progress,
   transform: `translateY(${interpolate(progress, [0, 1], [distance, 0])}px)`,
 });
 
+export const CountUp = ({ frame, start, duration = 28, to, decimals = 1, prefix = '', suffix = '' }) => {
+  const p = ease(frame, start, duration);
+  return (
+    <>
+      {prefix}
+      {(to * p).toFixed(decimals)}
+      {suffix}
+    </>
+  );
+};
+
 export const Background = () => {
   const frame = useCurrentFrame();
-  const drift = interpolate(frame, [0, 5400], [0, -120]);
+  const drift = interpolate(frame, [0, 5700], [0, -130]);
+  const t = frame / 30;
+  const g1x = Math.sin(t / 6.5) * 110;
+  const g1y = Math.cos(t / 7.5) * 70;
+  const g2x = Math.cos(t / 8.5) * 130;
+  const g2y = Math.sin(t / 6) * 80;
   return (
     <AbsoluteFill style={{ backgroundColor: COLORS.ink }}>
       <Img
@@ -68,10 +99,30 @@ export const Background = () => {
             'linear-gradient(120deg, rgba(9,14,20,0.97) 0%, rgba(9,14,20,0.83) 46%, rgba(9,14,20,0.46) 100%)',
         }}
       />
-      <AbsoluteFill
+      <div
         style={{
-          background:
-            'radial-gradient(circle at 84% 14%, rgba(47,199,189,0.20), transparent 34%), radial-gradient(circle at 14% 88%, rgba(243,154,75,0.15), transparent 38%)',
+          position: 'absolute',
+          left: 1160,
+          top: -220,
+          width: 900,
+          height: 900,
+          borderRadius: '50%',
+          background: 'radial-gradient(circle, rgba(47,199,189,0.22), transparent 62%)',
+          transform: `translate(${g1x}px, ${g1y}px) scale(${1 + Math.sin(t / 5) * 0.06})`,
+          filter: 'blur(30px)',
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          left: -180,
+          top: 520,
+          width: 860,
+          height: 860,
+          borderRadius: '50%',
+          background: 'radial-gradient(circle, rgba(243,154,75,0.17), transparent 62%)',
+          transform: `translate(${g2x}px, ${g2y}px) scale(${1 + Math.cos(t / 5.5) * 0.06})`,
+          filter: 'blur(30px)',
         }}
       />
       <AbsoluteFill
@@ -87,8 +138,30 @@ export const Background = () => {
   );
 };
 
+// Slow virtual-camera move across each scene (Ken Burns push or pull, with a
+// gentle lateral drift). Transitions between scenes are handled by
+// TransitionSeries, so the stage itself stays fully opaque.
+export const SceneStage = ({ durationInFrames, mode = 'in', children }) => {
+  const frame = useRemotionFrame();
+  const { fps } = useVideoConfig();
+  const p = Math.min(1, Math.max(0, frame / Math.max(1, durationInFrames - 1)));
+  const eased = Easing.inOut(Easing.quad)(p);
+  const scale = mode === 'in' ? 1 + 0.026 * eased : 1.028 - 0.024 * eased;
+  const driftX = mode === 'in' ? -14 * eased : 14 * eased;
+  const driftY = mode === 'in' ? 6 * eased : -6 * eased;
+  return (
+    <AbsoluteFill
+      style={{
+        transform: `translate(${driftX}px, ${driftY}px) scale(${scale})`,
+      }}
+    >
+      {children}
+    </AbsoluteFill>
+  );
+};
+
 export const FeatureBadge = ({ feature, step, color = COLORS.orange, frame }) => {
-  const a = ease(frame, 4, 20);
+  const a = ease(frame, 4, 22);
   return (
     <div style={{ opacity: a, textAlign: 'right', flexShrink: 0, paddingTop: 2 }}>
       <div
@@ -104,6 +177,7 @@ export const FeatureBadge = ({ feature, step, color = COLORS.orange, frame }) =>
           fontSize: 19,
           fontWeight: 700,
           letterSpacing: 0.5,
+          transform: `translateY(${interpolate(a, [0, 1], [-10, 0])}px)`,
         }}
       >
         <span
@@ -125,7 +199,7 @@ export const FeatureBadge = ({ feature, step, color = COLORS.orange, frame }) =>
             color: 'rgba(255,250,241,0.52)',
             fontSize: 16,
             letterSpacing: 1.2,
-            opacity: ease(frame, 14, 20),
+            opacity: ease(frame, 14, 22),
           }}
         >
           {step}
@@ -146,9 +220,9 @@ export const SceneHeader = ({
   subtitleSize = 23,
   maxSubtitle = 1280,
 }) => {
-  const k = ease(frame, 2, 20);
-  const t = ease(frame, 10, 26);
-  const s = ease(frame, 24, 24);
+  const k = ease(frame, 2, 22);
+  const t = ease(frame, 9, 30);
+  const s = ease(frame, 22, 28);
   return (
     <div
       style={{
@@ -172,7 +246,15 @@ export const SceneHeader = ({
             letterSpacing: 4,
           }}
         >
-          <span style={{ width: 30, height: 3, borderRadius: 2, background: accent, display: 'inline-block' }} />
+          <span
+            style={{
+              width: 30 * k,
+              height: 3,
+              borderRadius: 2,
+              background: accent,
+              display: 'inline-block',
+            }}
+          />
           {kicker}
         </div>
         <div
@@ -184,7 +266,8 @@ export const SceneHeader = ({
             lineHeight: 1.12,
             marginTop: 12,
             opacity: t,
-            transform: `translateY(${interpolate(t, [0, 1], [24, 0])}px)`,
+            transform: `translateY(${interpolate(t, [0, 1], [26, 0])}px)`,
+            filter: t < 0.999 ? `blur(${(1 - t) * 8}px)` : 'none',
           }}
         >
           {title}
@@ -199,6 +282,7 @@ export const SceneHeader = ({
               maxWidth: maxSubtitle,
               opacity: s,
               transform: `translateY(${interpolate(s, [0, 1], [14, 0])}px)`,
+              filter: s < 0.999 ? `blur(${(1 - s) * 5}px)` : 'none',
             }}
           >
             {subtitle}
@@ -210,17 +294,24 @@ export const SceneHeader = ({
   );
 };
 
-export const Reveal = ({ frame, delay, children, distance = 22, style = {} }) => {
-  const p = ease(frame, delay, 20);
+export const Reveal = ({ frame, delay, children, distance = 24, style = {} }) => {
+  const p = ease(frame, delay, 24);
   return (
-    <div style={{ opacity: p, transform: `translateY(${interpolate(p, [0, 1], [distance, 0])}px)`, ...style }}>
+    <div
+      style={{
+        opacity: p,
+        transform: `translateY(${interpolate(p, [0, 1], [distance, 0])}px) scale(${0.985 + 0.015 * p})`,
+        filter: p < 0.999 ? `blur(${(1 - p) * 7}px)` : 'none',
+        ...style,
+      }}
+    >
       {children}
     </div>
   );
 };
 
 export const Chip = ({ children, color = COLORS.teal, frame, delay = 0, filled = false, size = 17 }) => {
-  const p = ease(frame, delay, 16);
+  const p = ease(frame, delay, 20);
   return (
     <div
       style={{
@@ -237,7 +328,8 @@ export const Chip = ({ children, color = COLORS.teal, frame, delay = 0, filled =
         fontFamily: font,
         whiteSpace: 'nowrap',
         opacity: p,
-        transform: `translateY(${interpolate(p, [0, 1], [12, 0])}px)`,
+        transform: `translateY(${interpolate(p, [0, 1], [14, 0])}px) scale(${0.96 + 0.04 * p})`,
+        filter: p < 0.999 ? `blur(${(1 - p) * 4}px)` : 'none',
       }}
     >
       {children}
@@ -261,6 +353,9 @@ export const PhoneMock = ({
   const r = rise(frame, delay);
   const pad = Math.max(6, Math.round(width * 0.026));
   const outerRadius = Math.round(width * 0.105);
+  const floatY = r >= 0.999 ? Math.sin((frame - delay) / 38) * 3.5 : 0;
+  const sheenP = (((frame - delay) % 170) + 170) % 170 / 170;
+  const sheenLeft = -70 + sheenP * 240;
   return (
     <div style={{ width, textAlign: 'center', fontFamily: font, ...style }}>
       <div
@@ -275,7 +370,7 @@ export const PhoneMock = ({
             ? `0 34px 86px rgba(0,0,0,0.55), 0 0 72px ${glow}`
             : '0 34px 86px rgba(0,0,0,0.55)',
           opacity: r,
-          transform: `translateY(${interpolate(r, [0, 1], [54, 0])}px) rotate(${rotate}deg)`,
+          transform: `translateY(${interpolate(r, [0, 1], [54, 0]) + floatY}px) scale(${0.93 + 0.07 * r}) rotate(${rotate}deg)`,
         }}
       >
         <div
@@ -289,6 +384,19 @@ export const PhoneMock = ({
           }}
         >
           <Img src={staticFile(src)} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+          <div
+            style={{
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              width: '50%',
+              left: `${sheenLeft}%`,
+              transform: 'skewX(-18deg)',
+              background: 'linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,0.10), rgba(255,255,255,0))',
+              opacity: r >= 0.999 ? 0.8 : 0,
+              pointerEvents: 'none',
+            }}
+          />
           <div
             style={{
               position: 'absolute',
@@ -334,7 +442,7 @@ export const WindowFrame = ({ title = 'LumaCraft Studio', children, style = {}, 
         display: 'flex',
         flexDirection: 'column',
         opacity: clamp01(p),
-        transform: `translateY(${interpolate(clamp01(p), [0, 1], [28, 0])}px)`,
+        transform: `translateY(${interpolate(clamp01(p), [0, 1], [30, 0])}px) scale(${0.965 + 0.035 * clamp01(p)})`,
         ...style,
       }}
     >
@@ -359,17 +467,21 @@ export const WindowFrame = ({ title = 'LumaCraft Studio', children, style = {}, 
   );
 };
 
-export const Arrow = ({ frame, start, color = COLORS.teal, size = 28 }) => (
-  <div
-    style={{
-      color,
-      fontSize: size,
-      opacity: ease(frame, start, 14),
-      alignSelf: 'center',
-      flexShrink: 0,
-      fontWeight: 700,
-    }}
-  >
-    →
-  </div>
-);
+export const Arrow = ({ frame, start, color = COLORS.teal, size = 28 }) => {
+  const p = ease(frame, start, 18);
+  return (
+    <div
+      style={{
+        color,
+        fontSize: size,
+        opacity: p,
+        alignSelf: 'center',
+        flexShrink: 0,
+        fontWeight: 700,
+        transform: `translateX(${interpolate(p, [0, 1], [-8, 0])}px)`,
+      }}
+    >
+      →
+    </div>
+  );
+};

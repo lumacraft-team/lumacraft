@@ -1,14 +1,17 @@
 import React from 'react';
-import { AbsoluteFill, Easing, Img, interpolate, staticFile, useCurrentFrame } from 'remotion';
+import { AbsoluteFill, Easing, Img, interpolate, staticFile } from 'remotion';
 import {
   COLORS,
   font,
   ease,
   rise,
   clamp01,
+  useCurrentFrame,
+  CountUp,
   FeatureBadge,
   SceneHeader,
   Reveal,
+  Chip,
 } from '../theme';
 
 export const WipeCompare = ({
@@ -23,6 +26,7 @@ export const WipeCompare = ({
   style = {},
 }) => {
   const p = clamp01(rise(frame, delay));
+  const pulse = 0.5 + 0.5 * Math.sin(frame / 8);
   return (
     <div
       style={{
@@ -35,7 +39,7 @@ export const WipeCompare = ({
         background: '#06090c',
         boxShadow: '0 28px 74px rgba(0,0,0,0.48)',
         opacity: p,
-        transform: `translateY(${interpolate(p, [0, 1], [26, 0])}px)`,
+        transform: `translateY(${interpolate(p, [0, 1], [28, 0])}px) scale(${0.965 + 0.035 * p})`,
         ...style,
       }}
     >
@@ -112,6 +116,20 @@ export const WipeCompare = ({
           left: `${pos * 100}%`,
           top: '52%',
           transform: 'translate(-50%, -50%)',
+          width: 64 + pulse * 12,
+          height: 64 + pulse * 12,
+          borderRadius: '50%',
+          border: `2px solid ${leftColor}`,
+          opacity: 0.35 * (1 - pulse),
+          pointerEvents: 'none',
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          left: `${pos * 100}%`,
+          top: '52%',
+          transform: 'translate(-50%, -50%)',
           width: 46,
           height: 46,
           borderRadius: 23,
@@ -122,7 +140,7 @@ export const WipeCompare = ({
           justifyContent: 'center',
           fontSize: 21,
           fontWeight: 800,
-          boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+          boxShadow: `0 8px 24px rgba(0,0,0,0.5), 0 0 ${14 + pulse * 14}px ${leftColor}88`,
           border: `2px solid ${leftColor}`,
           fontFamily: font,
         }}
@@ -144,7 +162,7 @@ export const DetailInset = ({
   frame,
   delay = 34,
 }) => {
-  const p = ease(frame, delay, 20);
+  const p = clamp01(rise(frame, delay, 16));
   return (
     <div
       style={{
@@ -155,7 +173,7 @@ export const DetailInset = ({
         boxShadow: '0 18px 44px rgba(0,0,0,0.55)',
         background: '#06090c',
         opacity: p,
-        transform: `translateY(${interpolate(p, [0, 1], [14, 0])}px)`,
+        transform: `translateY(${interpolate(p, [0, 1], [18, 0])}px) scale(${0.86 + 0.14 * p})`,
         fontFamily: font,
       }}
     >
@@ -230,8 +248,8 @@ export const DetailInset = ({
   );
 };
 
-const HeroMetric = ({ frame, delay, label, note, value, color, barPct }) => {
-  const p = ease(frame, delay, 18);
+const HeroMetric = ({ frame, delay, label, note, value, color, barPct, count }) => {
+  const p = ease(frame, delay, 22);
   return (
     <div
       style={{
@@ -240,7 +258,7 @@ const HeroMetric = ({ frame, delay, label, note, value, color, barPct }) => {
         background: 'rgba(14,20,27,0.78)',
         border: `1px solid ${COLORS.line}`,
         opacity: p,
-        transform: `translateX(${interpolate(p, [0, 1], [20, 0])}px)`,
+        transform: `translateX(${interpolate(p, [0, 1], [26, 0])}px) scale(${0.985 + 0.015 * p})`,
       }}
     >
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 14 }}>
@@ -248,7 +266,21 @@ const HeroMetric = ({ frame, delay, label, note, value, color, barPct }) => {
           <div style={{ color: 'rgba(255,250,241,0.88)', fontSize: 20, fontWeight: 700 }}>{label}</div>
           <div style={{ color: 'rgba(255,250,241,0.46)', fontSize: 14.5, marginTop: 3 }}>{note}</div>
         </div>
-        <div style={{ color, fontSize: 50, fontWeight: 800, letterSpacing: -1.5, lineHeight: 1 }}>{value}</div>
+        <div style={{ color, fontSize: 50, fontWeight: 800, letterSpacing: -1.5, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
+          {count ? (
+            <CountUp
+              frame={frame}
+              start={delay + 4}
+              duration={30}
+              to={count.to}
+              decimals={count.decimals ?? 1}
+              prefix={count.prefix ?? ''}
+              suffix={count.suffix ?? ''}
+            />
+          ) : (
+            value
+          )}
+        </div>
       </div>
       <div style={{ height: 7, borderRadius: 4, background: 'rgba(255,255,255,0.09)', marginTop: 10, overflow: 'hidden' }}>
         <div
@@ -264,8 +296,8 @@ const HeroMetric = ({ frame, delay, label, note, value, color, barPct }) => {
   );
 };
 
-const SmallMetric = ({ frame, delay, label, value, color }) => {
-  const p = ease(frame, delay, 18);
+const SmallMetric = ({ frame, delay, label, value, color, count }) => {
+  const p = ease(frame, delay, 20);
   return (
     <div
       style={{
@@ -275,12 +307,26 @@ const SmallMetric = ({ frame, delay, label, value, color }) => {
         background: 'rgba(14,20,27,0.72)',
         border: `1px solid ${COLORS.line}`,
         opacity: p,
-        transform: `translateY(${interpolate(p, [0, 1], [14, 0])}px)`,
+        transform: `translateY(${interpolate(p, [0, 1], [16, 0])}px) scale(${0.97 + 0.03 * p})`,
         textAlign: 'center',
       }}
     >
       <div style={{ color: COLORS.muted, fontSize: 14 }}>{label}</div>
-      <div style={{ color, fontSize: 26, fontWeight: 800, marginTop: 4, letterSpacing: -0.5 }}>{value}</div>
+      <div style={{ color, fontSize: 26, fontWeight: 800, marginTop: 4, letterSpacing: -0.5, fontVariantNumeric: 'tabular-nums' }}>
+        {count ? (
+          <CountUp
+            frame={frame}
+            start={delay + 2}
+            duration={26}
+            to={count.to}
+            decimals={count.decimals ?? 2}
+            prefix={count.prefix ?? ''}
+            suffix={count.suffix ?? ''}
+          />
+        ) : (
+          value
+        )}
+      </div>
     </div>
   );
 };
@@ -381,13 +427,54 @@ export const HuaweiCompareScene = () => {
           <div style={{ color: COLORS.teal, fontSize: 19, fontWeight: 700, letterSpacing: 1.5, opacity: ease(frame, 30, 18) }}>
             比原生相机，我们强在哪
           </div>
-          <HeroMetric frame={frame} delay={38} label="平均亮度" note="画面更通透，暗部不灰" value="+10.7%" color={COLORS.teal} barPct={89} />
-          <HeroMetric frame={frame} delay={48} label="对比度" note="层次更分明，画面不发平" value="+8.4%" color={COLORS.teal} barPct={70} />
-          <HeroMetric frame={frame} delay={58} label="色彩丰富度" note="花木与建筑色彩更饱满" value="+8.2%" color={COLORS.orange} barPct={68} />
+          <HeroMetric
+            frame={frame}
+            delay={38}
+            label="平均亮度"
+            note="画面更通透，暗部不灰"
+            value="+10.7%"
+            color={COLORS.teal}
+            barPct={89}
+            count={{ to: 10.7, prefix: '+', suffix: '%' }}
+          />
+          <HeroMetric
+            frame={frame}
+            delay={48}
+            label="对比度"
+            note="层次更分明，画面不发平"
+            value="+8.4%"
+            color={COLORS.teal}
+            barPct={70}
+            count={{ to: 8.4, prefix: '+', suffix: '%' }}
+          />
+          <HeroMetric
+            frame={frame}
+            delay={58}
+            label="色彩丰富度"
+            note="花木与建筑色彩更饱满"
+            value="+8.2%"
+            color={COLORS.orange}
+            barPct={68}
+            count={{ to: 8.2, prefix: '+', suffix: '%' }}
+          />
 
           <div style={{ display: 'flex', gap: 10 }}>
-            <SmallMetric frame={frame} delay={70} label="结构一致性 SSIM" value="0.944" color={COLORS.violet} />
-            <SmallMetric frame={frame} delay={76} label="色彩偏差 ΔE2000" value="4.43" color={COLORS.orange} />
+            <SmallMetric
+              frame={frame}
+              delay={70}
+              label="结构一致性 SSIM"
+              value="0.944"
+              color={COLORS.violet}
+              count={{ to: 0.944, decimals: 3 }}
+            />
+            <SmallMetric
+              frame={frame}
+              delay={76}
+              label="色彩偏差 ΔE2000"
+              value="4.43"
+              color={COLORS.orange}
+              count={{ to: 4.43, decimals: 2 }}
+            />
             <SmallMetric frame={frame} delay={82} label="高光裁剪（应用 / 原生）" value="0.19% / 0.09%" color={COLORS.muted} />
           </div>
 
@@ -704,6 +791,204 @@ export const OldPhoneCompatScene = () => {
             </div>
           </Reveal>
         </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+export const MultiEndScene = () => {
+  const frame = useCurrentFrame();
+  const ends = [
+    {
+      key: '01',
+      name: 'HarmonyOS',
+      role: '双原生应用 · 手机 / 平板',
+      stack: 'ArkTS / ArkUI · Camera Kit · PhotoAccessHelper',
+      desc: '相机与相册两个独立工程，共享拍摄参数、LUT 与相册数据模型。',
+      img: 'phone_camera.png',
+      imgPos: 'center 56%',
+      color: COLORS.teal,
+    },
+    {
+      key: '02',
+      name: 'Android',
+      role: '双原生应用 · 手机',
+      stack: 'Kotlin · Camera2 / CameraX · MediaStore',
+      desc: '实时预览 LUT 与 AI 场景识别，智能相册端侧整理。',
+      img: 'phone_albums.png',
+      imgPos: 'center 30%',
+      color: COLORS.orange,
+    },
+    {
+      key: '03',
+      name: 'Windows',
+      role: 'LumaCraft Studio · 桌面工作台',
+      stack: '.NET / WPF · SkiaSharp · ONNX Runtime',
+      desc: '本地 CUDA 模型链、动态工作流与万象色轮调色台。',
+      img: 'workflow_aids.png',
+      imgPos: 'center 42%',
+      color: COLORS.violet,
+    },
+  ];
+  const tiers = [
+    { key: 'A', name: '旗舰档 · 满配', desc: '高分辨率实时预览 · 完整 LUT 路径 · 全部 Pro 功能', width: 100, color: COLORS.teal },
+    { key: 'B', name: '均衡档 · 自动降载', desc: '降低预览分辨率 · 保留核心 LUT 与拍摄能力', width: 64, color: COLORS.orange },
+    { key: 'C', name: '稳定优先 · 功能裁剪', desc: '裁剪重型 Pro 功能 · 换取低端机稳定运行', width: 38, color: COLORS.violet },
+  ];
+  const stats = [
+    ['3 端同构', 'HarmonyOS / Android / Windows'],
+    ['2 个手机平台 × 2 个原生应用', '相机 + 相册'],
+    ['A / B / C 三档自适应', '降级不崩溃'],
+    ['Windows 430+ 项测试', '云后端 36 项 · 全部通过'],
+    ['500 张缩略图虚拟化加载', '2–4 图同步对比'],
+  ];
+  return (
+    <AbsoluteFill style={{ justifyContent: 'center', padding: '0 80px', fontFamily: font }}>
+      <SceneHeader
+        kicker="多端同构 · 一次定义，三端降级"
+        title="同一套模型，从旗舰到入门都稳"
+        subtitle="同一套数据模型覆盖 HarmonyOS / Android / Windows；按设备能力划分 A / B / C 三档，低端机以功能裁剪换取稳定运行。"
+        frame={frame}
+        accent={COLORS.violet}
+        titleSize={54}
+        maxSubtitle={1500}
+        badge={
+          <FeatureBadge
+            feature="特色三 · 多端同构与硬件分级自适应"
+            step="3 端 · 2 个手机平台 · 3 档自适应策略"
+            color={COLORS.violet}
+            frame={frame}
+          />
+        }
+      />
+
+      <div style={{ display: 'flex', gap: 18, marginTop: 20 }}>
+        {ends.map((item, index) => {
+          const p = clamp01(rise(frame, 20 + index * 8));
+          const floatY = p >= 0.999 ? Math.sin((frame - index * 14) / 34) * 3 : 0;
+          return (
+            <div
+              key={item.name}
+              style={{
+                flex: 1,
+                borderRadius: 16,
+                overflow: 'hidden',
+                border: `1px solid ${COLORS.line}`,
+                background: 'rgba(14,20,27,0.78)',
+                boxShadow: '0 26px 70px rgba(0,0,0,0.36)',
+                opacity: p,
+                transform: `translateY(${interpolate(p, [0, 1], [30, 0]) + floatY}px) scale(${0.96 + 0.04 * p})`,
+              }}
+            >
+              <div style={{ padding: '15px 20px 13px' }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+                  <span style={{ color: item.color, fontSize: 15, fontWeight: 800, letterSpacing: 1.5 }}>{item.key}</span>
+                  <span style={{ color: COLORS.paper, fontSize: 29, fontWeight: 800 }}>{item.name}</span>
+                  <span style={{ marginLeft: 'auto', color: 'rgba(255,250,241,0.52)', fontSize: 14.5 }}>{item.role}</span>
+                </div>
+                <div style={{ color: item.color, fontSize: 14.5, fontWeight: 700, marginTop: 6 }}>{item.stack}</div>
+                <div style={{ color: 'rgba(255,250,241,0.64)', fontSize: 15.5, lineHeight: 1.5, marginTop: 7 }}>{item.desc}</div>
+              </div>
+              <div style={{ height: 108, position: 'relative', overflow: 'hidden', borderTop: `1px solid ${COLORS.line}` }}>
+                <Img
+                  src={staticFile(item.img)}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: item.imgPos, display: 'block' }}
+                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    background: 'linear-gradient(180deg, rgba(10,15,20,0.35) 0%, rgba(10,15,20,0) 40%, rgba(10,15,20,0.55) 100%)',
+                  }}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div
+        style={{
+          marginTop: 16,
+          padding: '14px 20px 16px',
+          borderRadius: 16,
+          border: `1px solid ${COLORS.line}`,
+          background: 'rgba(14,20,27,0.74)',
+          opacity: ease(frame, 46, 22),
+          transform: `translateY(${interpolate(ease(frame, 46, 22), [0, 1], [18, 0])}px)`,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ color: COLORS.paper, fontSize: 20, fontWeight: 800 }}>
+            同一套代码，按硬件能力自动降载
+            <span style={{ color: 'rgba(255,250,241,0.55)', fontSize: 15.5, fontWeight: 500, marginLeft: 12 }}>
+              高端机满配，低端机在保证可用性的前提下裁剪功能
+            </span>
+          </div>
+          <div style={{ color: COLORS.teal, fontSize: 16, fontWeight: 700, letterSpacing: 1 }}>降级不崩溃</div>
+        </div>
+        <div style={{ display: 'flex', gap: 16, marginTop: 12 }}>
+          {tiers.map((tier, index) => {
+            const p = ease(frame, 58 + index * 8, 24);
+            return (
+              <div
+                key={tier.key}
+                style={{
+                  flex: 1,
+                  padding: '10px 14px',
+                  borderRadius: 12,
+                  background: 'rgba(255,250,241,0.04)',
+                  border: `1px solid ${tier.color}3d`,
+                  opacity: p,
+                  transform: `translateY(${interpolate(p, [0, 1], [14, 0])}px)`,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                  <span
+                    style={{
+                      width: 26,
+                      height: 26,
+                      borderRadius: 8,
+                      background: `${tier.color}26`,
+                      color: tier.color,
+                      fontSize: 15,
+                      fontWeight: 800,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {tier.key}
+                  </span>
+                  <span style={{ color: COLORS.paper, fontSize: 17, fontWeight: 700 }}>{tier.name}</span>
+                </div>
+                <div style={{ color: 'rgba(255,250,241,0.56)', fontSize: 13.5, marginTop: 6, whiteSpace: 'nowrap' }}>
+                  {tier.desc}
+                </div>
+                <div style={{ height: 7, borderRadius: 4, background: 'rgba(255,255,255,0.08)', marginTop: 9, overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      height: '100%',
+                      width: `${tier.width * ease(frame, 66 + index * 8, 30)}%`,
+                      borderRadius: 4,
+                      background: `linear-gradient(90deg, ${tier.color}88, ${tier.color})`,
+                      boxShadow: `0 0 12px ${tier.color}66`,
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 9, marginTop: 14 }}>
+        {stats.map(([main, sub], index) => (
+          <Chip key={main} color={index % 2 === 0 ? COLORS.violet : COLORS.teal} frame={frame} delay={92 + index * 6} size={15}>
+            <span style={{ fontWeight: 800 }}>{main}</span>
+            <span style={{ color: 'rgba(255,250,241,0.56)', fontSize: 13.5 }}>{sub}</span>
+          </Chip>
+        ))}
       </div>
     </AbsoluteFill>
   );

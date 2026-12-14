@@ -1,0 +1,25 @@
+{
+  "baseFps": 30,
+  "fps": 60,
+  "transitionDuration": 15,
+  "scenes": [
+    { "name": "PolicyIntro", "duration": 240 },
+    { "name": "Scenario", "duration": 420, "transitionIn": { "type": "fade" } },
+    { "name": "Intro", "duration": 150, "transitionIn": { "type": "flip", "direction": "from-right" } },
+    { "name": "PainPoint", "duration": 225, "transitionIn": { "type": "fade" } },
+    { "name": "Camera", "duration": 360, "transitionIn": { "type": "slide", "direction": "from-right" } },
+    { "name": "Gallery", "duration": 330, "transitionIn": { "type": "slide", "direction": "from-right" } },
+    { "name": "Editor", "duration": 240, "transitionIn": { "type": "wipe", "direction": "from-left" } },
+    { "name": "HuaweiCompare", "duration": 420, "transitionIn": { "type": "slide", "direction": "from-bottom" } },
+    { "name": "Transfer", "duration": 360, "transitionIn": { "type": "wipe", "direction": "from-right" } },
+    { "name": "Remote", "duration": 240, "transitionIn": { "type": "slide", "direction": "from-right" } },
+    { "name": "Grade", "duration": 300, "transitionIn": { "type": "fade" } },
+    { "name": "Compare", "duration": 600, "transitionIn": { "type": "slide", "direction": "from-bottom" } },
+    { "name": "Video", "duration": 360, "transitionIn": { "type": "wipe", "direction": "from-left" } },
+    { "name": "Workflow", "duration": 360, "transitionIn": { "type": "slide", "direction": "from-right" } },
+    { "name": "MultiEnd", "duration": 240, "transitionIn": { "type": "flip", "direction": "from-bottom" } },
+    { "name": "OldPhone", "duration": 390, "transitionIn": { "type": "slide", "direction": "from-bottom" } },
+    { "name": "Cloud", "duration": 210, "transitionIn": { "type": "fade" } },
+    { "name": "Outro", "duration": 150, "transitionIn": { "type": "fade" } }
+  ]
+}

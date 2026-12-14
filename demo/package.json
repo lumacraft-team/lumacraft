@@ -3,13 +3,16 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "render": "remotion render src/index.jsx FeatureDemo out/lumacraft-demo.mp4",
+    "soundtrack": "python -I scripts/make_soundtrack.py",
+    "render": "remotion render src/index.jsx FeatureDemo out/lumacraft-demo.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p",
+    "render:silent": "remotion render src/index.jsx FeatureDemo out/lumacraft-demo-60.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p",
     "studio": "remotion studio src/index.jsx"
   },
   "dependencies": {
-    "@remotion/cli": "^4.0.0",
+    "@remotion/cli": "4.0.550",
+    "@remotion/transitions": "4.0.550",
     "react": "^18.0.0",
     "react-dom": "^18.0.0",
-    "remotion": "^4.0.0"
+    "remotion": "4.0.550"
   }
 }

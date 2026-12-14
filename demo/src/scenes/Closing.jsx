@@ -1,6 +1,6 @@
 import React from 'react';
-import { AbsoluteFill, interpolate, useCurrentFrame } from 'remotion';
-import { COLORS, font, ease, FeatureBadge, SceneHeader, Reveal, Chip } from '../theme';
+import { AbsoluteFill, interpolate } from 'remotion';
+import { COLORS, font, ease, FeatureBadge, SceneHeader, Reveal, Chip, useCurrentFrame } from '../theme';
 
 export const HuaweiScene = () => {
   const frame = useCurrentFrame();
@@ -235,6 +235,14 @@ export const ScenarioScene = () => {
         frame={frame}
         accent={COLORS.teal}
         titleSize={54}
+        badge={
+          <FeatureBadge
+            feature="政策落地 · 真实场景与用户"
+            step="拍摄 → 整理 → 增强 → 回传"
+            color={COLORS.teal}
+            frame={frame}
+          />
+        }
       />
 
       <div style={{ display: 'flex', gap: 26, marginTop: 18 }}>

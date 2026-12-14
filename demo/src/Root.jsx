@@ -1,5 +1,5 @@
 import { Composition } from 'remotion';
-import { FeatureDemo, TOTAL_FRAMES } from './FeatureDemo';
+import { FeatureDemo, TOTAL_FRAMES, FPS } from './FeatureDemo';
 
 export const RemotionRoot = () => {
   return (
@@ -7,7 +7,7 @@ export const RemotionRoot = () => {
       id="FeatureDemo"
       component={FeatureDemo}
       durationInFrames={TOTAL_FRAMES}
-      fps={30}
+      fps={FPS}
       width={1920}
       height={1080}
     />

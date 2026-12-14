@@ -1,6 +1,6 @@
 import React from 'react';
-import { AbsoluteFill, interpolate, useCurrentFrame } from 'remotion';
-import { COLORS, font, ease, SceneHeader } from '../theme';
+import { AbsoluteFill, interpolate } from 'remotion';
+import { COLORS, font, ease, SceneHeader, useCurrentFrame } from '../theme';
 
 export const PolicyIntro = () => {
   const frame = useCurrentFrame();
