@@ -109,7 +109,6 @@ export const Background = () => {
           borderRadius: '50%',
           background: 'radial-gradient(circle, rgba(47,199,189,0.22), transparent 62%)',
           transform: `translate(${g1x}px, ${g1y}px) scale(${1 + Math.sin(t / 5) * 0.06})`,
-          filter: 'blur(30px)',
         }}
       />
       <div
@@ -122,7 +121,6 @@ export const Background = () => {
           borderRadius: '50%',
           background: 'radial-gradient(circle, rgba(243,154,75,0.17), transparent 62%)',
           transform: `translate(${g2x}px, ${g2y}px) scale(${1 + Math.cos(t / 5.5) * 0.06})`,
-          filter: 'blur(30px)',
         }}
       />
       <AbsoluteFill

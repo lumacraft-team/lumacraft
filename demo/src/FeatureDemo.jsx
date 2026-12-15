@@ -98,7 +98,7 @@ export const FeatureDemo = () => {
           timing={transitionTiming}
           motionBlur={
             scene.transitionIn?.type && scene.transitionIn.type !== 'fade'
-              ? { shutterAngle: 180, samples: 8 }
+              ? { shutterAngle: 150, samples: 4 }
               : undefined
           }
         />
