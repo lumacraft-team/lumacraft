@@ -94,11 +94,6 @@ export const FeatureDemo = () => {
           key={`transition-${scene.name}`}
           presentation={presentationFor(scene.transitionIn)}
           timing={transitionTiming}
-          motionBlur={
-            scene.transitionIn?.type && scene.transitionIn.type !== 'fade'
-              ? { shutterAngle: 150, samples: 4 }
-              : undefined
-          }
         />
       );
     }
