@@ -15,14 +15,13 @@ import {
   TransferScene,
   RemoteScene,
   WorkflowScene,
-  GradeScene,
-  CompareScene,
+  ModelManagerScene,
   VideoScene,
 } from './scenes/Pipeline';
 import { HuaweiCompareScene, OldPhoneCompatScene, MultiEndScene } from './scenes/Evidence';
 import { HuaweiScene, ScenarioScene, Outro } from './scenes/Closing';
 
-// Narrative order: policy → who/where → brand → pain point → Feature 1 → Feature 2 → Feature 3 → cloud → outro
+// Narrative order: policy → who/where → brand → pain point → Feature 1 → Feature 2 → Feature 3 → Feature 4 → outro
 const registry = {
   PolicyIntro,
   Scenario: ScenarioScene,
@@ -34,10 +33,9 @@ const registry = {
   HuaweiCompare: HuaweiCompareScene,
   Transfer: TransferScene,
   Remote: RemoteScene,
-  Grade: GradeScene,
-  Compare: CompareScene,
   Video: VideoScene,
   Workflow: WorkflowScene,
+  ModelManager: ModelManagerScene,
   MultiEnd: MultiEndScene,
   OldPhone: OldPhoneCompatScene,
   Cloud: HuaweiScene,

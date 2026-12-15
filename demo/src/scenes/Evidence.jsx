@@ -357,8 +357,8 @@ export const HuaweiCompareScene = () => {
         titleSize={54}
         badge={
           <FeatureBadge
-            feature="特色一 · 一体化影像流水线"
-            step="拍摄环节 · 影调与色彩实拍实证"
+            feature="特色三 · 多端同构与硬件自适应"
+            step="实拍对比 01 · 华为 MatePad · HarmonyOS 4.2.0"
             color={COLORS.teal}
             frame={frame}
           />
@@ -544,7 +544,7 @@ export const OldPhoneCompatScene = () => {
         titleSize={54}
         badge={
           <FeatureBadge
-            feature="特色三 · 多端同构与硬件分级自适应"
+            feature="特色三 · 多端同构与硬件自适应"
             step="HarmonyOS / Android / Windows · A / B / C 三档降载"
             color={COLORS.violet}
             frame={frame}
@@ -854,7 +854,7 @@ export const MultiEndScene = () => {
         maxSubtitle={1500}
         badge={
           <FeatureBadge
-            feature="特色三 · 多端同构与硬件分级自适应"
+            feature="特色三 · 多端同构与硬件自适应"
             step="3 端 · 2 个手机平台 · 3 档自适应策略"
             color={COLORS.violet}
             frame={frame}

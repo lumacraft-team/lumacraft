@@ -42,7 +42,14 @@ export const HuaweiScene = () => {
         accent={COLORS.violet}
         titleSize={54}
         maxSubtitle={1560}
-        badge={<FeatureBadge feature="云边协同 · 华为云状态底座" step="端侧守住采集与隐私 · 云侧提供统一状态" color={COLORS.violet} frame={frame} />}
+        badge={
+          <FeatureBadge
+            feature="特色四 · 云边协同华为云状态底座"
+            step="端侧守住采集与隐私 · 云侧提供统一状态"
+            color={COLORS.violet}
+            frame={frame}
+          />
+        }
       />
 
       <div style={{ display: 'flex', gap: 18, marginTop: 30 }}>
@@ -235,14 +242,6 @@ export const ScenarioScene = () => {
         frame={frame}
         accent={COLORS.teal}
         titleSize={54}
-        badge={
-          <FeatureBadge
-            feature="政策落地 · 真实场景与用户"
-            step="拍摄 → 整理 → 增强 → 回传"
-            color={COLORS.teal}
-            frame={frame}
-          />
-        }
       />
 
       <div style={{ display: 'flex', gap: 26, marginTop: 18 }}>
@@ -286,11 +285,11 @@ export const ScenarioScene = () => {
         <div style={{ color: 'rgba(255,250,241,0.86)', fontSize: 17.5 }}>
           一体化影像流水线
           <span style={{ color: COLORS.teal, margin: '0 8px' }}>·</span>
-          可插拔本机模型插件总线
+          可插拔本机模型总线
           <span style={{ color: COLORS.orange, margin: '0 8px' }}>·</span>
-          多端同构与硬件分级自适应
+          多端同构与硬件自适应
           <span style={{ color: COLORS.violet, margin: '0 8px' }}>·</span>
-          端云协同
+          云边协同
         </div>
       </div>
 

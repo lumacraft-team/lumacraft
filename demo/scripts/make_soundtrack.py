@@ -109,6 +109,7 @@ STYLES = {
     'Compare':       dict(pad=0.68, bright=0.85, bass='eighth', bass_g=0.44, kick='four', kick_g=0.52, hats=0.84, hats16=True,  arp='eighth',  arp_g=0.90, bell=0.42, snare=0.36),
     'Video':         dict(pad=0.68, bright=0.85, bass='eighth', bass_g=0.44, kick='four', kick_g=0.52, hats=0.88, hats16=True,  arp='eighth',  arp_g=0.86, bell=0.35, snare=0.36),
     'Workflow':      dict(pad=0.64, bright=0.86, bass='eighth', bass_g=0.44, kick='four', kick_g=0.50, hats=0.82, hats16=True,  arp='sixteenth', arp_g=0.95, bell=0.52, snare=0.34),
+    'ModelManager':  dict(pad=0.64, bright=0.86, bass='eighth', bass_g=0.44, kick='four', kick_g=0.50, hats=0.80, hats16=True,  arp='eighth',  arp_g=0.88, bell=0.55, snare=0.32),
     'MultiEnd':      dict(pad=0.86, bright=0.66, bass='long',  bass_g=0.34, kick='half', kick_g=0.30, hats=0.36, hats16=False, arp='eighth',  arp_g=0.55, bell=0.62, snare=0.0),
     'OldPhone':      dict(pad=0.92, bright=0.60, bass='long',  bass_g=0.32, kick='half', kick_g=0.24, hats=0.24, hats16=False, arp='quarter', arp_g=0.38, bell=0.78, snare=0.0),
     'Cloud':         dict(pad=0.96, bright=0.55, bass='long',  bass_g=0.28, kick='none', kick_g=0.0,  hats=0.0,  hats16=False, arp='quarter', arp_g=0.28, bell=0.88, snare=0.0),

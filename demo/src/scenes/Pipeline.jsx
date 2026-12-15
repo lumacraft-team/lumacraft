@@ -582,7 +582,14 @@ export const TransferScene = () => {
         frame={frame}
         accent={COLORS.orange}
         titleSize={54}
-        badge={<FeatureBadge feature="管侧 · LCP2 加密直连" step="六步链路 ② 局域网互传" color={COLORS.orange} frame={frame} />}
+        badge={
+          <FeatureBadge
+            feature="特色一 · 一体化影像流水线"
+            step="管侧 · LCP2 加密直连 · 六步链路 ② 局域网互传"
+            color={COLORS.orange}
+            frame={frame}
+          />
+        }
       />
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, opacity: ease(frame, 26, 18) }}>
@@ -649,7 +656,14 @@ export const RemoteScene = () => {
         frame={frame}
         accent={COLORS.teal}
         titleSize={54}
-        badge={<FeatureBadge feature="端边协同 · 远程处理" step="手机选工作流 → 电脑执行 → 回传相册" color={COLORS.teal} frame={frame} />}
+        badge={
+          <FeatureBadge
+            feature="特色一 · 一体化影像流水线"
+            step="端边协同 · 手机选工作流 → 电脑执行 → 回传相册"
+            color={COLORS.teal}
+            frame={frame}
+          />
+        }
       />
 
       <div style={{ display: 'flex', gap: 48, marginTop: 16, alignItems: 'center' }}>
@@ -777,7 +791,14 @@ export const WorkflowScene = () => {
         frame={frame}
         accent={COLORS.orange}
         titleSize={54}
-        badge={<FeatureBadge feature="特色二 · 可插拔本机模型插件总线" step="11+ 个模型 · 本地推理 · 零云端 GPU 费用" color={COLORS.orange} frame={frame} />}
+        badge={
+          <FeatureBadge
+            feature="特色二 · 可插拔本机模型总线"
+            step="按需下载 → 哈希校验 → 注册为节点 → 编排执行"
+            color={COLORS.orange}
+            frame={frame}
+          />
+        }
       />
 
       <div style={{ display: 'flex', gap: 26, marginTop: 16, alignItems: 'stretch' }}>
@@ -854,6 +875,197 @@ export const WorkflowScene = () => {
               </div>
             );
           })}
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+export const ModelManagerScene = () => {
+  const frame = useCurrentFrame();
+  const p = rise(frame, 8);
+  const cards = [
+    {
+      n: '①',
+      title: '已安装 10 / 12 · 按需下载',
+      desc: '模型只在被工作流调用时加载，不长期占用磁盘与内存；版本、体积、许可证一目了然。',
+      color: COLORS.orange,
+      box: { left: '20.6%', top: '11.2%', width: '16.8%', height: '5.6%' },
+    },
+    {
+      n: '②',
+      title: 'FP16 · CUDA / INT8 · CPU 兼容',
+      desc: '同一能力提供不同精度与设备路径：有独显优先走 CUDA，没有独显自动回退 CPU。',
+      color: COLORS.teal,
+      box: { left: '20.8%', top: '35.2%', width: '50.6%', height: '11.8%' },
+    },
+    {
+      n: '③',
+      title: '本地导入 .onnx · 注册为节点',
+      desc: '自定义模型直接加入节点库；新增模型由 schema 自动生成参数表单，不改界面代码。',
+      color: COLORS.violet,
+      box: { left: '59.2%', top: '24.6%', width: '11.4%', height: '9.6%' },
+    },
+    {
+      n: '④',
+      title: '断点续传 + 显式 SHA-256 校验',
+      desc: '下载使用 .part 临时文件，支持暂停 / 取消后继续；未完成校验不会写成“已验证”。',
+      color: COLORS.teal,
+      box: { left: '20.8%', top: '74.6%', width: '49.4%', height: '4.8%' },
+    },
+    {
+      n: '⑤',
+      title: '视频专用 Real-ESRGAN x2plus · 2×',
+      desc: '1080p→4K，512 分块；相比 4× 到 8K，显存与编码压力更低、吞吐更高。',
+      color: COLORS.orange,
+      box: { left: '20.8%', top: '60.8%', width: '50.6%', height: '12.6%' },
+    },
+  ];
+  return (
+    <AbsoluteFill style={{ justifyContent: 'center', padding: '0 80px', fontFamily: font }}>
+      <SceneHeader
+        kicker="模型管理 · 具体展示"
+        title="模型，按需下载；能力，一键接入"
+        subtitle="模型只在被工作流调用时加载：下载支持断点续传，安装前可显式校验 SHA-256；导入 .onnx 即注册为节点，新增模型不改界面代码。"
+        frame={frame}
+        accent={COLORS.orange}
+        titleSize={54}
+        maxSubtitle={1560}
+        badge={
+          <FeatureBadge
+            feature="特色二 · 可插拔本机模型总线"
+            step="具体展示 · 模型管理界面"
+            color={COLORS.orange}
+            frame={frame}
+          />
+        }
+      />
+
+      <div style={{ display: 'flex', gap: 26, marginTop: 18, alignItems: 'flex-start' }}>
+        <div
+          style={{
+            width: 1010,
+            flexShrink: 0,
+            position: 'relative',
+            aspectRatio: '1380 / 1025',
+            borderRadius: 16,
+            overflow: 'hidden',
+            border: `1px solid ${COLORS.line}`,
+            boxShadow: '0 34px 90px rgba(0,0,0,0.5)',
+            opacity: clamp01(p),
+            transform: `translateY(${interpolate(clamp01(p), [0, 1], [26, 0])}px) scale(${0.965 + 0.035 * clamp01(p)})`,
+          }}
+        >
+          <Img src={staticFile('pc_models.png')} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+          {cards.map((card, index) => {
+            const hp = ease(frame, 38 + index * 10, 20);
+            const pulse = 0.5 + 0.5 * Math.sin((frame - index * 9) / 14);
+            return (
+              <div
+                key={card.n}
+                style={{
+                  position: 'absolute',
+                  left: card.box.left,
+                  top: card.box.top,
+                  width: card.box.width,
+                  height: card.box.height,
+                  borderRadius: 10,
+                  border: `2px solid ${card.color}`,
+                  background: `${card.color}12`,
+                  boxShadow: `0 0 0 3px ${card.color}30, 0 0 22px ${card.color}66`,
+                  opacity: hp * (0.58 + 0.34 * pulse),
+                  pointerEvents: 'none',
+                }}
+              >
+                <span
+                  style={{
+                    position: 'absolute',
+                    left: -16,
+                    top: -16,
+                    width: 30,
+                    height: 30,
+                    borderRadius: 15,
+                    background: card.color,
+                    color: '#06141a',
+                    fontSize: 16,
+                    fontWeight: 800,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: '0 4px 14px rgba(0,0,0,0.45)',
+                    opacity: hp,
+                  }}
+                >
+                  {card.n}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', opacity: ease(frame, 28, 18) }}>
+            <div style={{ color: COLORS.orange, fontSize: 19, fontWeight: 700, letterSpacing: 1.5 }}>
+              把这个界面放大看：模型管理
+            </div>
+            <div style={{ color: 'rgba(255,250,241,0.5)', fontSize: 15 }}>Ctrl+M · 已安装 10 / 12</div>
+          </div>
+          {cards.map((card, index) => {
+            const cp = ease(frame, 34 + index * 9, 20);
+            return (
+              <div
+                key={card.n}
+                style={{
+                  display: 'flex',
+                  gap: 13,
+                  alignItems: 'flex-start',
+                  padding: '11px 15px',
+                  borderRadius: 14,
+                  background: 'rgba(14,20,27,0.78)',
+                  border: `1px solid ${COLORS.line}`,
+                  borderLeft: `3px solid ${card.color}`,
+                  opacity: cp,
+                  transform: `translateX(${interpolate(cp, [0, 1], [22, 0])}px)`,
+                }}
+              >
+                <div
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 10,
+                    background: `${card.color}22`,
+                    color: card.color,
+                    fontSize: 17,
+                    fontWeight: 800,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                    marginTop: 2,
+                  }}
+                >
+                  {card.n}
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ color: COLORS.paper, fontSize: 21, fontWeight: 800 }}>{card.title}</div>
+                  <div style={{ color: 'rgba(255,250,241,0.66)', fontSize: 15.5, lineHeight: 1.5, marginTop: 4 }}>
+                    {card.desc}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 2 }}>
+            {[
+              ['11+ 个开源 ONNX 模型', COLORS.orange],
+              ['模型只被调用时加载', COLORS.teal],
+              ['零云端 GPU 费用', COLORS.violet],
+            ].map(([label, color], index) => (
+              <Chip key={label} color={color} frame={frame} delay={86 + index * 6} size={15.5}>
+                {label}
+              </Chip>
+            ))}
+          </div>
         </div>
       </div>
     </AbsoluteFill>
@@ -1043,7 +1255,14 @@ export const VideoScene = () => {
         frame={frame}
         accent={COLORS.orange}
         titleSize={52}
-        badge={<FeatureBadge feature="特色一 · 视频逐帧节点处理" step="六步链路 ③ 工作流批量处理 · 视频" color={COLORS.orange} frame={frame} />}
+        badge={
+          <FeatureBadge
+            feature="特色一 · 一体化影像流水线"
+            step="六步链路 ③ 工作流批量处理 · 视频逐帧节点处理"
+            color={COLORS.orange}
+            frame={frame}
+          />
+        }
       />
 
       <div style={{ display: 'flex', justifyContent: 'center', gap: 24, marginTop: 14 }}>
